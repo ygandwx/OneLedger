@@ -1,6 +1,6 @@
 import Decimal from "decimal.js";
 
-export const FIAT_CURRENCIES = ["CNY", "USD", "GBP", "EUR", "HKD", "SGD", "JPY"] as const;
+export const FIAT_CURRENCIES = ["CNY", "USD", "GBP", "EUR", "HKD", "SGD", "JPY", "AUD"] as const;
 export const CRYPTO_CURRENCIES = ["USDT", "USDC", "XMR"] as const;
 export const CURRENCIES = [...FIAT_CURRENCIES, ...CRYPTO_CURRENCIES] as const;
 export type Currency = typeof CURRENCIES[number];

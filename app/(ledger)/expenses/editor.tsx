@@ -2,7 +2,6 @@
 
 import { useActionState, useState } from "react";
 import Link from "next/link";
-import { CURRENCIES } from "@/lib/money";
 import { type ExpenseDraft, type ExpenseOptions, type Option, type EntryKind, ENTRY_STATUSES, ENTRY_INVOICE_STATUSES } from "@/lib/expense-form";
 import { CurrencyOptions } from "@/components/currency-options";
 import { accountCurrency } from "@/lib/account-currencies";
@@ -83,13 +82,13 @@ export function ExpenseEditor({ kind, id, initial, options, generated, preserveC
       ...(income ? {} : paymentTool(account.cardId)), categoryId: account.lastCategoryId || (income ? "cat-in-other" : "cat-other") });
   }
   const items = (rows: Option[]) => rows.map(o => <option key={o.id} value={o.id}>{o.name}</option>);
-  const currencies = CURRENCIES.map(c => <option key={c}>{c}</option>);
+  const owner = options.entities.find(e => e.id === draft.ownerId);
   const converts = draft.originalCurrency !== draft.bookedCurrency || Boolean(draft.bookedAmount.trim() && draft.bookedAmount.trim() !== draft.originalAmount.trim());
   const required = (text: string) => <span className="required">{text}</span>;
   return <form action={save} className="entry-form"><input type="hidden" name="kind" value={kind} />
     <section className="panel"><h2>金额</h2><div className="grid">
       <label>{required(`金额（${draft.originalCurrency}）`)}<input inputMode="decimal" name="originalAmount" required placeholder="0.00" value={draft.originalAmount} onChange={e => set({ originalAmount: e.target.value })} /></label>
-      <label>币种<select name="originalCurrency" value={draft.originalCurrency} onChange={e => chooseOriginalCurrency(e.target.value)}>{currencies}</select></label>
+      <label>币种<select name="originalCurrency" value={draft.originalCurrency} onChange={e => chooseOriginalCurrency(e.target.value)}><CurrencyOptions account={owner} label="归属主体的币种"/></select></label>
       <label>{required("交易日期")}<input type="date" name="date" required value={draft.date} onChange={e => set({ date: e.target.value })} /></label>
       <label>{required("分类")}<select name="categoryId" required value={draft.categoryId} onChange={e => set({ categoryId: e.target.value })}>{items(options.categories)}</select></label>
     </div></section>

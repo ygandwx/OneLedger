@@ -104,6 +104,7 @@ input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--brand); }
 label:has(> input[type=checkbox]) { display: inline-flex; flex-direction: row; align-items: center; gap: 8px; }
 .required::after { content: " *"; color: var(--bad); }
 fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+.currency-choices { gap: 8px 18px; margin-bottom: 10px; }
 legend { font-size: 13px; font-weight: 600; padding: 0; margin-bottom: 10px; }
 summary { cursor: pointer; font-weight: 550; }
 .form-section + .form-section { border-top: 1px solid var(--line); margin-top: 20px; padding-top: 20px; }
