@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { existingTermsCurrency, hasCreditTerms, creditFields, cardStatuses, cardTypes, accountStatuses, currencies, recordType, recordTypes, type RecordType } from "@/lib/records";
 import { toMinor } from "@/lib/money";
+import { isWallet } from "@/lib/payment";
 import { describeReferences, recordReferences, wouldLoseBindingHistory } from "@/lib/record-references";
 
 type Tx = Prisma.TransactionClient;
@@ -85,6 +86,9 @@ async function save(tx: Tx, tab: RecordType, id: string, data: FormData) {
     const entityId = val("entityId");
     if (old?.entityId !== entityId) await tx.entity.findFirstOrThrow({where:{id:entityId,archived:false}});
     const type = choice(val("type"), cardTypes);
+    if (old && isWallet(old.type) !== isWallet(type) && await tx.expense.count({where:{walletId:{not:null},OR:[{cardId:id},{walletId:id}]}})) {
+      throw new InvalidRecord("已有支出按此类型区分了钱包和扣款卡，请保留原类型或另建支付工具");
+    }
     const unit = (old && existingTermsCurrency(old)) || currency;
     let terms: Partial<Pick<Card, typeof creditFields[number] | "termsCurrency">> = {};
     if (type === "信用卡") {

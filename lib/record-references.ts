@@ -6,7 +6,9 @@ type BindingPeriod = Pick<Binding, "accountId" | "cardId" | "startDate" | "endDa
 
 // Expenses have a calendar date, so those on a handover day could precede the change.
 export function bindingHistory(period: BindingPeriod): Prisma.ExpenseWhereInput {
-  return { accountId:period.accountId, cardId:period.cardId,
+  return { accountId:period.accountId, 
+    // The null check keeps this usable under NOT for direct payments.
+    OR:[{cardId:period.cardId},{walletId:{not:null,equals:period.cardId}}],
     date:{gte:period.startDate, ...(period.endDate ? {lte:period.endDate} : {})} };
 }
 
@@ -43,7 +45,8 @@ export async function recordReferences(db: Prisma.TransactionClient, tab: Record
       const notices = await db.notification.count({
         where: { itemId: id, itemType: { in: ["信用卡还款","年费","卡片到期"] } },
       });
-      return { 绑卡记录: _count.bindings, 支出: _count.expenses, 周期事项: _count.recurringItems,
+      const expenses = await db.expense.count({ where: { OR: [{ cardId: id }, { walletId: id }] } });
+      return { 绑卡记录: _count.bindings, 支出: expenses, 周期事项: _count.recurringItems,
         状态记录: _count.logs, 替换关系: _count.replacedCards + Number(Boolean(replacementId)), 提醒: notices };
     }
     case "bindings": {

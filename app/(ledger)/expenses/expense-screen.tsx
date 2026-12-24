@@ -5,6 +5,7 @@ import { requireUser } from "@/lib/auth";
 import { fromMinor } from "@/lib/money";
 import { type ExpenseDraft, type ExpenseOptions } from "@/lib/expense-form";
 import { ledgerToday } from "@/lib/expense-date";
+import { isWallet } from "@/lib/payment";
 import { ExpenseEditor } from "./editor";
 
 export async function ExpenseScreen({ id, copy }: { id?: string; copy?: boolean }) {
@@ -14,11 +15,11 @@ export async function ExpenseScreen({ id, copy }: { id?: string; copy?: boolean 
     : copy ? await db.expense.findFirst({ where: { deleted: false, refundOfId: null }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], include: { _count: { select: { refunds: { where: { deleted: false } } } } } }) : null;
   if (id && !source) notFound();
   if (id && source && (source.refundOfId || source._count.refunds)) return <section className="panel"><h1>关联退款</h1><p>请在支出列表移除退款后再编辑原支出。</p><Link href="/expenses">返回支出列表</Link></section>;
-  const keep = (existingId?: string | null) => ({ OR: [{ archived: false }, ...(id && existingId ? [{ id: existingId }] : [])] });
+  const keep = (...existing: (string | null | undefined)[]) => ({ OR: [{ archived: false }, ...(id ? existing.flatMap(e => e ? [{ id: e }] : []) : [])] });
   const [entities, websites, cards, accounts, categories, recurring, history] = await Promise.all([
     db.entity.findMany({ where: { OR: [{ archived: false }, { id: { in: id && source ? [source.ownerId, source.payerId] : [] } }] }, orderBy: { name: "asc" }, select: { id: true, name: true, currency: true } }),
     db.website.findMany({ where: keep(source?.websiteId), orderBy: { name: "asc" }, select: { id: true, name: true } }),
-    db.card.findMany({ where: keep(source?.cardId), orderBy: { name: "asc" }, select: { id: true, name: true, entityId: true, currency: true, status: true, last4: true } }),
+    db.card.findMany({ where: keep(source?.cardId, source?.walletId), orderBy: { name: "asc" }, select: { id: true, name: true, entityId: true, currency: true, type: true, status: true, last4: true } }),
     db.account.findMany({ where: keep(source?.accountId), orderBy: { identifier: "asc" }, include: { website: true, entity: true,
       bindings: { where: { endDate: null, startDate: { lte: today }, card: { archived: false } }, orderBy: { startDate: "desc" }, take: 1 } } }),
     db.category.findMany({ orderBy: { name: "asc" } }), db.recurringItem.findMany({ select: { id: true, title: true }, orderBy: { title: "asc" } }),
@@ -34,9 +35,13 @@ export async function ExpenseScreen({ id, copy }: { id?: string; copy?: boolean 
   const orig = source?.originalCurrency ?? "CNY";
   const booked = source?.bookedCurrency ?? "CNY";
   const available = (list: { id: string }[], value?: string | null) => list.find(o => o.id === value)?.id ?? "";
+  let cardId = available(cards, source?.cardId), walletId = available(cards, source?.walletId);
+  if (source?.walletId && !walletId) cardId = "";
+  // A copy is a new record, so its wallet source has to be chosen.
+  if (!id && !walletId && isWallet(cards.find(c => c.id === cardId)?.type)) { walletId = cardId; cardId = ""; }
   const initial: ExpenseDraft = {
     date: id && source ? source.date : today, websiteId: available(websites, source?.websiteId),
-    accountId: available(accounts, source?.accountId), cardId: available(cards, source?.cardId),
+    accountId: available(accounts, source?.accountId), cardId, walletId,
     payerId: available(entities, source?.payerId), ownerId: available(entities, source?.ownerId),
     originalAmount: source ? fromMinor(source.originalAmount, orig) : "", originalCurrency: orig,
     bookedAmount: source ? fromMinor(source.bookedAmount, booked) : "", bookedCurrency: booked,

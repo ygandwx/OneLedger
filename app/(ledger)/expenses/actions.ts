@@ -8,6 +8,7 @@ import { requireUser } from "@/lib/auth";
 import { convertMinor, isCurrency, normalizeRate, toMinor } from "@/lib/money";
 import { isLedgerDate, ledgerToday } from "@/lib/expense-date";
 import { INVOICE_STATUSES, ORDINARY_STATUSES } from "@/lib/expense-form";
+import { paymentError } from "@/lib/payment";
 import { lookupRate, syncRates } from "@/lib/rates";
 
 function expenseChanged() {
@@ -43,7 +44,7 @@ async function readExpense(form: FormData) {
   if (status === "已入账" && bookedAmount + fee === 0n) throw new Error("已入账支出的总额必须大于零");
   return {
     date, originalCurrency, bookedCurrency, originalAmount, bookedAmount, fee, rateOverride, status, invoiceStatus,
-    accountId: field("accountId") || null, websiteId: field("websiteId") || null, cardId: field("cardId") || null,
+    accountId: field("accountId") || null, websiteId: field("websiteId") || null, cardId: field("cardId") || null, walletId: field("walletId") || null,
     payerId: field("payerId"), ownerId: field("ownerId"), categoryId: field("categoryId"), recurringId: field("recurringId") || null,
     orderNumber: field("orderNumber"), notes: field("notes"), settled: form.get("settled") === "on",
   };
@@ -63,9 +64,10 @@ export async function saveExpense(id: string | null, _: string, form: FormData) 
       const current = id ? await tx.expense.findFirst({ where: { id, deleted: false }, include: { refunds: { where: { deleted: false }, select: { id: true }, take: 1 } } }) : null;
       if (id && !current) throw new Error("这笔支出已删除");
       if (current?.refundOfId || current?.refunds.length) throw new Error("此记录已关联退款，请先撤销退款再编辑");
-      const [account, card, website, payer, owner] = await Promise.all([
+      const [account, card, wallet, website, payer, owner] = await Promise.all([
         data.accountId ? tx.account.findUnique({ where: { id: data.accountId } }) : null,
         data.cardId ? tx.card.findUnique({ where: { id: data.cardId } }) : null,
+        data.walletId ? tx.card.findUnique({ where: { id: data.walletId } }) : null,
         data.websiteId ? tx.website.findUnique({ where: { id: data.websiteId } }) : null,
         tx.entity.findUnique({ where: { id: data.payerId } }),
         tx.entity.findUnique({ where: { id: data.ownerId } }),
@@ -73,8 +75,11 @@ export async function saveExpense(id: string | null, _: string, form: FormData) 
       if (!payer || !owner || (payer.archived && payer.id !== current?.payerId) || (owner.archived && owner.id !== current?.ownerId)) throw new Error("请选择有效的付款和归属主体");
       if (data.accountId && (!account || account.websiteId !== data.websiteId || (account.archived && account.id !== current?.accountId))) throw new Error("账号与网站不匹配或已归档");
       if (!website && (!current?.recurringId || data.websiteId)) throw new Error("请选择网站");
+      if (data.walletId && !wallet) throw new Error("所选支付渠道不存在");
+      const invalidPayment = paymentError(card, wallet, Boolean(current && !current.walletId && current.cardId === data.cardId));
+      if (invalidPayment) throw new Error(invalidPayment);
       if (!card && (!current?.recurringId || data.cardId)) throw new Error("请选择支付工具");
-      if ((website?.archived && website.id !== current?.websiteId) || (card?.archived && card.id !== current?.cardId)) throw new Error("所选资料已归档");
+      if ((website?.archived && website.id !== current?.websiteId) || (card?.archived && card.id !== current?.cardId) || (wallet?.archived && wallet.id !== current?.walletId && wallet.id !== current?.cardId)) throw new Error("所选资料已归档");
       if (current?.occurrenceDate && data.recurringId !== current.recurringId) throw new Error("自动生成的支出必须保留其周期事项");
       const saved = id ? await tx.expense.update({ where: { id }, data }) : await tx.expense.create({ data });
       return saved.id;
@@ -93,7 +98,7 @@ export async function refundExpense(id: string) {
       if (!source || source.refunds.length) throw new Error("该支出已退款或尚未入账");
       await tx.expense.create({ data: {
         date: ledgerToday(), payerId: source.payerId, ownerId: source.ownerId, websiteId: source.websiteId,
-        accountId: source.accountId, cardId: source.cardId, categoryId: source.categoryId, refundOfId: source.id,
+        accountId: source.accountId, cardId: source.cardId, walletId: source.walletId, categoryId: source.categoryId, refundOfId: source.id,
         recurringId: source.recurringId, orderNumber: source.orderNumber, invoiceStatus: source.invoiceStatus,
         originalAmount: -source.originalAmount, originalCurrency: source.originalCurrency, bookedAmount: -source.bookedAmount,
         bookedCurrency: source.bookedCurrency, fee: -source.fee, status: "已退款", settled: source.settled,
