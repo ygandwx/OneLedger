@@ -97,7 +97,7 @@ export async function saveExpense(id: string | null, _: string, form: FormData) 
     });
   } catch (error) { return friendlyError(error); }
   expenseChanged();
-  redirect(form.get("afterSave") === "attach" ? "/files?new=1&expenseId=" + savedId : "/expenses");
+  redirect(form.get("afterSave") === "attach" ? "/expenses?files=" + savedId : "/expenses");
 }
 
 export async function refundExpense(id: string) {

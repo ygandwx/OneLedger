@@ -27,10 +27,19 @@ export async function POST(request: Request) {
   try {
     form = await new Response(new Blob(chunks), {headers:{"content-type":request.headers.get("content-type")!}}).formData();
   } catch { return new Response("上传格式无效", {status:400}); }
+  // Attachments added from a transaction return to it. Only that list is accepted, never another address.
+  const back = String(form.get("back") ?? "");
+  const entryPage = /^\/expenses\?[^#\\]*$/.test(back) ? new URLSearchParams(back.slice(back.indexOf("?"))) : null;
+  const toEntry = (params: Record<string,string>) => {
+    for (const [key, value] of Object.entries(params)) entryPage!.set(key, value);
+    return new Response(null, {status:303, headers:{Location: "/expenses?" + entryPage, "Cache-Control":"no-store"}});
+  };
   try {
     const file = await storeUpload(form);
+    if (entryPage) return toEntry({preview:file.id, fileNotice:"文件已上传"});
     return toLibrary({notice:"文件已上传", ...(file.expenseId ? {expenseId:file.expenseId} : {entityId:file.entityId})});
   } catch (error) {
+    if (error instanceof FileInputError && entryPage) return toEntry({fileError:error.message});
     if (error instanceof FileInputError) return toLibrary({new:"1",error:error.message});
     throw error;
   }

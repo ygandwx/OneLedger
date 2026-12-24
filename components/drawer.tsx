@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, type ReactNode } from "react";
 
 /** A side panel over the list it belongs to. The address holds its state, so closing it is a plain link. */
-export function Drawer({ title, description, closeHref, children }: { title: string; description?: string; closeHref: string; children: ReactNode }) {
+export function Drawer({ title, description, closeHref, wide, children }: { wide?: boolean; title: string; description?: string; closeHref: string; children: ReactNode }) {
   const router = useRouter();
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -29,7 +29,7 @@ export function Drawer({ title, description, closeHref, children }: { title: str
   }
   return <div className="drawer" onKeyDown={onKeyDown}>
     <Link className="drawer-shade" href={closeHref} scroll={false} aria-label="关闭" tabIndex={-1} />
-    <div className="drawer-body" role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} ref={body}>
+    <div className={"drawer-body" + (wide ? " roomy" : "")} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} ref={body}>
       <header><div><h2>{title}</h2>{description && <p>{description}</p>}</div>
         <Link className="btn secondary" href={closeHref} scroll={false}>关闭</Link></header>
       <div className="drawer-content">{children}</div>

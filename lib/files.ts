@@ -47,6 +47,7 @@ function detectType(b: Buffer) {
 export async function storeUpload(form: FormData) {
   const file = form.get("file");
   if (!(file instanceof File) || !file.name || file.size < 1 || file.size > MAX_FILE) throw new FileInputError("请选择 1 字节至 25 MB 的文件。");
+  if (!field(form, "title")) form.set("title", basename(file.name.replaceAll("\\","/")).replace(/(.)\.[^.]*$/, "$1").slice(0, 200));
   const metadata = await fileMetadata(form);
   const filename = randomUUID();
   await mkdir(uploadDirectory(), { recursive: true, mode: 0o700 });

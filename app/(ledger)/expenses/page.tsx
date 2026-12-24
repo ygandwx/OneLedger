@@ -8,6 +8,8 @@ import { ENTRY_KINDS, ENTRY_STATUSES, entryNet, type Option } from "@/lib/expens
 import { describePayment, FUNDING_FILTERS, fundingFilter, isWallet, walletFilter } from "@/lib/payment";
 import { DataTable } from "@/components/data-table";
 import { Badge, PageHead } from "@/components/page";
+import { Drawer } from "@/components/drawer";
+import { EntryFiles, EntryUpload } from "../files/entry-files";
 import { ExpenseActions } from "./row-actions";
 
 type Query = Record<string, string | string[] | undefined>;
@@ -38,16 +40,25 @@ export default async function Expenses({ searchParams }: { searchParams: Promise
   const expenses = await db.expense.findMany({
     where, orderBy: [{ date: "desc" }, { createdAt: "desc" }, { id: "desc" }], skip: (page - 1) * 20, take: 20,
     include: { website: true, account: true, card: true, wallet: true, payer: true, owner: true, category: true,
-      _count: { select: { refunds: { where: { deleted: false } } } } },
+      _count: { select: { refunds: { where: { deleted: false } }, files: { where: { archived: false } } } } },
   });
   const filter = (name: string, label: string, options: Option[]) => <label>{label}<select defaultValue={field(name)} name={name}>
     <option value="">全部</option>{options.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}</select></label>;
-  const pageHref = (num: number) => {
+  const listParams = (num: number) => {
     const p = new URLSearchParams();
     for (const key of ["kind","start","end","entity","website","account","card","wallet","funding","category","status"]) if (field(key)) p.set(key, field(key));
-    p.set("page", String(num));
-    return "/expenses?" + p.toString();
+    if (num > 1) p.set("page", String(num));
+    return p;
   };
+  const pageHref = (num: number) => "/expenses?" + listParams(num);
+  const listHref = "/expenses" + (listParams(page).size ? "?" + listParams(page) : "");
+  const filesHref = (id: string) => {
+    const p = listParams(page);
+    p.set("files", id);
+    return "/expenses?" + p;
+  };
+  const opened = field("files") ? await db.expense.findFirst({ where: { id: field("files"), deleted: false },
+    include: { website: true, owner: { select: { id: true, name: true } }, payer: { select: { id: true, name: true } } } }) : null;
   const more = ["website", "account", "card", "wallet", "funding", "category", "status"].filter(key => field(key)).length;
   const filtered = Boolean(more || field("kind") || start || end || entity);
   return <><PageHead title="收支明细" description="个人和各公司的每一笔收入与支出。">
@@ -75,8 +86,15 @@ export default async function Expenses({ searchParams }: { searchParams: Promise
         <span key="amount"><strong className={income === entryNet(e) >= 0n ? "amount-in" : undefined}>{income === entryNet(e) >= 0n ? "+" : "−"}{formatMoney(entryNet(e), e.bookedCurrency).replace(/^-/, "")} {e.bookedCurrency}</strong>
           {(e.originalCurrency !== e.bookedCurrency || e.originalAmount !== e.bookedAmount) && <small>原币 {formatMoney(e.originalAmount, e.originalCurrency)} {e.originalCurrency}</small>}
           {e.fee !== 0n && <small>{income ? "已扣手续费" : "含手续费"} {formatMoney(e.fee, e.bookedCurrency)}</small>}</span>,
-        <ExpenseActions key={e.id} id={e.id} kind={e.kind} editable={!e.refundOfId && !e._count.refunds} refundable={e.status === "已入账" && !e.refundOfId && !e._count.refunds} />,
+        <ExpenseActions key={e.id} id={e.id} kind={e.kind} files={e._count.files} filesHref={filesHref(e.id)} editable={!e.refundOfId && !e._count.refunds} refundable={e.status === "已入账" && !e.refundOfId && !e._count.refunds} />,
       ]; })} />
       {pages > 1 && <div className="actions pager">{page > 1 && <Link className="btn secondary" href={pageHref(page - 1)}>上一页</Link>}<span>{page} / {pages}</span>{page < pages && <Link className="btn secondary" href={pageHref(page + 1)}>下一页</Link>}</div>}
-    </section></>;
+    </section>
+    {field("files") && (opened ? <Drawer key={opened.id} wide title="发票与附件" closeHref={listHref}
+      description={[opened.date, opened.website?.name || opened.counterparty || opened.notes, opened.owner.name, `${opened.kind} ${formatMoney(entryNet(opened), opened.bookedCurrency)} ${opened.bookedCurrency}`].filter(Boolean).join(" · ")}>
+      {field("fileNotice") && <p className="notice" role="status">{field("fileNotice")}</p>}
+      {field("fileError") && <p className="notice" role="alert">{field("fileError")}</p>}
+      <section><EntryFiles expenseId={opened.id} base={filesHref(opened.id)} preview={field("preview")}/></section>
+      <section><h3>上传发票或附件</h3><EntryUpload key={field("preview")} entry={opened} back={filesHref(opened.id)}/></section>
+    </Drawer> : <Drawer title="找不到这笔收支" closeHref={listHref}><p>它可能已被移除，请返回列表核对。</p></Drawer>)}</>;
 }
