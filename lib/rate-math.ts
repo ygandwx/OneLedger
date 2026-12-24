@@ -1,4 +1,4 @@
-import { MoneyDecimal, isCurrency } from "./money";
+import { MoneyDecimal, isCrypto, isCurrency } from "./money";
 
 export type RatePoint = { date: string; base: string; quote: string; rate: string; source: string };
 
@@ -7,9 +7,15 @@ export type RatePoint = { date: string; base: string; quote: string; rate: strin
 export function resolveRate(points: RatePoint[], date: string, from: string, to: string): string | null {
   if (!isCurrency(from) || !isCurrency(to)) throw new Error("不支持该币种");
   if (from === to) return "1";
+  if (isCrypto(from)) return resolveCrypto(points, date, from, to);
+  if (isCrypto(to)) {
+    const rate = resolveCrypto(points, date, to, from);
+    return rate && new MoneyDecimal(1).div(rate).toFixed();
+  }
   const byDay = new Map<string, RatePoint[]>();
   for (const point of points) {
-    if (point.date > date) continue;
+    // Exchange prices of a coin never stand in for a rate between two fiat currencies.
+    if (point.date > date || isCrypto(point.base) || isCrypto(point.quote)) continue;
     const group = byDay.get(point.date) ?? [];
     group.push(point);
     byDay.set(point.date, group);
@@ -33,6 +39,26 @@ export function resolveRate(points: RatePoint[], date: string, from: string, to:
       const second = edge(via, to);
       if (first && second) return first.mul(second).toFixed();
     }
+  }
+  return null;
+}
+
+/**
+ * Coins are quoted by hand, often against a single currency. The latest day with a usable quote sets the price;
+ * the rest of the way uses the fiat rate for the requested date, which may be a different day.
+ */
+function resolveCrypto(points: RatePoint[], date: string, coin: string, to: string): string | null {
+  const prices = points.filter(p => p.date <= date && (p.base === coin || p.quote === coin))
+    .map(p => ({ date: p.date, against: p.base === coin ? p.quote : p.base,
+      rate: p.base === coin ? new MoneyDecimal(p.rate) : new MoneyDecimal(1).div(p.rate) }))
+    // On one day a quote in the wanted currency comes first, then USD.
+    .sort((a, b) => b.date.localeCompare(a.date) || Number(b.against === to) - Number(a.against === to)
+      || Number(b.against === "USD") - Number(a.against === "USD"));
+  for (const price of prices) {
+    if (price.against === to) return price.rate.toFixed();
+    if (isCrypto(price.against)) continue;
+    const rest = resolveRate(points, date, price.against, to);
+    if (rest) return price.rate.mul(rest).toFixed();
   }
   return null;
 }

@@ -15,10 +15,13 @@ export async function GET(request: Request) {
   const report = await getReport(opt)
   if (report.missing.length) return new Response("请先补录汇率：" + report.missing.join("，"), { status: 422 })
   const data = [
-    ...report.totals.map(t => ["期间合计", t.label, "", t.currency, fromMinor(t.amount, t.currency)]),
-    ...report.breakdown.map(t => ["按" + GROUPS[opt.group], t.subject.label, t.label, t.currency, fromMinor(t.amount, t.currency)]),
-    ...report.trend.map(t => ["月度趋势", t.subject.label, t.month, t.currency, fromMinor(t.amount, t.currency)]),
-    ...report.advances.map(t => ["未结清垫付", t.label, "", t.currency, fromMinor(t.amount, t.currency)]),
+    ...report.totals.flatMap(t => ([["收入", t.income], ["支出", t.expense], ["结余", t.income - t.expense]] as const)
+      .map(([label, amount]) => ["期间" + label, t.label, "", t.currency, fromMinor(amount, t.currency)])),
+    ...([["收入", report.income], ["支出", report.expense]] as const).flatMap(([kind, side]) => [
+      ...side.breakdown.map(t => [kind + "按" + GROUPS[opt.group], t.subject.label, t.label, t.currency, fromMinor(t.amount, t.currency)]),
+      ...side.trend.map(t => [kind + "月度趋势", t.subject.label, t.month, t.currency, fromMinor(t.amount, t.currency)]),
+    ]),
+    ...report.advances.map(t => ["未结清垫付与代收", t.label, "", t.currency, fromMinor(t.amount, t.currency)]),
   ]
   const body = "\uFEFF" + ["报表,主体,分组,币种,金额", ...data.map(row => row.map((cell, i) => quoted(cell, i === 4)).join(","))].join("\r\n")
   return new Response(body, { headers: { "Content-Type": "text/csv; charset=utf-8", "Cache-Control": "private, no-store",

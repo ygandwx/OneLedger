@@ -1,5 +1,5 @@
 import { isLedgerDate } from "./expense-date";
-import { isCurrency, toMinor } from "./money";
+import { isFiat, toMinor } from "./money";
 
 export const INVOICE_CATEGORY = "发票收据";
 export class InvoiceInputError extends Error {}
@@ -20,7 +20,7 @@ export function readInvoice(form: FormData, category: string): InvoiceDetails {
   let taxAmount: bigint | null = null, taxCurrency: string | null = null;
   if (tax) {
     taxCurrency = field("taxCurrency");
-    if (!taxCurrency || !isCurrency(taxCurrency)) throw new InvoiceInputError("请选择税额币种。");
+    if (!taxCurrency || !isFiat(taxCurrency)) throw new InvoiceInputError("请选择税额币种。");
     // Red-letter invoices carry a negative tax amount.
     try { taxAmount = toMinor(tax, taxCurrency); }
     catch (error) { throw new InvoiceInputError("税额无效：" + (error instanceof Error ? error.message : "请重新填写") + "。"); }

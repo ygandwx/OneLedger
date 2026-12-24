@@ -4,6 +4,10 @@ import type { Prisma } from "@prisma/client";
 export const WALLET_TYPES = ["微信", "支付宝", "PayPal"];
 export const isWallet = (type?: string | null) => Boolean(type && WALLET_TYPES.includes(type));
 
+/** Exchange accounts and self-custody wallets hold coins and cannot be bound to a payment app. */
+export const isCoinAccount = (type?: string | null) => type === "交易所账户" || type === "链上钱包";
+export const canFundWallet = (type?: string | null) => Boolean(type) && !isWallet(type) && !isCoinAccount(type);
+
 export const FUNDING_FILTERS = { balance: "钱包余额", card: "钱包绑定卡", unspecified: "钱包（未区分）" } as const;
 
 type Tool = { id: string; type: string; name: string; last4?: string | null };
@@ -16,7 +20,7 @@ export function paymentError(card: Tool | null, wallet: Tool | null, keepsUnspec
   if (wallet) {
     if (!isWallet(wallet.type)) return "支付渠道须为微信、支付宝或 PayPal";
     if (!card) return "请选择钱包的资金来源：余额或绑定的卡";
-    if (card.id !== wallet.id && isWallet(card.type)) return "钱包的资金来源须为该钱包余额或一张银行卡";
+    if (card.id !== wallet.id && !canFundWallet(card.type)) return "钱包的资金来源须为该钱包余额或一张银行卡";
   } else if (card && isWallet(card.type) && !keepsUnspecified) return "请选择钱包的资金来源：余额或绑定的卡";
   return null;
 }

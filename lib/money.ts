@@ -1,17 +1,30 @@
 import Decimal from "decimal.js";
 
-export const CURRENCIES = ["CNY", "USD", "GBP", "EUR", "HKD", "SGD", "JPY"] as const;
+export const FIAT_CURRENCIES = ["CNY", "USD", "GBP", "EUR", "HKD", "SGD", "JPY"] as const;
+export const CRYPTO_CURRENCIES = ["USDT", "USDC", "XMR"] as const;
+export const CURRENCIES = [...FIAT_CURRENCIES, ...CRYPTO_CURRENCIES] as const;
 export type Currency = typeof CURRENCIES[number];
 
 export function isCurrency(value: string): value is Currency {
   return CURRENCIES.some(currency => currency === value);
 }
 
+export function isFiat(value: string) {
+  return FIAT_CURRENCIES.some(currency => currency === value);
+}
+
+export function isCrypto(value: string) {
+  return CRYPTO_CURRENCIES.some(currency => currency === value);
+}
+
+// Stablecoins use their usual on-chain precision, XMR its atomic unit.
+const DECIMALS: Partial<Record<Currency, number>> = { JPY: 0, USDT: 6, USDC: 6, XMR: 12 };
+
 export const MoneyDecimal = Decimal.clone({ precision: 64, rounding: Decimal.ROUND_HALF_UP });
 
 function digits(currency: string) {
   if (!isCurrency(currency)) throw new Error("不支持该币种");
-  return currency === "JPY" ? 0 : 2;
+  return DECIMALS[currency] ?? 2;
 }
 
 function checkRange(amount: bigint) {
@@ -31,7 +44,9 @@ export function toMinor(input: string, currency: string): bigint {
 
 export function fromMinor(input: bigint, currency: string): string {
   const places = digits(currency);
-  return new MoneyDecimal(input.toString()).div(10 ** places).toFixed(places);
+  const value = new MoneyDecimal(input.toString()).div(10 ** places);
+  // Long crypto fractions drop trailing zeros but keep at least two places.
+  return value.toFixed(isCrypto(currency) ? Math.max(2, value.decimalPlaces()) : places);
 }
 
 export function normalizeRate(input: string): string {

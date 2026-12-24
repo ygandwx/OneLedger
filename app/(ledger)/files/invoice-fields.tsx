@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { CURRENCIES } from "@/lib/money";
+import { FIAT_CURRENCIES } from "@/lib/money";
 import { INVOICE_CATEGORY } from "@/lib/invoice";
 
 export type InvoiceDraft = {
@@ -19,7 +19,7 @@ export function InvoiceFields({ categories, initialCategory, initial }: { catego
       <label>发票号码<input name="invoiceNumber" maxLength={64} defaultValue={initial.invoiceNumber}/></label>
       <label>开票日期<input type="date" name="invoiceDate" defaultValue={initial.invoiceDate}/></label>
       <label>税额<input name="taxAmount" inputMode="decimal" pattern="-?[0-9]+(\.[0-9]{1,2})?" title="请输入数字，最多两位小数，红字发票可填负数" defaultValue={initial.taxAmount}/></label>
-      <label>税额币种<select name="taxCurrency" defaultValue={initial.taxCurrency}>{CURRENCIES.map(c => <option key={c}>{c}</option>)}</select></label>
+      <label>税额币种<select name="taxCurrency" defaultValue={initial.taxCurrency}>{FIAT_CURRENCIES.map(c => <option key={c}>{c}</option>)}</select></label>
       <label>销售方<input name="sellerName" maxLength={200} defaultValue={initial.sellerName}/></label>
       <label>购买方<input name="buyerName" maxLength={200} defaultValue={initial.buyerName}/></label>
     </div></fieldset>

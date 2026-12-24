@@ -15,6 +15,8 @@ type Props = {
   statementDay: number | null;
   paymentDay: number | null;
   annualFeeDate: string | null;
+  network: string;
+  address: string;
 };
 
 export function CardFields(props: Props) {
@@ -40,6 +42,11 @@ export function CardFields(props: Props) {
     <label>默认支付币种<select name="currency" value={currency} onChange={event => { setCurrency(event.target.value); setCurrencyTouched(true); }}>
       {currencies.map(value => <option key={value}>{value}</option>)}
     </select></label>
+    {type === "链上钱包" && <>
+      <label>网络<input name="network" list="networks" maxLength={40} placeholder="例如 TRC20" defaultValue={props.network}/></label>
+      <datalist id="networks">{["TRC20", "ERC20", "BEP20", "Solana", "Polygon", "Arbitrum", "Monero"].map(value => <option key={value} value={value}/>)}</datalist>
+      <label>收款地址（请勿填写私钥或助记词）<input name="address" maxLength={200} autoComplete="off" defaultValue={props.address}/></label>
+    </>}
     {type === "信用卡" && <>
       <input type="hidden" name="termsUnit" value={unit}/>
       <label>信用额度（{unit}）<input name="creditLimit" inputMode="decimal" value={creditLimit} onChange={event => setCreditLimit(event.target.value)}/></label>

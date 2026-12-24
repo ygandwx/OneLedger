@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { existingTermsCurrency, hasCreditTerms, creditFields, cardStatuses, cardTypes, accountStatuses, currencies, recordType, recordTypes, type RecordType } from "@/lib/records";
 import { toMinor } from "@/lib/money";
+import { isCoinAccount } from "@/lib/payment";
 import { isWallet } from "@/lib/payment";
 import { describeReferences, recordReferences, wouldLoseBindingHistory } from "@/lib/record-references";
 
@@ -103,7 +104,13 @@ async function save(tx: Tx, tab: RecordType, id: string, data: FormData) {
     } else if (creditFields.some(field => val(field) !== "")) {
       throw new InvalidRecord("信用额度、账单日、还款日和年费仅适用于信用卡");
     }
+    const onChain = type === "链上钱包";
+    if (val("network").length > 40 || val("address").length > 200) throw new InvalidRecord("网络或地址过长，请核对");
+    if (isCoinAccount(type) && old && !isCoinAccount(old.type) && await tx.expense.count({where:{cardId:id,walletId:{not:null}}})) {
+      throw new InvalidRecord("该支付工具已作为钱包的扣款卡使用，请另建交易所账户或链上钱包");
+    }
     const row = {
+      network: onChain ? val("network") : "", address: onChain ? val("address") : "",
       name:required(name, "支付工具昵称"), type, entityId, issuer:val("issuer"),
       currency, last4, expiresOn:date(val("expiresOn")), status:choice(val("status"), cardStatuses),
       ...terms, notes,

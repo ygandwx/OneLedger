@@ -1,13 +1,15 @@
 import { convertMinor, MoneyDecimal } from "./money"
+import { entryNet } from "./expense-form"
 
 export type Dimension = { id: string; label: string }
-type Total = Dimension & { currency: string; amount: bigint }
-type Input = {
+export type Total = Dimension & { currency: string; amount: bigint }
+export type ReportRow = {
+  kind?: string;
   status: string; deleted: boolean; bookedAmount: bigint; fee: bigint; settled: boolean;
   payer: Dimension; owner: Dimension; group: Dimension; date: string; bookedCurrency: string; originalCurrency?: string; rateOverride?: string | null
 }
 
-export function includedInReport(row: Pick<Input, "status" | "deleted">) {
+export function includedInReport(row: Pick<ReportRow, "status" | "deleted">) {
   return !row.deleted && (row.status === "已入账" || row.status === "已退款")
 }
 
@@ -18,9 +20,9 @@ function add(map: Map<string, Total>, dim: Dimension, currency: string, amount: 
   else map.set(key, { ...dim, currency, amount })
 }
 
-/** All conversion and rounding is done once per posted line, after adding the booked fee. */
+/** All conversion and rounding is done once per posted line, on the net amount after its fee. */
 export async function calculateReport(
-  rows: Input[],
+  rows: ReportRow[],
   by: "owner" | "payer",
   split: boolean,
   target: string | null,
@@ -34,7 +36,7 @@ export async function calculateReport(
   for (const row of rows) {
     if (!includedInReport(row)) continue
     const currency = target || row.bookedCurrency
-    const net = row.bookedAmount + row.fee
+    const net = entryNet(row)
     let amount: bigint | null = net
     if (currency !== row.bookedCurrency) {
       if (currency === row.originalCurrency && row.rateOverride) {
@@ -58,10 +60,26 @@ export async function calculateReport(
     if (point) point.amount += amount
     else trend.set(trendKey, { id: month, label: month, month, subject, currency, amount })
     if (!row.settled && row.payer.id !== row.owner.id) {
-      const pair = { id: JSON.stringify([row.payer.id, row.owner.id]), label: `${row.payer.label} → ${row.owner.label}` }
+      // The payer is owed for spending it advanced. For income, whoever received the money owes its owner.
+      const [creditor, debtor] = row.kind === "收入" ? [row.owner, row.payer] : [row.payer, row.owner]
+      const pair = { id: JSON.stringify([creditor.id, debtor.id]), label: `${creditor.label} → ${debtor.label}` }
       add(advances, pair, currency, amount)
     }
   }
   return { totals: [...totals.values()], breakdown: [...breakdown.values()], trend: [...trend.values()],
     advances: [...advances.values()], missing: [...missing].sort() }
+}
+
+export type Balance = Dimension & { currency: string; income: bigint; expense: bigint }
+
+/** Income and spending are calculated separately and only meet in the balance of each subject and currency. */
+export function combineTotals(income: Total[], expense: Total[]) {
+  const map = new Map<string, Balance>()
+  for (const [side, totals] of [["income", income], ["expense", expense]] as const) for (const total of totals) {
+    const key = JSON.stringify([total.id, total.currency])
+    const row = map.get(key) ?? { id: total.id, label: total.label, currency: total.currency, income: 0n, expense: 0n }
+    row[side] += total.amount
+    map.set(key, row)
+  }
+  return [...map.values()]
 }
