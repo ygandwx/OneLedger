@@ -3,8 +3,10 @@ import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { db } from "@/lib/db";
 import { isLedgerDate } from "@/lib/expense-date";
+import { INVOICE_CATEGORY, InvoiceInputError, readInvoice } from "@/lib/invoice";
+import { withUploadsLock } from "@/lib/uploads-lock";
 
-export const FILE_CATEGORIES = ["营业执照", "章程", "年报", "合同", "发票收据", "其他"];
+export const FILE_CATEGORIES = ["营业执照", "章程", "年报", "合同", INVOICE_CATEGORY, "其他"];
 export const MAX_FILE = 25 * 1024 * 1024;
 const root = () => resolve(process.env.DATA_DIR || "/data");
 export const uploadDirectory = () => join(root(), "uploads");
@@ -25,7 +27,10 @@ export async function fileMetadata(form: FormData, currentEntityId?: string) {
     if (!expense) throw new FileInputError("文件主体须为关联支出的付款或归属主体。");
   }
   if (recurringId && !await db.recurringItem.count({ where: {id:recurringId, entityId} })) throw new FileInputError("周期事项与文件所属主体不匹配。");
-  return {entityId, category, title, expiresOn, expenseId, recurringId};
+  let invoice;
+  try { invoice = readInvoice(form, category); }
+  catch (error) { throw error instanceof InvoiceInputError ? new FileInputError(error.message) : error; }
+  return {entityId, category, title, expiresOn, expenseId, recurringId, ...invoice};
 }
 function detectType(b: Buffer) {
   if (b.subarray(0,5).toString("ascii") === "%PDF-") return "application/pdf";
@@ -56,4 +61,17 @@ export async function storeUpload(form: FormData) {
     await Promise.all([rm(temp,{force:true}), rm(destination,{force:true})]);
     throw error;
   }
+}
+// Only archived files can go. The row is removed first, so a failure never leaves a record without its original.
+export async function deleteArchivedFile(id: string): Promise<"deleted" | "refused" | "leftover"> {
+  return withUploadsLock(async () => {
+    const file = await db.storedFile.findUnique({where:{id}});
+    if (!file || !(await db.storedFile.deleteMany({where:{id, archived:true}})).count) return "refused";
+    try { await rm(join(uploadDirectory(), basename(file.path)), {force:true}); }
+    catch (error) {
+      console.error("附件原件清除失败", file.path, error instanceof Error ? error.message : "未知错误");
+      return "leftover";
+    }
+    return "deleted";
+  });
 }
