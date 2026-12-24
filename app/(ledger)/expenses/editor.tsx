@@ -4,6 +4,7 @@ import { useActionState, useState } from "react";
 import Link from "next/link";
 import { CURRENCIES } from "@/lib/money";
 import { type ExpenseDraft, type ExpenseOptions, type Option, ORDINARY_STATUSES, INVOICE_STATUSES } from "@/lib/expense-form";
+import { isWallet } from "@/lib/payment";
 import { saveExpense } from "./actions";
 
 type EditorProps = {
@@ -31,7 +32,7 @@ export function ExpenseEditor({ id, initial, options, generated, preserveCurrenc
         next.originalCurrency = options.entities.find(e => e.id === next.ownerId)?.currency ?? "CNY";
       }
       if (!fixedCurrencies.booked && !next.bookedAmount.trim() && !hasFee(next.fee) && !next.rateOverride.trim()) {
-        next.bookedCurrency = options.cards.find(c => c.id === next.cardId)?.currency
+        next.bookedCurrency = options.cards.find(c => c.id === (next.cardId || next.walletId))?.currency
           ?? options.entities.find(e => e.id === next.payerId)?.currency ?? "CNY";
       }
       return next;
@@ -51,16 +52,27 @@ export function ExpenseEditor({ id, initial, options, generated, preserveCurrenc
     set({ bookedCurrency: currency, rateOverride: "" });
   }
 
+  const findCard = (id: string) => options.cards.find(c => c.id === id);
+  const tool = findCard(draft.walletId || draft.cardId);
+  const wallet = isWallet(tool?.type) ? tool : undefined;
+  const keepsUnspecified = Boolean(id && !initial.walletId && wallet && wallet.id === initial.cardId);
+  const fundingCards = options.cards.filter(c => !isWallet(c.type));
+
+  function paymentTool(id: string) {
+    const card = findCard(id);
+    return { ...(isWallet(card?.type) ? { walletId: id, cardId: "" } : { walletId: "", cardId: card?.id ?? "" }), payerId: card?.entityId ?? "" };
+  }
+  function selectSource(value: string) {
+    if (!wallet) return;
+    if (value === "unspecified") return setContext({ walletId: "", cardId: wallet.id, payerId: wallet.entityId });
+    setContext({ walletId: wallet.id, cardId: value, payerId: findCard(value)?.entityId ?? wallet.entityId });
+  }
+
   function selectAccount(id: string) {
     const account = options.accounts.find(a => a.id === id);
     if (!account) return set({ accountId: "" });
-    const card = options.cards.find(c => c.id === account.cardId);
-    setContext({ accountId: id, websiteId: account.websiteId, ownerId: account.entityId, cardId: card?.id ?? "",
-      payerId: card?.entityId ?? "", categoryId: account.lastCategoryId || "cat-other" });
-  }
-  function selectCard(id: string) {
-    const card = options.cards.find(c => c.id === id);
-    setContext({ cardId: id, payerId: card?.entityId ?? "" });
+    setContext({ accountId: id, websiteId: account.websiteId, ownerId: account.entityId,
+      ...paymentTool(account.cardId), categoryId: account.lastCategoryId || "cat-other" });
   }
   const items = (rows: Option[]) => rows.map(o => <option key={o.id} value={o.id}>{o.name}</option>);
   const currencies = CURRENCIES.map(c => <option key={c}>{c}</option>);
@@ -70,7 +82,11 @@ export function ExpenseEditor({ id, initial, options, generated, preserveCurrenc
         <label>账号<select name="accountId" value={draft.accountId} onChange={e => selectAccount(e.target.value)}><option value="">无账号</option>{items(options.accounts)}</select></label>
         <label>交易日期<input type="date" name="date" required value={draft.date} onChange={e => set({ date: e.target.value })} /></label>
         <label>网站<select name="websiteId" required={!generated} value={draft.websiteId} onChange={e => set({ websiteId: e.target.value, accountId: "" })}><option value="">请选择</option>{items(options.websites)}</select></label>
-        <label>支付工具<select name="cardId" required={!generated} value={draft.cardId} onChange={e => selectCard(e.target.value)}><option value="">请选择</option>{items(options.cards)}</select></label>
+        <label>支付工具<select required={!generated} value={tool?.id ?? ""} onChange={e => setContext(paymentTool(e.target.value))}><option value="">请选择</option>{items(options.cards)}</select></label>
+        {wallet && <label>资金来源<select required value={draft.walletId ? draft.cardId : "unspecified"} onChange={e => selectSource(e.target.value)}>
+          <option value="">请选择余额或绑定的卡</option>{keepsUnspecified && <option value="unspecified">未区分（原记录）</option>}
+          <option value={wallet.id}>余额</option>{items(fundingCards)}</select></label>}
+        <input type="hidden" name="cardId" value={draft.cardId} /><input type="hidden" name="walletId" value={draft.walletId} />
         <label>付款主体<select name="payerId" required value={draft.payerId} onChange={e => setContext({ payerId: e.target.value })}><option value="">请选择</option>{items(options.entities)}</select></label>
         <label>归属主体<select name="ownerId" required value={draft.ownerId} onChange={e => setContext({ ownerId: e.target.value })}><option value="">请选择</option>{items(options.entities)}</select></label>
       </div>

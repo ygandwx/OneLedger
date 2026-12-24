@@ -6,7 +6,7 @@ import { calculateReport, type Dimension } from "@/lib/report-totals"
 
 export type ReportParams = Record<string, string | string[] | undefined>
 const first = (params: ReportParams, key: string) => [params[key]].flat()[0] || ""
-export const GROUPS = { category: "分类", website: "网站", account: "账号", card: "支付工具" } as const
+export const GROUPS = { category: "分类", website: "网站", account: "账号", card: "实际扣款账户", wallet: "支付渠道" } as const
 export function reportOptions(params: ReportParams) {
   const today = todayLocal()
   const value = first(params, "period")
@@ -32,9 +32,9 @@ export async function getReport(opt: ReturnType<typeof reportOptions>) {
   const rows = await db.expense.findMany({ where: { date: { gte: opt.start, lte: opt.end },
     deleted: false, status: { in: ["已入账", "已退款"] },
     ...(opt.subjects.length ? { [opt.by === "payer" ? "payerId" : "ownerId"]: { in: opt.subjects } } : {}),
-  }, include: { category: true, website: true, account: true, card: true, payer: true, owner: true }, orderBy: { date: "asc" } })
+  }, include: { category: true, website: true, account: true, card: true, wallet: true, payer: true, owner: true }, orderBy: { date: "asc" } })
   const inputs = rows.map(row => {
-    const groupRef = row[opt.group]
+    const groupRef = opt.group === "wallet" ? row.wallet ?? row.card : row[opt.group]
     const group = { id: groupRef?.id ?? "-", label: groupRef && "name" in groupRef ? groupRef.name :
       row.account && opt.group === "account" ? `${row.website?.name ?? ""} · ${row.account.identifier}` : "未指定" }
     return { ...row, group, owner: { id: row.ownerId, label: row.owner.name }, payer: { id: row.payerId, label: row.payer.name } }

@@ -88,6 +88,7 @@ model Card {
   logs           CardStatusLog[]
   bindings       Binding[]
   expenses       Expense[]
+  walletExpenses Expense[]       @relation("Wallet")
   recurringItems RecurringItem[]
 }
 
@@ -158,6 +159,8 @@ model Expense {
   account          Account?       @relation(fields: [accountId], references: [id], onDelete: Restrict)
   cardId           String?
   card             Card?          @relation(fields: [cardId], references: [id], onDelete: Restrict)
+  walletId         String?
+  wallet           Card?          @relation("Wallet", fields: [walletId], references: [id], onDelete: Restrict)
   payerId          String
   payer            Entity         @relation("Payer", fields: [payerId], references: [id], onDelete: Restrict)
   ownerId          String
