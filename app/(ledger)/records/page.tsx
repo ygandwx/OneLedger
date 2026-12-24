@@ -8,11 +8,14 @@ import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { accountCurrencies } from "@/lib/account-currencies";
 import { fromMinor } from "@/lib/money";
-import { cardGroups, existingTermsCurrency, hasCreditTerms, currencies, recordType, recordTypes, type RecordType } from "@/lib/records";
+import { cardExpired, cardGroups, closedCardStatuses, existingTermsCurrency, hasCreditTerms, currencies, recordType, recordTypes, type RecordType } from "@/lib/records";
 import { describeReferences, recordReferences } from "@/lib/record-references";
 import { editRecord, saveRecord } from "./actions";
 import { AccountFields } from "./account-fields";
 import { CardFields } from "./card-fields";
+import { CardHandling } from "./card-handling";
+import { finalRepayment } from "@/lib/card-lifecycle";
+import { todayLocal } from "@/lib/calendar";
 
 type Option = { id: string; label: string };
 type Query = Record<string, string | string[] | undefined>;
@@ -33,7 +36,9 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
   const query = await searchParams;
   const param = (key: string) => typeof query[key] === "string" ? query[key] : "";
   const tab = recordType(param("tab"));
-  const edit = param("edit"), remove = param("remove"), owner = param("owner");
+  const today = todayLocal();
+  const handle = tab === "cards" ? param("handle") : "";
+  const edit = param("edit") || handle, remove = param("remove"), owner = param("owner");
   const selected = remove || edit;
   const showArchived = param("archived") === "1";
   const [entities, websites, accounts, cards, bindings] = await Promise.all([
@@ -50,7 +55,7 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
   const binding = tab === "bindings" ? bindings.find(x=>x.id===selected) : undefined;
   const record = entity || website || account || card || binding;
   const [subs,logs] = card && !remove ? await Promise.all([
-    db.recurringItem.findMany({where:{cardId:card.id,type:"订阅",status:"有效"},orderBy:{title:"asc"}}),
+    db.recurringItem.findMany({where:{cardId:card.id,status:"有效"},orderBy:{title:"asc"}}),
     db.cardStatusLog.findMany({where:{cardId:card.id},orderBy:{changedAt:"desc"}}),
   ]) : [[],[]];
 
@@ -85,7 +90,8 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
       return rows.length ? [{ id:g.name, title:<strong>{g.name}</strong>, aside:<small>{rows.length} 个</small>, rows:rows.map(x=>({id:x.id,cells:[
         <span key="name">{x.name}{(x.issuer || x.network) && <small>{[x.issuer,x.network].filter(Boolean).join(" · ")}</small>}</span>,
         x.type, x.last4 || "—", x.entity.name, accountCurrencies(x).join("、"), uses(x.id) ? `${uses(x.id)} 个账号` : "—",
-        <Badge key="status">{x.status}</Badge>, editLink("cards",x.id)]})) }] : [];
+        <span key="status">{!(x.status === "正常" && cardExpired(x,today)) && <Badge>{x.status}</Badge>}{cardExpired(x,today) && <> <Badge>已过期</Badge></>}{x.status === "已更换" && x.replacement && <small>新卡 {cardLabel(x.replacement)}</small>}</span>,
+        <span key="actions" className="row-actions">{editLink("cards",x.id)}{(x.expiresOn || g.name === "银行卡") && !x.archived && !closedCardStatuses.includes(x.status) && <Link href={href("cards",{handle:x.id})} scroll={false}>续期或更换</Link>}</span>]})) }] : [];
     });
     list = <section className="panel flush">{groups.length ? <GroupedTable headers={["账户名称","类型","尾号","所属主体","币种","用于扣款","状态","操作"]} groups={groups}/>
       : <div className="empty"><h2>{showArchived ? "没有已归档的支付账户" : "还没有支付账户"}</h2>{!showArchived && "添加银行卡、公司账户、微信或支付宝后，就能记录每笔钱从哪里出、到哪里去。"}</div>}</section>;
@@ -117,7 +123,6 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
   const references = remove && record ? describeReferences(await recordReferences(db,tab,record.id)) : "";
   const currentBindings = card ? bindings.filter(x=>x.cardId===card.id && !x.endDate) : [];
   const cardUnit = card && existingTermsCurrency(card);
-  const today = new Intl.DateTimeFormat("en-CA",{timeZone:process.env.TZ || "Asia/Shanghai",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
   const heading = sites ? { title:"网站与账号", description:"各平台的登录账号、归属和默认扣款账户。" }
     : tab === "cards" ? { title:"支付账户", description:"银行卡、公司账户、微信、支付宝和虚拟货币钱包。" }
     : { title:"个人与公司", description:"收支归属的主体，也就是本人和各家公司。" };
@@ -158,18 +163,23 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
           <Link className="btn secondary" href={listHref} scroll={false}>取消</Link></div>
       </form>}
     </Drawer>}
-    {!remove && (edit==="new" || record) && <Drawer key={tab+edit} title={(record ? "编辑" : "添加") + recordTypes[tab]} description={record && recordName} closeHref={listHref}>
+    {handle && !remove && card && <Drawer key={"handle"+card.id} title="续期、更换或销毁" description={recordName} closeHref={listHref}>
+      {["已更换","已销毁"].includes(card.status) ? <p>这张卡已标为{card.status}。<Link href={href("cards",{edit:card.id})} scroll={false}>查看记录</Link></p>
+        : <CardHandling id={card.id} name={card.name} expiresOn={card.expiresOn} today={today} cancelHref={listHref} finalRepayment={finalRepayment(card,today)}
+          uses={[...currentBindings.map(x=>accountLabel(x.account)),...subs.map(x=>x.type+"："+x.title)]} others={usable().filter(x=>x.id!==card.id)}/>}
+    </Drawer>}
+    {!remove && !handle && (edit==="new" || record) && <Drawer key={tab+edit} title={(record ? "编辑" : "添加") + recordTypes[tab]} description={record && recordName} closeHref={listHref}>
       {alert}
       {card && (card.status !== "正常" || card.archived) && <section>
         <h3>更换扣款账户</h3>
         {card.replacement && <p>已替换为 {cardLabel(card.replacement)}</p>}
         {currentBindings.length + subs.length ? <>
-          <p className="muted">此账户{card.archived ? "已归档" : `状态为${card.status}`}，仍有 {currentBindings.length} 个账号和 {subs.length} 个有效订阅在用。</p>
-          <ul>{currentBindings.map(x=><li key={x.id}>{accountLabel(x.account)}</li>)}{subs.map(x=><li key={x.id}>订阅：{x.title}</li>)}</ul>
+          <p className="muted">此账户{card.archived ? "已归档" : `状态为${card.status}`}，仍有 {currentBindings.length} 个账号和 {subs.length} 个周期付款在用。</p>
+          <ul>{currentBindings.map(x=><li key={x.id}>{accountLabel(x.account)}</li>)}{subs.map(x=><li key={x.id}>{x.type}：{x.title}</li>)}</ul>
           <form action={editRecord}><ActionFields tab={tab} id={card.id} op="replace"/><div className="grid" style={{alignItems:"end"}}>
             <Select label="改用" name="newId" options={usable().filter(x=>x.id!==card.id)}/>
             <button type="submit">全部更换</button></div>
-          </form></> : <p className="muted">没有账号或有效订阅在使用它。</p>}
+          </form></> : <p className="muted">没有账号或周期付款在使用它。</p>}
       </section>}
       <section>
         <ActionForm action={saveRecord} submitLabel={record ? "保存修改" : "添加" + recordTypes[tab]} cancelHref={listHref}>
@@ -206,7 +216,7 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
         </ActionForm>
       </section>
       {logs.length > 0 && <section><h3>状态变更记录</h3>
-        <DataTable headers={["时间","变更","原因"]} rows={logs.map(x=>[x.changedAt.toLocaleString("zh-CN",{timeZone:process.env.TZ || "Asia/Shanghai"}), x.oldStatus + " → " + x.newStatus,x.reason || "—"])}/>
+        <DataTable headers={["时间","变更","原因"]} rows={logs.map(x=>[x.effectiveOn || x.changedAt.toLocaleString("zh-CN",{timeZone:process.env.TZ || "Asia/Shanghai"}), x.newExpiresOn ? `有效期 ${x.oldExpiresOn || "未填"} → ${x.newExpiresOn}` : x.oldStatus + " → " + x.newStatus,x.reason || "—"])}/>
       </section>}
       {record && <section><h3>{"archived" in record ? "归档或删除" : "结束或删除"}</h3>
         <p className="muted">{"archived" in record ? "不再使用时建议归档，历史记录会完整保留。" : "结束绑定后，历史记录会完整保留。"}</p>

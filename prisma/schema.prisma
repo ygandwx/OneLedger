@@ -64,48 +64,52 @@ model CompanyProfile {
 }
 
 model Card {
-  id             String          @id @default(cuid())
-  entityId       String
-  entity         Entity          @relation(fields: [entityId], references: [id], onDelete: Restrict)
-  type           String
-  name           String
-  issuer         String          @default("")
-  last4          String?
-  network        String          @default("")
-  address        String          @default("")
-  currency       String
-  expiresOn      String?
-  status         String          @default("正常")
-  replacementId  String?
-  replacement    Card?           @relation("Replacement", fields: [replacementId], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  replacedCards  Card[]          @relation("Replacement")
-  extraCurrencies String         @default("")
-  accountNumber  String?
-  termsCurrency  String?
-  creditLimit    BigInt?
-  statementDay   Int?
-  paymentDay     Int?
-  annualFee      BigInt?
-  annualFeeDate  String?
-  notes          String          @default("")
-  archived       Boolean         @default(false)
-  logs           CardStatusLog[]
-  bindings       Binding[]
-  expenses       Expense[]
-  walletExpenses Expense[]       @relation("Wallet")
-  transfersOut   Transfer[]      @relation("TransferFrom")
-  transfersIn    Transfer[]      @relation("TransferTo")
-  recurringItems RecurringItem[]
+  id              String          @id @default(cuid())
+  entityId        String
+  entity          Entity          @relation(fields: [entityId], references: [id], onDelete: Restrict)
+  type            String
+  name            String
+  issuer          String          @default("")
+  last4           String?
+  network         String          @default("")
+  address         String          @default("")
+  currency        String
+  expiresOn       String?
+  status          String          @default("正常")
+  replacementId   String?
+  replacement     Card?           @relation("Replacement", fields: [replacementId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  replacedCards   Card[]          @relation("Replacement")
+  extraCurrencies String          @default("")
+  accountNumber   String?
+  termsCurrency   String?
+  creditLimit     BigInt?
+  statementDay    Int?
+  paymentDay      Int?
+  annualFee       BigInt?
+  annualFeeDate   String?
+  finalPaymentDue String?
+  notes           String          @default("")
+  archived        Boolean         @default(false)
+  logs            CardStatusLog[]
+  bindings        Binding[]
+  expenses        Expense[]
+  walletExpenses  Expense[]       @relation("Wallet")
+  transfersOut    Transfer[]      @relation("TransferFrom")
+  transfersIn     Transfer[]      @relation("TransferTo")
+  recurringItems  RecurringItem[]
 }
 
 model CardStatusLog {
-  id        String   @id @default(cuid())
-  cardId    String
-  card      Card     @relation(fields: [cardId], references: [id], onDelete: Restrict)
-  oldStatus String
-  newStatus String
-  changedAt DateTime @default(now())
-  reason    String   @default("")
+  id           String   @id @default(cuid())
+  cardId       String
+  card         Card     @relation(fields: [cardId], references: [id], onDelete: Restrict)
+  oldStatus    String
+  newStatus    String
+  changedAt    DateTime @default(now())
+  reason       String   @default("")
+  effectiveOn  String?
+  oldExpiresOn String?
+  newExpiresOn String?
 
   @@index([cardId, changedAt])
 }
@@ -225,31 +229,47 @@ model Transfer {
 }
 
 model RecurringItem {
-  id             String       @id @default(cuid())
+  id             String         @id @default(cuid())
   type           String
   title          String
   entityId       String
-  entity         Entity       @relation(fields: [entityId], references: [id], onDelete: Restrict)
+  entity         Entity         @relation(fields: [entityId], references: [id], onDelete: Restrict)
   websiteId      String?
-  website        Website?     @relation(fields: [websiteId], references: [id], onDelete: Restrict)
+  website        Website?       @relation(fields: [websiteId], references: [id], onDelete: Restrict)
   accountId      String?
-  account        Account?     @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  account        Account?       @relation(fields: [accountId], references: [id], onDelete: Restrict)
   cardId         String?
-  card           Card?        @relation(fields: [cardId], references: [id], onDelete: Restrict)
+  card           Card?          @relation(fields: [cardId], references: [id], onDelete: Restrict)
   amount         BigInt?
   currency       String?
   frequency      String
-  intervalMonths Int          @default(1)
+  intervalMonths Int            @default(1)
   anchorDay      Int
   nextDue        String
-  reminderDays   String       @default("7,1")
-  autoGenerate   Boolean      @default(false)
-  status         String       @default("有效")
-  notes          String       @default("")
+  reminderDays   String         @default("7,1")
+  autoGenerate   Boolean        @default(false)
+  status         String         @default("有效")
+  notes          String         @default("")
   expenses       Expense[]
   files          StoredFile[]
+  logs           RecurringLog[]
 
   @@index([status, nextDue])
+}
+
+// What was done with an item: finished occurrences, pauses and the cancellation.
+model RecurringLog {
+  id           String        @id @default(cuid())
+  recurringId  String
+  recurring    RecurringItem @relation(fields: [recurringId], references: [id], onDelete: Restrict)
+  action       String
+  date         String
+  occurrence   String?
+  reason       String        @default("")
+  serviceUntil String?
+  createdAt    DateTime      @default(now())
+
+  @@index([recurringId, createdAt])
 }
 
 model StoredFile {
@@ -275,6 +295,33 @@ model StoredFile {
   sellerName    String?
   buyerName     String?
   archived      Boolean        @default(false)
+  startsOn      String?
+  reminderDays  String         @default("30,7,1")
+  status        String         @default("有效")
+  endedOn       String?
+  endReason     String         @default("")
+  renewalOfId   String?
+  renewalOf     StoredFile?    @relation("Renewal", fields: [renewalOfId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  renewals      StoredFile[]   @relation("Renewal")
+  currentFileId String?
+  periods       FilePeriod[]
+
+  @@index([renewalOfId])
+}
+
+// The earlier periods of a renewed document. The current one stays on the document itself, so lists and reminders need nothing else.
+// attachmentId is the file supplied for that period; empty means the period before it still applies (the document's own file for period 1).
+model FilePeriod {
+  id           String     @id @default(cuid())
+  fileId       String
+  file         StoredFile @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  number       Int
+  startsOn     String?
+  expiresOn    String
+  attachmentId String?
+  renewedOn    String
+
+  @@unique([fileId, number])
 }
 
 model ExchangeRate {

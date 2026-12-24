@@ -4,8 +4,11 @@ import { revalidatePath } from "next/cache"
 import { db } from "@/lib/db"
 import { requireUser } from "@/lib/auth"
 import { isCurrency, toMinor } from "@/lib/money"
-import { validDate } from "@/lib/calendar"
-import { FREQUENCIES, ITEM_TYPES, followingDue } from "@/lib/recurrence-dates"
+import { todayLocal, validDate } from "@/lib/calendar"
+import { InvalidRecord } from "@/lib/invalid-record"
+import { settleNotices } from "@/lib/notices"
+import { cancelItem, finishItem, pauseItem, resumeItem } from "@/lib/recurring-lifecycle"
+import { FREQUENCIES, ITEM_TYPES } from "@/lib/recurrence-dates"
 
 const field = (form: FormData, name: string) => String(form.get(name) || "").trim()
 function invalid(message: string, id: string): never {
@@ -17,11 +20,11 @@ export async function saveRecurring(form: FormData) {
   const id = field(form,"id")
   const old = id ? await db.recurringItem.findUnique({ where: { id } }) : null
   if (id && !old) invalid("找不到该事项", "")
-  const title = field(form,"title"), type = field(form,"type"), frequency = field(form,"frequency"), status = field(form,"status")
+  const title = field(form,"title"), type = field(form,"type"), frequency = field(form,"frequency")
   const nextDue = field(form,"nextDue"), days = field(form,"reminderDays").split(/[,，\s]+/).filter(Boolean)
   const intervalMonths = frequency === "每 N 月" ? Number(field(form,"intervalMonths")) : 1
   if (!title || !ITEM_TYPES.some(t => t === type) || !FREQUENCIES.some(f => f === frequency) ||
-    !["有效","暂停","已取消"].includes(status) || !validDate(nextDue)) invalid("请检查标题、状态、周期和到期日期", id)
+    !validDate(nextDue)) invalid("请检查标题、周期和到期日期", id)
   if (!Number.isInteger(intervalMonths) || intervalMonths < 1 || intervalMonths > 1200) invalid("每 N 月的间隔须在 1 至 1200 之间", id)
   if (!days.length || days.some(day => !/^\d{1,3}$/.test(day) || Number(day) > 365)) invalid("提醒天数须为 0 至 365 的整数，用逗号分隔", id)
   const entityId = field(form,"entityId"), accountId = field(form,"accountId") || null, cardId = field(form,"cardId") || null
@@ -47,25 +50,41 @@ export async function saveRecurring(form: FormData) {
     try { amount = toMinor(amountText, currency) } catch { invalid("预计金额无效，请检查小数位数及金额范围", id) }
     if (amount < 0n) invalid("预计支出金额不能小于零", id)
   }
-  const data = { title, type, frequency, nextDue, intervalMonths, status, entityId, websiteId, accountId, cardId, amount, currency,
+  const data = { title, type, frequency, nextDue, intervalMonths, entityId, websiteId, accountId, cardId, amount, currency,
     anchorDay: nextDue === old?.nextDue ? old.anchorDay : Number(nextDue.slice(8)),
     reminderDays: [...new Set(days.map(Number))].sort((a,b) => b-a).join(","), autoGenerate: form.get("autoGenerate") === "on", notes: field(form,"notes") }
   if (old) {
     const edited = await db.recurringItem.updateMany({ where: { id, nextDue: field(form,"priorDue") }, data })
     if (!edited.count) invalid("到期日已更新，请刷新核对后再保存", id)
+    if (old.nextDue !== nextDue) await settleNotices(db, "周期事项", id)
   } else await db.recurringItem.create({ data })
   revalidatePath("/")
   redirect("/recurring")
 }
 export async function finishOccurrence(form: FormData) {
   await requireUser()
-  const id = field(form,"id"), item = await db.recurringItem.findUnique({ where: { id } })
-  if (item?.status === "有效" && item.nextDue === field(form,"priorDue")) {
-    const nextDue = followingDue(item.nextDue, item.frequency, item.intervalMonths, item.anchorDay)
-    await db.recurringItem.updateMany({ where: { id, status: "有效", nextDue: item.nextDue },
-      data: nextDue ? { nextDue } : { status: "暂停" } })
-    await db.notification.updateMany({ where: { itemType: "周期事项", itemId: id, dueDate: item.nextDue, channel: "站内", read: false }, data: { read: true } })
-  }
-  revalidatePath("/")
+  await db.$transaction(tx => finishItem(tx, field(form,"id"), field(form,"priorDue"), todayLocal()))
+  revalidatePath("/", "layout")
   redirect(field(form,"from") === "home" ? "/" : "/recurring")
+}
+/** Pauses, resumes or cancels an item, and keeps what was done in its history. */
+export async function handleItem(_previous: string, form: FormData): Promise<string> {
+  await requireUser()
+  const id = field(form,"id"), op = field(form,"op"), today = todayLocal(), reason = field(form,"reason").slice(0, 200)
+  let notice = ""
+  try {
+    await db.$transaction(async tx => {
+      if (op === "pause") { await pauseItem(tx, id, reason, today); notice = "已暂停，恢复前不再提醒和记账" }
+      else if (op === "resume") { await resumeItem(tx, id, field(form,"nextDue"), today); notice = "已恢复，暂停期间不补记" }
+      else if (op === "cancel") {
+        const pending = await cancelItem(tx, id, { on: field(form,"on"), reason, serviceUntil: field(form,"serviceUntil") }, today)
+        notice = "已取消，可在“已结束”中查看" + (pending ? `。还有 ${pending} 笔待确认支出，这一期可能已扣款，请在首页核对` : "")
+      } else throw new InvalidRecord("请选择处理方式")
+    })
+  } catch (error) {
+    if (error instanceof InvalidRecord) return error.message
+    throw error
+  }
+  revalidatePath("/", "layout")
+  redirect("/recurring?" + new URLSearchParams({ notice }))
 }

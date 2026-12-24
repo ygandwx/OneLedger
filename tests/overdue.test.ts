@@ -6,7 +6,8 @@ import { join } from "node:path"
 import type { PrismaClient } from "@prisma/client"
 
 const dir = mkdtempSync(join(tmpdir(), "ledger-overdue-"))
-process.env.DATABASE_URL = "file:" + join(dir, "ledger.db")
+// One connection, because the PRAGMAs in the migrations apply to the connection that runs them.
+process.env.DATABASE_URL = "file:" + join(dir, "ledger.db") + "?connection_limit=1"
 delete process.env.TELEGRAM_BOT_TOKEN
 delete process.env.TELEGRAM_CHAT_ID
 let db: PrismaClient

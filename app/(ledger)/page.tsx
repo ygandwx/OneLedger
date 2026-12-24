@@ -21,8 +21,8 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     dueEvents(today, 30),
     db.expense.findMany({ where: { status: "待确认", deleted: false }, include: { owner: true, website: true, recurring: true }, orderBy: { date: "asc" } }),
     db.card.findMany({ where: { OR: [{ status: {not: "正常"} }, {archived:true}], AND: [{ OR: [
-      {bindings: { some: { endDate: null } }}, {recurringItems: { some: { status: "有效", type:"订阅" } }}
-    ] }] }, include: {entity:true, _count:{select:{bindings:{where:{endDate:null}}, recurringItems:{where:{status:"有效", type:"订阅"}}}}} }),
+      {bindings: { some: { endDate: null } }}, {recurringItems: { some: { status: "有效" } }}
+    ] }] }, include: {entity:true, _count:{select:{bindings:{where:{endDate:null}}, recurringItems:{where:{status:"有效"}}}}} }),
     db.notification.count({ where:{ channel:"站内", read:false } }),
   ])
   type Sums = Map<string, { income: bigint; expense: bigint }>
@@ -45,7 +45,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     {notice && <p role="alert" className="notice">{notice}</p>}
     {unread > 0 && <p className="notice">有 {unread} 项未读提醒。<a href="/settings#notices">查看提醒</a></p>}
     {cards.length > 0 && <section className="notice warning"><strong>{cards.length} 个支付账户已不可用，但仍在扣款</strong>
-      {cards.map(c => <div key={c.id}>{c.name}（{c.entity.name}，{c.archived ? "已归档" : c.status}）：{[c._count.bindings && `${c._count.bindings} 个账号`, c._count.recurringItems && `${c._count.recurringItems} 个订阅`].filter(Boolean).join("、")}在用。<a href={"/records?tab=cards&edit="+c.id}>更换扣款账户</a></div>)}</section>}
+      {cards.map(c => <div key={c.id}>{c.name}（{c.entity.name}，{c.archived ? "已归档" : c.status}）：{[c._count.bindings && `${c._count.bindings} 个账号`, c._count.recurringItems && `${c._count.recurringItems} 个周期付款`].filter(Boolean).join("、")}在用。<a href={"/records?tab=cards&edit="+c.id}>更换扣款账户</a></div>)}</section>}
     <div className="columns">{sides.map(([label, bucket]) => <article className="panel flush" key={label}>
       <h2>{label}收支</h2><DataTable headers={["币种","收入","支出","结余"]} numeric={[1,2,3]} empty="暂无已入账的收支" rows={[...bucket].sort(([a],[b]) => CURRENCIES.indexOf(a as Currency) - CURRENCIES.indexOf(b as Currency)).map(([c, s]) => [c, formatMoney(s.income,c), formatMoney(s.expense,c), <strong key="net">{formatMoney(s.income - s.expense,c)}</strong>])}/>
     </article>)}</div>
@@ -60,6 +60,6 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     <section className="panel flush"><h2>逾期与未来 30 天到期{overdue > 0 && <> <span className="badge bad">{overdue} 项逾期</span></>}</h2><DataTable headers={["到期日","事项","所属主体","类型","操作"]} empty="没有逾期事项，未来 30 天也没有到期事项" rows={due.map(e => [
       <span key="date">{e.date}{e.daysBefore < 0 ? <><br/><span className="badge bad">{dueLabel(e.daysBefore)}</span></> : <small>{dueLabel(e.daysBefore)}</small>}</span>,
       <a key="open" href={e.href}>{e.title}</a>, e.entity, e.kind === "卡片到期" ? "支付账户到期" : e.kind,
-      e.awaitingFinish ? <form key="finish" action={finishOccurrence}><input type="hidden" name="id" value={e.id}/><input type="hidden" name="priorDue" value={e.date}/><input type="hidden" name="from" value="home"/><button className="link" aria-label={`完成本期：${e.title}`}>完成本期</button></form> : null])}/></section>
+      e.awaitingFinish ? <form key="finish" action={finishOccurrence}><input type="hidden" name="id" value={e.id}/><input type="hidden" name="priorDue" value={e.date}/><input type="hidden" name="from" value="home"/><button className="link" aria-label={`完成本期：${e.title}`}>完成本期</button></form> : e.handle ? <a key="handle" href={e.href} aria-label={`处理：${e.title}`}>处理</a> : null])}/></section>
   </>
 }

@@ -12,7 +12,7 @@ export function Tabs({ label, links }: { label: string; links: { href: string; t
 }
 
 const tones: Record<string, string> = {
-  正常: "good", 有效: "good", 已入账: "good", 已退款: "", 待确认: "warn", 冻结: "bad", 挂失: "bad", 已过期: "bad", 暂停: "warn",
+  正常: "good", 当前: "good", 有效: "good", 已入账: "good", 已退款: "", 待确认: "warn", 冻结: "bad", 挂失: "bad", 已过期: "bad", 暂停: "warn",
 };
 export function Badge({ children }: { children: string }) {
   return <span className={["badge", tones[children]].filter(Boolean).join(" ")}>{children}</span>;

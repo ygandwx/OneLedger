@@ -80,7 +80,7 @@ async function generateDue(today: string) {
       const rate = booked === currency ? "1" : await lookupRate(current, currency, booked)
       const updated = await db.$transaction(async tx => {
         const moved = await tx.recurringItem.updateMany({ where: { id: item.id, nextDue: current, autoGenerate: true, status: "有效" },
-          data: next ? { nextDue: next } : { status: "暂停" } })
+          data: next ? { nextDue: next } : { status: "已完成" } })
         if (!moved.count) return false
         await tx.expense.upsert({ where: { recurringId_occurrenceDate: { recurringId: item.id, occurrenceDate: current } },
           create: { date: current, recurringId: item.id, occurrenceDate: current, ownerId: item.entityId,
