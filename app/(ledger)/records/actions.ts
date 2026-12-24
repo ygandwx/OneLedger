@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { existingTermsCurrency, hasCreditTerms, creditFields, cardStatuses, cardTypes, accountStatuses, currencies, recordType, recordTypes, type RecordType } from "@/lib/records";
 import { toMinor } from "@/lib/money";
+import { readAccountNumber, storeExtraCurrencies } from "@/lib/account-currencies";
 import { isCoinAccount, isWallet } from "@/lib/payment";
 import { describeReferences, recordReferences, wouldLoseBindingHistory } from "@/lib/record-references";
 
@@ -72,6 +73,10 @@ async function setDefaultCard(tx: Tx, accountId: string, cardId: string) {
   if (cardId) await tx.binding.create({data:{accountId,cardId,startDate:today()}});
 }
 
+function accountInput<T>(read: () => T): T {
+  try { return read(); } catch (e) { throw new InvalidRecord(e instanceof Error ? e.message : "请核对账户信息"); }
+}
+
 async function save(tx: Tx, tab: RecordType, id: string, data: FormData) {
   const val = (k: string) => field(data, k);
   const name = val("name"), notes = val("notes");
@@ -104,7 +109,8 @@ async function save(tx: Tx, tab: RecordType, id: string, data: FormData) {
   }
   if (tab === "cards") {
     const old = id ? await tx.card.findUniqueOrThrow({where:{id}}) : null;
-    const currency = choice(val("currency"), currencies), last4 = val("last4") || null;
+    const currency = choice(val("currency"), currencies), fullNumber = val("type") === "银行账户" && val("numberMode") === "full";
+    const { accountNumber, last4 } = fullNumber ? accountInput(() => readAccountNumber(val("accountNumber"))) : { accountNumber:null, last4:val("last4") || null };
     if (last4 && !/^\d{4}$/.test(last4)) throw new InvalidRecord("卡号后四位须为四位数字");
     const entityId = val("entityId");
     if (old?.entityId !== entityId) await tx.entity.findFirstOrThrow({where:{id:entityId,archived:false}});
@@ -134,6 +140,7 @@ async function save(tx: Tx, tab: RecordType, id: string, data: FormData) {
     const row = {
       network: onChain ? val("network") : "", address: onChain ? val("address") : "",
       name:required(name, "支付账户昵称"), type, entityId, issuer:val("issuer"),
+      extraCurrencies:accountInput(() => storeExtraCurrencies(type, currency, data.getAll("extraCurrencies").map(String))), accountNumber,
       currency, last4, expiresOn:date(val("expiresOn")), status:choice(val("status"), cardStatuses),
       ...terms, notes,
     };

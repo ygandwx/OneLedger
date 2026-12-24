@@ -23,7 +23,7 @@ export async function ExpenseScreen({ id, copy, preview = "", kind: requested }:
   const [entities, websites, cards, accounts, categories, recurring, history] = await Promise.all([
     db.entity.findMany({ where: { OR: [{ archived: false }, { id: { in: id && source ? [source.ownerId, source.payerId] : [] } }] }, orderBy: { name: "asc" }, select: { id: true, name: true, currency: true } }),
     db.website.findMany({ where: keep(source?.websiteId), orderBy: { name: "asc" }, select: { id: true, name: true } }),
-    db.card.findMany({ where: keep(source?.cardId, source?.walletId), orderBy: { name: "asc" }, select: { id: true, name: true, entityId: true, currency: true, type: true, status: true, last4: true } }),
+    db.card.findMany({ where: keep(source?.cardId, source?.walletId), orderBy: { name: "asc" }, select: { id: true, name: true, entityId: true, currency: true, extraCurrencies: true, type: true, status: true, last4: true } }),
     db.account.findMany({ where: keep(source?.accountId), orderBy: { identifier: "asc" }, include: { website: true, entity: true,
       bindings: { where: { endDate: null, startDate: { lte: today }, card: { archived: false } }, orderBy: { startDate: "desc" }, take: 1 } } }),
     db.category.findMany({ where: { kind }, orderBy: { name: "asc" } }), db.recurringItem.findMany({ select: { id: true, title: true }, orderBy: { title: "asc" } }),

@@ -28,7 +28,7 @@ export default async function Transfers({ searchParams }: { searchParams: Promis
   const transfers = await db.transfer.findMany({ where, orderBy: [{ date: "desc" }, { createdAt: "desc" }, { id: "desc" }], skip: (page - 1) * 20, take: 20,
     include: { fromCard: { include: { entity: true } }, toCard: { include: { entity: true } } } });
   const label = (c: typeof cards[number]) => [c.name, c.last4 && "尾号 " + c.last4, c.network, c.entity.name].filter(Boolean).join(" · ");
-  const accounts = cards.filter(c => !c.archived || c.id === edit?.fromCardId || c.id === edit?.toCardId).map(c => ({ id: c.id, name: label(c), currency: c.currency }));
+  const accounts = cards.filter(c => !c.archived || c.id === edit?.fromCardId || c.id === edit?.toCardId).map(c => ({ id: c.id, name: label(c), currency: c.currency, extraCurrencies: c.extraCurrencies }));
   const initial: TransferDraft = edit ? { ...edit, fromAmount: fromMinor(edit.fromAmount, edit.fromCurrency), toAmount: fromMinor(edit.toAmount, edit.toCurrency), fee: fromMinor(edit.fee, edit.fromCurrency) }
     : { date: ledgerToday(), type: "", fromCardId: "", toCardId: "", fromAmount: "", fromCurrency: "CNY", toAmount: "", toCurrency: "CNY", fee: "0", reference: "", notes: "" };
   const pageHref = (num: number) => {

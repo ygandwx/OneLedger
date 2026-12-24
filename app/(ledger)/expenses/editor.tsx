@@ -4,6 +4,8 @@ import { useActionState, useState } from "react";
 import Link from "next/link";
 import { CURRENCIES } from "@/lib/money";
 import { type ExpenseDraft, type ExpenseOptions, type Option, type EntryKind, ENTRY_STATUSES, ENTRY_INVOICE_STATUSES } from "@/lib/expense-form";
+import { CurrencyOptions } from "@/components/currency-options";
+import { accountCurrency } from "@/lib/account-currencies";
 import { canFundWallet, isWallet } from "@/lib/payment";
 import { saveExpense } from "./actions";
 
@@ -34,17 +36,20 @@ export function ExpenseEditor({ kind, id, initial, options, generated, preserveC
         next.originalCurrency = options.entities.find(e => e.id === next.ownerId)?.currency ?? "CNY";
       }
       if (!fixedCurrencies.booked && !next.bookedAmount.trim() && !hasFee(next.fee) && !next.rateOverride.trim()) {
-        next.bookedCurrency = options.cards.find(c => c.id === (next.cardId || next.walletId))?.currency
-          ?? options.entities.find(e => e.id === next.payerId)?.currency ?? "CNY";
+        const account = options.cards.find(c => c.id === (next.cardId || next.walletId));
+        next.bookedCurrency = account ? accountCurrency(account, next.originalCurrency) : options.entities.find(e => e.id === next.payerId)?.currency ?? "CNY";
       }
       return next;
     });
   }
 
+  const bookedAccount = options.cards.find(c => c.id === (draft.cardId || draft.walletId));
   function chooseOriginalCurrency(currency: string) {
     setFixedCurrencies(current => ({ ...current, original: true }));
     setCurrencyNotice(draft.originalAmount.trim() ? `原币金额现以 ${currency} 计价，请核对已填数字。` : "");
-    set({ originalCurrency: currency, rateOverride: "" });
+    // An account holding this currency is charged in it, unless the booked side was already filled in.
+    const keepsBooked = fixedCurrencies.booked || draft.bookedAmount.trim() || hasFee(draft.fee);
+    set({ originalCurrency: currency, rateOverride: "", ...(!keepsBooked && bookedAccount && { bookedCurrency: accountCurrency(bookedAccount, currency) }) });
   }
 
   function chooseBookedCurrency(currency: string) {
@@ -107,7 +112,7 @@ export function ExpenseEditor({ kind, id, initial, options, generated, preserveC
     </section>
     <section className="panel"><h2>入账与手续费</h2><p className="muted">{converts ? `按 ${draft.bookedCurrency} 入账。填写账单上的实际金额最准确，留空则按汇率折算。` : "币种相同且没有手续费时，不用填写。"}{income && "报表按扣除手续费后的到账金额计入收入。"}</p>
       {currencyNotice && <p role="status" className="notice warning">{currencyNotice}</p>}<div className="grid">
-      <label>入账币种<select name="bookedCurrency" value={draft.bookedCurrency} onChange={e => chooseBookedCurrency(e.target.value)}>{currencies}</select></label>
+      <label>入账币种<select name="bookedCurrency" value={draft.bookedCurrency} onChange={e => chooseBookedCurrency(e.target.value)}><CurrencyOptions account={bookedAccount}/></select></label>
       <label>{income ? "入账金额（扣手续费前）" : "入账金额（不含手续费）"}<input inputMode="decimal" name="bookedAmount" placeholder="留空自动计算" value={draft.bookedAmount} onChange={e => set({ bookedAmount: e.target.value })} /></label>
       <label>手续费（{draft.bookedCurrency}）<input inputMode="decimal" name="fee" value={draft.fee} onChange={e => set({ fee: e.target.value })} /></label>
       <label>指定汇率<input inputMode="decimal" name="rateOverride" placeholder="留空使用当日汇率" value={draft.rateOverride} onChange={e => set({ rateOverride: e.target.value })} /><small>1 {draft.originalCurrency} 兑 {draft.bookedCurrency}</small></label>

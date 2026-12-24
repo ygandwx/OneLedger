@@ -6,6 +6,7 @@ import { Drawer } from "@/components/drawer";
 import { Badge, PageHead, Tabs } from "@/components/page";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { accountCurrencies } from "@/lib/account-currencies";
 import { fromMinor } from "@/lib/money";
 import { cardGroups, existingTermsCurrency, hasCreditTerms, currencies, recordType, recordTypes, type RecordType } from "@/lib/records";
 import { describeReferences, recordReferences } from "@/lib/record-references";
@@ -83,10 +84,10 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
       const rows = shown.filter(x=>g.types.includes(x.type));
       return rows.length ? [{ id:g.name, title:<strong>{g.name}</strong>, aside:<small>{rows.length} 个</small>, rows:rows.map(x=>({id:x.id,cells:[
         <span key="name">{x.name}{(x.issuer || x.network) && <small>{[x.issuer,x.network].filter(Boolean).join(" · ")}</small>}</span>,
-        x.type, x.last4 || "—", x.entity.name, x.currency, uses(x.id) ? `${uses(x.id)} 个账号` : "—",
+        x.type, x.last4 || "—", x.entity.name, accountCurrencies(x).join("、"), uses(x.id) ? `${uses(x.id)} 个账号` : "—",
         <Badge key="status">{x.status}</Badge>, editLink("cards",x.id)]})) }] : [];
     });
-    list = <section className="panel flush">{groups.length ? <GroupedTable headers={["账户名称","类型","尾号","所属主体","默认币种","用于扣款","状态","操作"]} groups={groups}/>
+    list = <section className="panel flush">{groups.length ? <GroupedTable headers={["账户名称","类型","尾号","所属主体","币种","用于扣款","状态","操作"]} groups={groups}/>
       : <div className="empty"><h2>{showArchived ? "没有已归档的支付账户" : "还没有支付账户"}</h2>{!showArchived && "添加银行卡、公司账户、微信或支付宝后，就能记录每笔钱从哪里出、到哪里去。"}</div>}</section>;
   } else if (tab === "bindings") {
     list = <section className="panel flush"><DataTable headers={["网站账号","扣款账户","开始日期","结束日期","操作"]} rows={bindings.map(x=>[
@@ -191,7 +192,7 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
           {tab === "cards" && <CardFields editing={Boolean(card)} initialEntityId={card?.entityId || entities.find(x=>x.id===owner && !x.archived)?.id || ""}
             entities={entities.filter(x=>!x.archived || x.id === card?.entityId).map(({id,name,currency})=>({id,name,currency}))}
             initialType={card?.type || "信用卡"} initialCurrency={card?.currency || entities.find(x=>x.id===owner)?.currency || "CNY"}
-            name={card?.name ?? ""} issuer={card?.issuer ?? ""} last4={card?.last4 ?? ""} expiresOn={card?.expiresOn ?? ""} status={card?.status || "正常"} notes={card?.notes ?? ""}
+            name={card?.name ?? ""} issuer={card?.issuer ?? ""} last4={card?.last4 ?? ""} accountNumber={card?.accountNumber ?? ""} extraCurrencies={card ? accountCurrencies(card).slice(1) : []} expiresOn={card?.expiresOn ?? ""} status={card?.status || "正常"} notes={card?.notes ?? ""}
             fixedTermsCurrency={cardUnit ?? null} historicalTerms={card ? hasCreditTerms(card) : false}
             creditLimit={card && card.creditLimit !== null ? fromMinor(card.creditLimit,cardUnit || card.currency) : ""}
             annualFee={card && card.annualFee !== null ? fromMinor(card.annualFee,cardUnit || card.currency) : ""}

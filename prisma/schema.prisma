@@ -79,6 +79,8 @@ model Card {
   replacementId  String?
   replacement    Card?           @relation("Replacement", fields: [replacementId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   replacedCards  Card[]          @relation("Replacement")
+  extraCurrencies String         @default("")
+  accountNumber  String?
   termsCurrency  String?
   creditLimit    BigInt?
   statementDay   Int?
