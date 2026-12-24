@@ -39,7 +39,7 @@ export default async function RecurringPage({ searchParams }: { searchParams: Pr
       <section className="form-section"><h3>事项</h3><div className="grid">
         <label className="wide"><span className="required">标题</span><input name="title" required maxLength={200} defaultValue={edit?.title} placeholder="例如 香港公司年审"/></label>
         <label>类型<select name="type" defaultValue={edit?.type}>{ITEM_TYPES.map(v => <option key={v}>{v}</option>)}</select></label>
-        <CurrencyFields subjects={options[0].map(({ id, name, currency }) => ({ id, name, currency }))}
+        <CurrencyFields subjects={options[0].map(({ id, name, currency, extraCurrencies }) => ({ id, name, currency, extraCurrencies }))}
           initialSubject={edit?.entityId ?? ""} initialCurrency={edit?.currency ?? ""}
           initialAmount={edit?.amount != null && edit.currency ? fromMinor(edit.amount, edit.currency) : ""} />
       </div></section>

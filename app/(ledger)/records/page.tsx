@@ -7,8 +7,9 @@ import { Badge, PageHead, Tabs } from "@/components/page";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { accountCurrencies } from "@/lib/account-currencies";
+import { EntityCurrencies } from "./entity-currencies";
 import { fromMinor } from "@/lib/money";
-import { cardExpired, cardGroups, closedCardStatuses, existingTermsCurrency, hasCreditTerms, currencies, recordType, recordTypes, type RecordType } from "@/lib/records";
+import { cardExpired, cardGroups, closedCardStatuses, existingTermsCurrency, hasCreditTerms, recordType, recordTypes, type RecordType } from "@/lib/records";
 import { describeReferences, recordReferences } from "@/lib/record-references";
 import { editRecord, saveRecord } from "./actions";
 import { AccountFields } from "./account-fields";
@@ -78,9 +79,9 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
   let list: ReactNode;
   if (tab === "entities") {
     const rows = entities.filter(visible).map(x=>[
-      <strong key="name">{x.name}</strong>, x.type, x.currency, x.type === "公司" ? x.profile?.jurisdiction || "—" : "—", `${x._count.cards} 个`, `${x._count.accounts} 个`,
+      <strong key="name">{x.name}</strong>, x.type, accountCurrencies(x).join("、"), x.type === "公司" ? x.profile?.jurisdiction || "—" : "—", `${x._count.cards} 个`, `${x._count.accounts} 个`,
       <span key="actions" className="row-actions">{editLink("entities",x.id)}{x.type === "公司" && <Link href={"/companies?entityId="+x.id}>{x.profile ? "公司档案" : "建立档案"}</Link>}</span>]);
-    list = <section className="panel flush"><DataTable headers={["名称","类型","默认币种","注册地","支付账户","网站账号","操作"]} rows={rows}
+    list = <section className="panel flush"><DataTable headers={["名称","类型","币种","注册地","支付账户","网站账号","操作"]} rows={rows}
       empty={showArchived ? "没有已归档的主体。" : "先添加本人和各家公司，账户和收支都会归到它们名下。"}/></section>;
   } else if (tab === "cards") {
     const shown = cards.filter(x=>visible(x) && owned(x));
@@ -188,7 +189,7 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
           {tab === "entities" && <div className="grid">
             <label className="wide"><span className="required">名称</span><input name="name" required defaultValue={entity?.name} placeholder="例如 本人，或公司简称"/></label>
             <Select label="类型" name="type" options={["个人","公司"]} value={entity?.type || (param("type") === "company" ? "公司" : "")}/>
-            <Select label="默认币种" name="currency" options={currencies} value={entity?.currency || "CNY"}/>
+            <EntityCurrencies initial={{currency:entity?.currency || "CNY",extras:entity ? accountCurrencies(entity).slice(1) : []}}/>
             <label className="wide">备注<textarea name="notes" defaultValue={entity?.notes}/></label>
           </div>}
           {tab === "websites" && <div className="grid">

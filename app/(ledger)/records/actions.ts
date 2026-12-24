@@ -85,7 +85,8 @@ async function save(tx: Tx, tab: RecordType, id: string, data: FormData) {
   if (tab === "entities") {
     const type = choice(val("type"), ["个人", "公司"]);
     if (id && type === "个人" && await tx.companyProfile.count({where:{entityId:id}})) throw new InvalidRecord("已有公司档案，请保留公司类型");
-    const row = { name: required(name, "主体名称"), type, currency: choice(val("currency"), currencies), notes };
+    const row = { name: required(name, "主体名称"), type, currency: choice(val("currency"), currencies), extraCurrencies: "", notes };
+    row.extraCurrencies = accountInput(() => storeExtraCurrencies(type, row.currency, data.getAll("extraCurrencies").map(String)));
     return id ? tx.entity.update({where:{id},data:row}) : tx.entity.create({data:row});
   }
   if (tab === "websites") {

@@ -21,7 +21,7 @@ export async function ExpenseScreen({ id, copy, preview = "", kind: requested }:
   if (id && source && (source.refundOfId || source._count.refunds)) return <><p><Link href="/expenses">返回收支明细</Link></p><PageHead title="关联退款" description="请在收支列表移除退款后再编辑原记录。" />{attachments}</>;
   const keep = (...existing: (string | null | undefined)[]) => ({ OR: [{ archived: false }, ...(id ? existing.flatMap(e => e ? [{ id: e }] : []) : [])] });
   const [entities, websites, cards, accounts, categories, recurring, history] = await Promise.all([
-    db.entity.findMany({ where: { OR: [{ archived: false }, { id: { in: id && source ? [source.ownerId, source.payerId] : [] } }] }, orderBy: { name: "asc" }, select: { id: true, name: true, currency: true } }),
+    db.entity.findMany({ where: { OR: [{ archived: false }, { id: { in: id && source ? [source.ownerId, source.payerId] : [] } }] }, orderBy: { name: "asc" }, select: { id: true, name: true, currency: true, extraCurrencies: true } }),
     db.website.findMany({ where: keep(source?.websiteId), orderBy: { name: "asc" }, select: { id: true, name: true } }),
     db.card.findMany({ where: keep(source?.cardId, source?.walletId), orderBy: { name: "asc" }, select: { id: true, name: true, entityId: true, currency: true, extraCurrencies: true, type: true, status: true, last4: true } }),
     db.account.findMany({ where: keep(source?.accountId), orderBy: { identifier: "asc" }, include: { website: true, entity: true,

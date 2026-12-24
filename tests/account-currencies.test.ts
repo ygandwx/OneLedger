@@ -21,3 +21,14 @@ test("完整账号自动取后四位数字", () => {
   assert.equal(readAccountNumber("GB00DEMO12345678").last4, "5678");
   for (const bad of ["1234", "", "ABCDEF", "12345<b>", "1".repeat(41)]) assert.throws(() => readAccountNumber(bad), bad);
 });
+
+test("主体和银行账户都可保存多个币种，包括 AUD", () => {
+  const all = ["USD", "CNY", "EUR", "GBP", "AUD", "JPY", "SGD", "HKD"];
+  for (const type of ["公司", "银行账户"]) {
+    const extraCurrencies = storeExtraCurrencies(type, "HKD", all);
+    const saved = accountCurrencies({ currency: "HKD", extraCurrencies });
+    assert.equal(saved[0], "HKD");
+    assert.deepEqual([...saved].sort(), [...all].sort());
+  }
+  assert.equal(accountCurrency({ currency: "HKD", extraCurrencies: "AUD" }, "AUD"), "AUD");
+});

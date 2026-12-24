@@ -36,6 +36,7 @@ model Entity {
   type           String
   name           String
   currency       String          @default("CNY")
+  extraCurrencies String         @default("")
   notes          String          @default("")
   archived       Boolean         @default(false)
   profile        CompanyProfile?

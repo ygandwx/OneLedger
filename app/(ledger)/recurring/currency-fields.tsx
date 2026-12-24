@@ -1,8 +1,8 @@
 "use client"
 import { useState } from "react"
-import { CURRENCIES } from "@/lib/money"
+import { CurrencyOptions } from "@/components/currency-options"
 
-type Subject = { id: string; name: string; currency: string }
+type Subject = { id: string; name: string; currency: string; extraCurrencies: string }
 
 export function CurrencyFields({ subjects, initialSubject, initialCurrency, initialAmount }: {
   subjects: Subject[]; initialSubject: string; initialCurrency: string; initialAmount: string
@@ -22,7 +22,7 @@ export function CurrencyFields({ subjects, initialSubject, initialCurrency, init
     </select></label>
     <label>预计币种<select name="currency" value={currency} onChange={e => setCurrency(e.target.value)}>
       <option value="">{subject ? `使用主体默认币种（${subject.currency}）` : "使用主体默认币种"}</option>
-      {CURRENCIES.map(c => <option key={c}>{c}</option>)}
+      <CurrencyOptions account={subject} label="该主体的币种"/>
     </select></label>
     <input type="hidden" name="displayedDefault" value={subject?.currency ?? ""}/>
     <label>预计金额{unit && `（${unit}）`}<input name="amount" inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)}/></label>

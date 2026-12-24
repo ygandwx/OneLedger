@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { holdsSeveral } from "@/lib/account-currencies";
 import { cardGroups, cardStatuses, closedCardStatuses, currencies } from "@/lib/records";
+import { CurrencyPicker } from "@/components/currency-picker";
 
 type Props = {
   entities: {id:string; name:string; currency:string}[];
@@ -65,9 +66,9 @@ export function CardFields(props: Props) {
         <option value="" disabled>请选择</option>
         {props.entities.map(entity => <option key={entity.id} value={entity.id}>{entity.name}</option>)}
       </select></label>
-      <label>默认币种<select name="currency" value={currency} onChange={event => { setCurrency(event.target.value); setCurrencyTouched(true); }}>
+      {!holdsSeveral(type) && <label>币种<select name="currency" value={currency} onChange={event => { setCurrency(event.target.value); setCurrencyTouched(true); }}>
         {currencies.map(value => <option key={value}>{value}</option>)}
-      </select></label>
+      </select></label>}
       {showIssuer && <label>{type === "交易所账户" ? "交易所" : bankCard ? "发卡行" : "开户行或机构"}<input name="issuer" defaultValue={props.issuer}/></label>}
       {bankAccount && <fieldset className="wide"><legend>银行账号</legend>
         <div className="segments" role="group" aria-label="账号填写方式"><button type="button" aria-pressed={!fullNumber} onClick={() => setFullNumber(false)}>只填后四位</button><button type="button" aria-pressed={fullNumber} onClick={() => setFullNumber(true)}>填写完整账号</button></div>
@@ -77,10 +78,8 @@ export function CardFields(props: Props) {
       </fieldset>}
       {!bankAccount && showLast4 && <label>{bankCard ? "卡号后四位" : "账号后四位"}<input name="last4" inputMode="numeric" pattern="[0-9]{4}" title="四位数字" maxLength={4} defaultValue={props.last4}/></label>}
       {showExpiry && <label>有效期最后一天<input name="expiresOn" type="date" defaultValue={props.expiresOn}/></label>}
-      {holdsSeveral(type) && <fieldset className="wide"><legend>还可使用的币种</legend>
-        <div className="actions" style={{ gap: "8px 18px" }}>{currencies.filter(c => c !== currency).map(c => <label key={c}><input type="checkbox" name="extraCurrencies" value={c} checked={extras.includes(c)}
-          onChange={event => setExtras(event.target.checked ? [...extras, c] : extras.filter(x => x !== c))}/>{c}</label>)}</div>
-        <small>多币种账户请勾选。记账时交易币种在其中，就按该币种入账，不折算成默认币种。</small></fieldset>}
+      {holdsSeveral(type) && <CurrencyPicker value={{ currency, extras }} onChange={next => { setCurrency(next.currency); setExtras(next.extras); setCurrencyTouched(true); }}
+        hint="交易币种在其中时，按该币种入账，不折算成默认币种。"/>}
       {type === "链上钱包" && <>
         <label>网络<input name="network" list="networks" maxLength={40} placeholder="例如 TRC20" defaultValue={props.network}/></label>
         <datalist id="networks">{["TRC20", "ERC20", "BEP20", "Solana", "Polygon", "Arbitrum", "Monero"].map(value => <option key={value} value={value}/>)}</datalist>
