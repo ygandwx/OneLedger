@@ -7,8 +7,8 @@ import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { convertMinor, isCurrency, normalizeRate, toMinor } from "@/lib/money";
 import { isLedgerDate, ledgerToday } from "@/lib/expense-date";
-import { INVOICE_STATUSES, ORDINARY_STATUSES } from "@/lib/expense-form";
-import { paymentError } from "@/lib/payment";
+import { ENTRY_INVOICE_STATUSES, ENTRY_STATUSES, entryKind, entryNet } from "@/lib/expense-form";
+import { isWallet, paymentError } from "@/lib/payment";
 import { lookupRate, syncRates } from "@/lib/rates";
 
 function expenseChanged() {
@@ -17,13 +17,14 @@ function expenseChanged() {
 
 async function readExpense(form: FormData) {
   const field = (name: string) => String(form.get(name) ?? "").trim();
+  const kind = entryKind(field("kind")), income = kind === "收入";
   const date = field("date");
   const originalCurrency = field("originalCurrency");
   const bookedCurrency = field("bookedCurrency");
   const status = field("status");
   const invoiceStatus = field("invoiceStatus");
   if (!isLedgerDate(date) || !isCurrency(originalCurrency) || !isCurrency(bookedCurrency)) throw new Error("日期或币种无效");
-  if (!ORDINARY_STATUSES.some(s => s === status) || !INVOICE_STATUSES.some(s => s === invoiceStatus)) throw new Error("状态无效");
+  if (!ENTRY_STATUSES[kind].includes(status) || !ENTRY_INVOICE_STATUSES[kind].includes(invoiceStatus)) throw new Error("状态无效");
   const originalAmount = toMinor(field("originalAmount"), originalCurrency);
   const fee = toMinor(field("fee") || "0", bookedCurrency);
   const rateOverride = field("rateOverride") ? normalizeRate(field("rateOverride")) : null;
@@ -40,12 +41,13 @@ async function readExpense(form: FormData) {
     if (!rate) throw new Error("缺少交易日汇率，请填写实际入账金额、覆盖汇率或在汇率页补录报价");
     bookedAmount = convertMinor(originalAmount, originalCurrency, bookedCurrency, rate);
   }
-  if (originalAmount < 0n || bookedAmount < 0n || fee < 0n) throw new Error("支出和手续费不能为负，退款请使用支出列表中的退款按钮");
-  if (status === "已入账" && bookedAmount + fee === 0n) throw new Error("已入账支出的总额必须大于零");
+  if (originalAmount < 0n || bookedAmount < 0n || fee < 0n) throw new Error("金额和手续费不能为负，退款请使用收支列表中的退款按钮");
+  if (status === "已入账" && entryNet({ kind, bookedAmount, fee }) <= 0n) throw new Error(income ? "扣除手续费后的到账金额必须大于零" : "已入账支出的总额必须大于零");
+  if (field("counterparty").length > 200) throw new Error("付款方名称最多 200 个字符");
   return {
-    date, originalCurrency, bookedCurrency, originalAmount, bookedAmount, fee, rateOverride, status, invoiceStatus,
+    kind, counterparty: income ? field("counterparty") : "", date, originalCurrency, bookedCurrency, originalAmount, bookedAmount, fee, rateOverride, status, invoiceStatus,
     accountId: field("accountId") || null, websiteId: field("websiteId") || null, cardId: field("cardId") || null, walletId: field("walletId") || null,
-    payerId: field("payerId"), ownerId: field("ownerId"), categoryId: field("categoryId"), recurringId: field("recurringId") || null,
+    payerId: field("payerId"), ownerId: field("ownerId"), categoryId: field("categoryId"), recurringId: (!income && field("recurringId")) || null,
     orderNumber: field("orderNumber"), notes: field("notes"), settled: form.get("settled") === "on",
   };
 }
@@ -62,23 +64,32 @@ export async function saveExpense(id: string | null, _: string, form: FormData) 
     const data = await readExpense(form);
     savedId = await db.$transaction(async tx => {
       const current = id ? await tx.expense.findFirst({ where: { id, deleted: false }, include: { refunds: { where: { deleted: false }, select: { id: true }, take: 1 } } }) : null;
-      if (id && !current) throw new Error("这笔支出已删除");
+      if (id && !current) throw new Error("这笔记录已删除");
+      if (current && current.kind !== data.kind) throw new Error("收入和支出不能互相转换，请另建一笔");
+      const income = data.kind === "收入";
       if (current?.refundOfId || current?.refunds.length) throw new Error("此记录已关联退款，请先撤销退款再编辑");
-      const [account, card, wallet, website, payer, owner] = await Promise.all([
+      // Money received in a payment app always lands in its balance.
+      if (income) {
+        const receiver = data.cardId ? await tx.card.findUnique({ where: { id: data.cardId }, select: { type: true } }) : null;
+        data.walletId = isWallet(receiver?.type) ? data.cardId : null;
+      }
+      const [account, card, wallet, website, payer, owner, category] = await Promise.all([
         data.accountId ? tx.account.findUnique({ where: { id: data.accountId } }) : null,
         data.cardId ? tx.card.findUnique({ where: { id: data.cardId } }) : null,
         data.walletId ? tx.card.findUnique({ where: { id: data.walletId } }) : null,
         data.websiteId ? tx.website.findUnique({ where: { id: data.websiteId } }) : null,
         tx.entity.findUnique({ where: { id: data.payerId } }),
         tx.entity.findUnique({ where: { id: data.ownerId } }),
+        tx.category.findUnique({ where: { id: data.categoryId } }),
       ]);
-      if (!payer || !owner || (payer.archived && payer.id !== current?.payerId) || (owner.archived && owner.id !== current?.ownerId)) throw new Error("请选择有效的付款和归属主体");
+      if (category?.kind !== data.kind) throw new Error("请选择" + data.kind + "分类");
+      if (!payer || !owner || (payer.archived && payer.id !== current?.payerId) || (owner.archived && owner.id !== current?.ownerId)) throw new Error("请选择有效的" + (income ? "收款" : "付款") + "和归属主体");
       if (data.accountId && (!account || account.websiteId !== data.websiteId || (account.archived && account.id !== current?.accountId))) throw new Error("账号与网站不匹配或已归档");
-      if (!website && (!current?.recurringId || data.websiteId)) throw new Error("请选择网站");
+      if (!website && (data.websiteId || (!income && !current?.recurringId))) throw new Error("请选择网站");
       if (data.walletId && !wallet) throw new Error("所选支付渠道不存在");
       const invalidPayment = paymentError(card, wallet, Boolean(current && !current.walletId && current.cardId === data.cardId));
       if (invalidPayment) throw new Error(invalidPayment);
-      if (!card && (!current?.recurringId || data.cardId)) throw new Error("请选择支付工具");
+      if (!card && (!current?.recurringId || data.cardId)) throw new Error(income ? "请选择收款账户" : "请选择支付工具");
       if ((website?.archived && website.id !== current?.websiteId) || (card?.archived && card.id !== current?.cardId) || (wallet?.archived && wallet.id !== current?.walletId && wallet.id !== current?.cardId)) throw new Error("所选资料已归档");
       if (current?.occurrenceDate && data.recurringId !== current.recurringId) throw new Error("自动生成的支出必须保留其周期事项");
       const saved = id ? await tx.expense.update({ where: { id }, data }) : await tx.expense.create({ data });
@@ -95,14 +106,14 @@ export async function refundExpense(id: string) {
   try {
     await db.$transaction(async tx => {
       const source = await tx.expense.findFirst({ where: { id, deleted: false, status: "已入账", refundOfId: null }, include: { refunds: { where: { deleted: false }, take: 1 } } });
-      if (!source || source.refunds.length) throw new Error("该支出已退款或尚未入账");
+      if (!source || source.refunds.length) throw new Error("该记录已退款或尚未入账");
       await tx.expense.create({ data: {
-        date: ledgerToday(), payerId: source.payerId, ownerId: source.ownerId, websiteId: source.websiteId,
+        kind: source.kind, counterparty: source.counterparty, date: ledgerToday(), payerId: source.payerId, ownerId: source.ownerId, websiteId: source.websiteId,
         accountId: source.accountId, cardId: source.cardId, walletId: source.walletId, categoryId: source.categoryId, refundOfId: source.id,
         recurringId: source.recurringId, orderNumber: source.orderNumber, invoiceStatus: source.invoiceStatus,
         originalAmount: -source.originalAmount, originalCurrency: source.originalCurrency, bookedAmount: -source.bookedAmount,
         bookedCurrency: source.bookedCurrency, fee: -source.fee, status: "已退款", settled: source.settled,
-        rateOverride: source.rateOverride, notes: `退回 ${source.date} 的支出`,
+        rateOverride: source.rateOverride, notes: `退回 ${source.date} 的${source.kind}`,
       } });
     });
   } catch (error) { message = friendlyError(error); }

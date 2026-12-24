@@ -19,12 +19,12 @@ export async function fileMetadata(form: FormData, currentEntityId?: string) {
   const expiresOn = field(form, "expiresOn") || null;
   if (!title || title.length > 200 || !FILE_CATEGORIES.includes(category)) throw new FileInputError("请填写标题并选择有效的分类。");
   if (expiresOn && !isLedgerDate(expiresOn)) throw new FileInputError("文件到期日无效。");
-  if (expenseId && recurringId) throw new FileInputError("一份文件可关联一笔支出或一个周期事项。");
+  if (expenseId && recurringId) throw new FileInputError("一份文件可关联一笔收支或一个周期事项。");
   const entity = await db.entity.findUnique({ where: {id: entityId} });
   if (!entity || (entity.archived && entityId !== currentEntityId)) throw new FileInputError("请选择有效的所属主体。");
   if (expenseId) {
     const expense = await db.expense.findFirst({ where: {id: expenseId, deleted: false, OR: [{ownerId:entityId},{payerId:entityId}]} });
-    if (!expense) throw new FileInputError("文件主体须为关联支出的付款或归属主体。");
+    if (!expense) throw new FileInputError("文件主体须为关联收支的收付款或归属主体。");
   }
   if (recurringId && !await db.recurringItem.count({ where: {id:recurringId, entityId} })) throw new FileInputError("周期事项与文件所属主体不匹配。");
   let invoice;

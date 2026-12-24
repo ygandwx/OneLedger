@@ -2,11 +2,11 @@ import { db } from "@/lib/db"
 import { isCurrency, convertMinor, fromMinor } from "@/lib/money"
 import { lookupRate } from "@/lib/rates"
 import { dateInMonth, todayLocal, validDate } from "@/lib/calendar"
-import { calculateReport, type Dimension } from "@/lib/report-totals"
+import { calculateReport, combineTotals, type Dimension, type ReportRow } from "@/lib/report-totals"
 
 export type ReportParams = Record<string, string | string[] | undefined>
 const first = (params: ReportParams, key: string) => [params[key]].flat()[0] || ""
-export const GROUPS = { category: "分类", website: "网站", account: "账号", card: "实际扣款账户", wallet: "支付渠道" } as const
+export const GROUPS = { category: "分类", website: "网站", account: "账号", card: "实际收付款账户", wallet: "收付款渠道" } as const
 export function reportOptions(params: ReportParams) {
   const today = todayLocal()
   const value = first(params, "period")
@@ -29,27 +29,41 @@ export function reportOptions(params: ReportParams) {
 }
 
 export async function getReport(opt: ReturnType<typeof reportOptions>) {
-  const rows = await db.expense.findMany({ where: { date: { gte: opt.start, lte: opt.end },
+  const [rows, transfers] = await Promise.all([db.expense.findMany({ where: { date: { gte: opt.start, lte: opt.end },
     deleted: false, status: { in: ["已入账", "已退款"] },
     ...(opt.subjects.length ? { [opt.by === "payer" ? "payerId" : "ownerId"]: { in: opt.subjects } } : {}),
-  }, include: { category: true, website: true, account: true, card: true, wallet: true, payer: true, owner: true }, orderBy: { date: "asc" } })
-  const inputs = rows.map(row => {
+  }, include: { category: true, website: true, account: true, card: true, wallet: true, payer: true, owner: true }, orderBy: { date: "asc" } }),
+    db.transfer.findMany({ where: { deleted: false, fee: { gt: 0 }, date: { gte: opt.start, lte: opt.end },
+      ...(opt.subjects.length ? { fromCard: { entityId: { in: opt.subjects } } } : {}) }, include: { fromCard: { include: { entity: true } } } })])
+  const inputs: ReportRow[] = rows.map(row => {
     const groupRef = opt.group === "wallet" ? row.wallet ?? row.card : row[opt.group]
     const group = { id: groupRef?.id ?? "-", label: groupRef && "name" in groupRef ? groupRef.name :
       row.account && opt.group === "account" ? `${row.website?.name ?? ""} · ${row.account.identifier}` : "未指定" }
     return { ...row, group, owner: { id: row.ownerId, label: row.owner.name }, payer: { id: row.payerId, label: row.payer.name } }
   })
+  // The transferred sum is neither income nor spending, but its fee is a real cost of the paying account's owner.
+  for (const { fromCard, ...transfer } of transfers) {
+    const entity = { id: fromCard.entityId, label: fromCard.entity.name }
+    const group = opt.group === "category" ? { id: "cat-fees", label: "手续费" }
+      : opt.group === "card" || opt.group === "wallet" ? { id: fromCard.id, label: fromCard.name } : { id: "-", label: "未指定" }
+    inputs.push({ kind: "支出", status: "已入账", deleted: false, settled: true, date: transfer.date, bookedAmount: 0n, fee: transfer.fee,
+      bookedCurrency: transfer.fromCurrency, payer: entity, owner: entity, group })
+  }
   const rates = new Map<string, string | null>()
-  return calculateReport(inputs, opt.by, opt.split, opt.target, async (amount, date, from, to) => {
+  const calculate = (kind: string) => calculateReport(inputs.filter(row => row.kind === kind), opt.by, opt.split, opt.target, async (amount, date, from, to) => {
     const key = [date, from, to].join("/")
     if (!rates.has(key)) rates.set(key, await lookupRate(date, from, to))
     const rate = rates.get(key)
     return rate ? convertMinor(amount, from, to, rate) : null
   })
+  const income = await calculate("收入"), expense = await calculate("支出")
+  return { income, expense, totals: combineTotals(income.totals, expense.totals),
+    advances: combineTotals(income.advances, expense.advances).map(a => ({ label: a.label, currency: a.currency, amount: a.income + a.expense })),
+    missing: [...new Set([...income.missing, ...expense.missing])].sort() }
 }
 
 export type Report = Awaited<ReturnType<typeof getReport>>
-export function pivotReport(report: Report, selected: Dimension[]) {
+export function pivotReport(report: Pick<Report["income"], "breakdown">, selected: Dimension[]) {
   const subjects = new Map(selected.map(subject => [subject.id, subject]))
   for (const cell of report.breakdown) subjects.set(cell.subject.id, cell.subject)
   const byRow = new Map<string, { label: string; currency: string; amounts: Map<string, bigint> }>()

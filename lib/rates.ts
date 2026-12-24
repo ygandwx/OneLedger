@@ -1,13 +1,14 @@
 import { db } from "./db";
 import { isLedgerDate } from "./expense-date";
-import { CURRENCIES, isCurrency, normalizeRate } from "./money";
+import { FIAT_CURRENCIES, isCrypto, isCurrency, isFiat, normalizeRate } from "./money";
 import { resolveRate } from "./rate-math";
 
 export async function lookupRate(date: string, from: string, to: string): Promise<string | null> {
   if (!isLedgerDate(date)) throw new Error("无效的交易日期");
   if (from === to && isCurrency(from)) return "1";
+  // A coin's price may be quoted in a third currency, so its lookup needs every pair.
   const points = await db.exchangeRate.findMany({
-    where: { date: { lte: date }, OR: [{ base: { in: [from, to] } }, { quote: { in: [from, to] } }] },
+    where: { date: { lte: date }, ...(isCrypto(from) || isCrypto(to) ? {} : { OR: [{ base: { in: [from, to] } }, { quote: { in: [from, to] } }] }) },
   });
   return resolveRate(points, date, from, to);
 }
@@ -16,7 +17,7 @@ export async function syncRates(date?: string): Promise<number> {
   if (date && !isLedgerDate(date)) throw new Error("无效的报价日期");
   const endpoint = new URL("https://api.frankfurter.dev/v2/rates");
   endpoint.searchParams.set("base", "EUR");
-  endpoint.searchParams.set("quotes", CURRENCIES.filter(c => c !== "EUR").join(","));
+  endpoint.searchParams.set("quotes", FIAT_CURRENCIES.filter(c => c !== "EUR").join(","));
   if (date) endpoint.searchParams.set("date", date);
   const read = async (): Promise<unknown[]> => {
     const response = await fetch(endpoint, { cache: "no-store", signal: AbortSignal.timeout(10000) });
@@ -38,7 +39,7 @@ export async function syncRates(date?: string): Promise<number> {
     rows = await read();
   }
   const points = rows.map(row => {
-    if (!row || typeof row !== "object" || !("base" in row) || !("quote" in row) || !("date" in row) || !("rate" in row) || row.base !== "EUR" || typeof row.quote !== "string" || !isCurrency(row.quote) ||
+    if (!row || typeof row !== "object" || !("base" in row) || !("quote" in row) || !("date" in row) || !("rate" in row) || row.base !== "EUR" || typeof row.quote !== "string" || !isFiat(row.quote) ||
         row.quote === row.base || typeof row.date !== "string" || !isLedgerDate(row.date) ||
         (date && row.date > date) || (typeof row.rate !== "number" && typeof row.rate !== "string")) {
       throw new Error("汇率服务返回无效报价");

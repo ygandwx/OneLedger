@@ -21,6 +21,7 @@ test("钱包付款必须指明余额或绑定卡，原有未区分记录可保�
   assert.match(paymentError(null, wechat, true)!, /资金来源/)
   assert.ok(paymentError(alipay, wechat, false))
   assert.ok(paymentError(bank, bank, false))
+  assert.ok(paymentError({ id: "tron", type: "链上钱包", name: "USDT" }, wechat, false))
   assert.deepEqual(describePayment(wechat, wechat), { tool: "我的微信", source: "余额" })
   assert.deepEqual(describePayment(bank, wechat), { tool: "我的微信", source: "绑定卡 招行 · 1234" })
   assert.deepEqual(describePayment(bank, null), { tool: "招行 · 1234", source: "" })
@@ -29,7 +30,7 @@ test("钱包付款必须指明余额或绑定卡，原有未区分记录可保�
 
 test("迁移保留已有支出，筛选、引用和报表按实际扣款账户各计一次", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ledger-"))
-  const db = new PrismaClient({ datasourceUrl: "file:" + join(dir, "test.db") })
+  const db = new PrismaClient({ datasourceUrl: "file:" + join(dir, "test.db") + "?connection_limit=1" })
   try {
     const migrations = readdirSync("prisma/migrations").filter(name => /^\d/.test(name)).sort()
     const migrate = async (name: string) => {
@@ -48,7 +49,7 @@ test("迁移保留已有支出，筛选、引用和报表按实际扣款账户�
     for (const name of migrations.slice(added)) await migrate(name)
     // Prisma caches the column list per statement, so the second read has its own text.
     const after = await db.$queryRawUnsafe<object[]>(`SELECT * /* migrated */ FROM "Expense" ORDER BY "id"`)
-    assert.deepEqual(after.map(row => ({ ...row })), before.map(row => ({ ...row, walletId: null })))
+    assert.deepEqual(after.map(row => ({ ...row })), before.map(row => ({ ...row, walletId: null, kind: "支出", counterparty: "" })))
 
     await db.website.create({ data: { id: "site", name: "站点" } })
     await db.account.create({ data: { id: "acc", websiteId: "site", entityId: "me", identifier: "a" } })
@@ -64,7 +65,7 @@ test("迁移保留已有支出，筛选、引用和报表按实际扣款账户�
     assert.deepEqual(await ids(fundingFilter("card")), ["ali-bank", "wx-bank"])
     assert.deepEqual(await ids(fundingFilter("unspecified")), ["old-wx"])
     assert.equal((await db.expense.findMany({ where: fundingFilter("") })).length, 5)
-    assert.equal((await recordReferences(db, "cards", "wx"))["支出"], 3)
+    assert.equal((await recordReferences(db, "cards", "wx"))["收支"], 3)
 
     // Bindings keep their history for wallet and direct payments alike.
     const period = { accountId: "acc", startDate: "2026-01-01", endDate: null }

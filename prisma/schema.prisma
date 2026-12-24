@@ -71,6 +71,8 @@ model Card {
   name           String
   issuer         String          @default("")
   last4          String?
+  network        String          @default("")
+  address        String          @default("")
   currency       String
   expiresOn      String?
   status         String          @default("正常")
@@ -89,6 +91,8 @@ model Card {
   bindings       Binding[]
   expenses       Expense[]
   walletExpenses Expense[]       @relation("Wallet")
+  transfersOut   Transfer[]      @relation("TransferFrom")
+  transfersIn    Transfer[]      @relation("TransferTo")
   recurringItems RecurringItem[]
 }
 
@@ -147,11 +151,14 @@ model Binding {
 model Category {
   id       String    @id @default(cuid())
   name     String    @unique
+  kind     String    @default("支出")
   expenses Expense[]
 }
 
+// Holds spending and income alike; kind tells them apart.
 model Expense {
   id               String         @id @default(cuid())
+  kind             String         @default("支出")
   date             String
   websiteId        String?
   website          Website?       @relation(fields: [websiteId], references: [id], onDelete: Restrict)
@@ -170,6 +177,7 @@ model Expense {
   bookedAmount     BigInt
   bookedCurrency   String
   fee              BigInt         @default(0)
+  counterparty     String         @default("")
   orderNumber      String         @default("")
   categoryId       String
   category         Category       @relation(fields: [categoryId], references: [id], onDelete: Restrict)
@@ -190,6 +198,28 @@ model Expense {
 
   @@unique([recurringId, occurrenceDate])
   @@index([date, deleted, status])
+}
+
+// Money moved between two accounts in the ledger. Only the fee is spending.
+model Transfer {
+  id           String   @id @default(cuid())
+  date         String
+  type         String
+  fromCardId   String
+  fromCard     Card     @relation("TransferFrom", fields: [fromCardId], references: [id], onDelete: Restrict)
+  toCardId     String
+  toCard       Card     @relation("TransferTo", fields: [toCardId], references: [id], onDelete: Restrict)
+  fromAmount   BigInt
+  fromCurrency String
+  toAmount     BigInt
+  toCurrency   String
+  fee          BigInt   @default(0)
+  reference    String   @default("")
+  notes        String   @default("")
+  deleted      Boolean  @default(false)
+  createdAt    DateTime @default(now())
+
+  @@index([date, deleted])
 }
 
 model RecurringItem {

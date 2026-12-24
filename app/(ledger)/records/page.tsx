@@ -84,7 +84,7 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
       rows = accounts.filter(visible).map(x=>[manage(x.id),x.identifier,x.website.name,x.entity.name,x.status]); break;
     case "cards":
       headers = ["操作","支付工具","类型","所属主体","默认支付币种","状态"];
-      rows = cards.filter(visible).map(x=>[manage(x.id),cardLabel(x),x.type,x.entity.name,x.currency,x.status]); break;
+      rows = cards.filter(visible).map(x=>[manage(x.id),cardLabel(x),x.network ? x.type + " · " + x.network : x.type,x.entity.name,x.currency,x.status]); break;
     case "bindings":
       headers = ["操作","账号","支付工具","开始日期","结束日期"];
       rows = bindings.map(x=>[manage(x.id),accountLabel(x.account),cardLabel(x.card),x.startDate,x.endDate || "当前绑定"]); break;
@@ -149,7 +149,7 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
               fixedTermsCurrency={cardUnit ?? null} historicalTerms={card ? hasCreditTerms(card) : false}
               creditLimit={card && card.creditLimit !== null ? fromMinor(card.creditLimit,cardUnit || card.currency) : ""}
               annualFee={card && card.annualFee !== null ? fromMinor(card.annualFee,cardUnit || card.currency) : ""}
-              statementDay={card?.statementDay ?? null} paymentDay={card?.paymentDay ?? null} annualFeeDate={card?.annualFeeDate ?? null}/>
+              statementDay={card?.statementDay ?? null} paymentDay={card?.paymentDay ?? null} annualFeeDate={card?.annualFeeDate ?? null} network={card?.network ?? ""} address={card?.address ?? ""}/>
             <Input label="发卡行或平台" name="issuer" defaultValue={card?.issuer}/>
             <Input label="卡号后四位" name="last4" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} defaultValue={card?.last4 ?? ""}/>
             <Input label="有效期最后一天" name="expiresOn" type="date" defaultValue={card?.expiresOn ?? ""}/>

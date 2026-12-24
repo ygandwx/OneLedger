@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { FILE_CATEGORIES } from "@/lib/files";
 import { INVOICE_CATEGORY } from "@/lib/invoice";
-import { fromMinor } from "@/lib/money";
+import { fromMinor, isFiat } from "@/lib/money";
 import { DataTable } from "@/components/data-table";
 import { archiveFile, updateMetadata } from "./actions";
 import { DeleteFile } from "./delete-button";
@@ -17,7 +17,7 @@ export default async function Files({searchParams}:{searchParams:Promise<Query>}
     db.storedFile.findMany({where:{ archived:q.archived === "1",entityId:q.entityId || undefined, expenseId:q.expenseId || undefined, recurringId:q.recurringId || undefined,
       ...(search && {OR:(["title","originalName","invoiceNumber","sellerName","buyerName"] as const).map(key=>({[key]:{contains:search}}))}) },include:{entity:true,expense:true,recurring:true},orderBy:{uploadedAt:"desc"}}),
     db.entity.findMany({orderBy:{name:"asc"}}),
-    db.expense.findMany({where:{deleted:false},select:{id:true,date:true,ownerId:true,originalCurrency:true,orderNumber:true,website:{select:{name:true}}},orderBy:[{date:"desc"},{createdAt:"desc"}]}),
+    db.expense.findMany({where:{deleted:false},select:{id:true,kind:true,date:true,ownerId:true,originalCurrency:true,orderNumber:true,website:{select:{name:true}}},orderBy:[{date:"desc"},{createdAt:"desc"}]}),
     db.recurringItem.findMany({orderBy:{title:"asc"}}),
     q.edit ? db.storedFile.findUnique({where:{id:q.edit}}) : null,
   ]);
@@ -31,12 +31,12 @@ export default async function Files({searchParams}:{searchParams:Promise<Query>}
     <label>标题<input name="title" maxLength={200} defaultValue={edit?.title} required/></label>
     <label>所属主体<select name="entityId" defaultValue={chosenEntity || ""} required><option value="">请选择</option>{entities.filter(e=>!e.archived || e.id===chosenEntity).map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select></label>
     <label>到期日<input type="date" name="expiresOn" defaultValue={edit?.expiresOn || ""}/></label>
-    <label>关联支出<select name="expenseId" defaultValue={edit?.expenseId || q.expenseId || ""}><option value="">无</option>{expenses.map(e=><option value={e.id} key={e.id}>{e.date} · {e.website?.name || "线下"} · {e.orderNumber || e.id.slice(-6)}</option>)}</select></label>
+    <label>关联收支<select name="expenseId" defaultValue={edit?.expenseId || q.expenseId || ""}><option value="">无</option>{expenses.map(e=><option value={e.id} key={e.id}>{e.date} · {e.kind} · {e.website?.name || "线下"} · {e.orderNumber || e.id.slice(-6)}</option>)}</select></label>
     <label>关联周期事项<select name="recurringId" defaultValue={edit?.recurringId || q.recurringId || ""}><option value="">无</option>{items.map(i=><option key={i.id} value={i.id}>{i.title}</option>)}</select></label>
     <InvoiceFields key={edit?.id || "new"} categories={FILE_CATEGORIES} initialCategory={edit?.category || (q.expenseId ? INVOICE_CATEGORY : "其他")} initial={{
       invoiceNumber:edit?.invoiceNumber || "", invoiceDate:edit?.invoiceDate || "", sellerName:edit?.sellerName || "", buyerName:edit?.buyerName || "",
       taxAmount:edit?.taxAmount != null && edit.taxCurrency ? fromMinor(edit.taxAmount,edit.taxCurrency) : "",
-      taxCurrency:edit?.taxCurrency || expenses.find(e=>e.id===(edit?.expenseId || q.expenseId))?.originalCurrency || entities.find(e=>e.id===chosenEntity)?.currency || "CNY",
+      taxCurrency:[edit?.taxCurrency, expenses.find(e=>e.id===(edit?.expenseId || q.expenseId))?.originalCurrency, entities.find(e=>e.id===chosenEntity)?.currency].find(c=>c && isFiat(c)) || "CNY",
     }}/>
   </div>;
   return <><h1>文件管理</h1>{q.notice && <p role="status">{q.notice}</p>}{q.error && <p role="alert">{q.error}</p>}
@@ -54,7 +54,7 @@ export default async function Files({searchParams}:{searchParams:Promise<Query>}
         f.taxAmount != null && f.taxCurrency && "税额 "+f.taxCurrency+" "+fromMinor(f.taxAmount,f.taxCurrency),
         f.sellerName && "销售方 "+f.sellerName, f.buyerName && "购买方 "+f.buyerName,
       ].filter(Boolean).map(line=><small key={String(line)}><br/>{line}</small>)}</span>, f.expiresOn || "—",
-      f.expenseId ? <Link key="expense" href={"/expenses/"+f.expenseId}>支出 · {f.expense?.date}</Link> : f.recurring?.title || "—",
+      f.expenseId ? <Link key="expense" href={"/expenses/"+f.expenseId}>{f.expense?.kind} · {f.expense?.date}</Link> : f.recurring?.title || "—",
       f.size < 1024*1024 ? Math.ceil(f.size/1024)+" KB" : (f.size/1024/1024).toFixed(1)+" MB",
       <div key="actions" className="actions">{(f.mimeType==="application/pdf"||f.mimeType.startsWith("image/"))&&<a target="_blank" rel="noreferrer" href={"/api/files/"+f.id+"?preview=1"}>预览</a>}<a href={"/api/files/"+f.id}>下载</a><Link href={"/files?edit="+f.id}>编辑</Link>
       <form action={archiveFile}><input type="hidden" name="id" value={f.id}/><input type="hidden" name="archive" value={hidden?"0":"1"}/><button className="secondary">{hidden?"恢复":"归档"}</button></form>{hidden && <DeleteFile id={f.id} title={f.title}/>}</div>
