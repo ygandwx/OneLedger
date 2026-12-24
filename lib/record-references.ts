@@ -29,7 +29,7 @@ export async function recordReferences(db: Prisma.TransactionClient, tab: Record
       const { profile, _count } = await db.entity.findUniqueOrThrow({
         where, select: { profile: { select: { entityId: true } }, _count: true },
       });
-      return { 公司档案: Number(Boolean(profile)), 支付工具: _count.cards, 账号: _count.accounts,
+      return { 公司档案: Number(Boolean(profile)), 支付账户: _count.cards, 账号: _count.accounts,
         收付款记录: _count.paidExpenses, 归属记录: _count.ownedExpenses, 周期事项: _count.recurringItems, 文件: _count.files };
     }
     case "websites": {
@@ -38,7 +38,7 @@ export async function recordReferences(db: Prisma.TransactionClient, tab: Record
     }
     case "accounts": {
       const { _count } = await db.account.findUniqueOrThrow({ where, select: { _count: true } });
-      return { 绑卡记录: _count.bindings, 收支: _count.expenses, 周期事项: _count.recurringItems };
+      return { 扣款绑定: _count.bindings, 收支: _count.expenses, 周期事项: _count.recurringItems };
     }
     case "cards": {
       const { _count, replacementId } = await db.card.findUniqueOrThrow({ where, select: { _count: true, replacementId: true } });
@@ -46,7 +46,7 @@ export async function recordReferences(db: Prisma.TransactionClient, tab: Record
         where: { itemId: id, itemType: { in: ["信用卡还款","年费","卡片到期"] } },
       });
       const expenses = await db.expense.count({ where: { OR: [{ cardId: id }, { walletId: id }] } });
-      return { 绑卡记录: _count.bindings, 收支: expenses, 转账: _count.transfersOut + _count.transfersIn, 周期事项: _count.recurringItems,
+      return { 扣款绑定: _count.bindings, 收支: expenses, 转账: _count.transfersOut + _count.transfersIn, 周期事项: _count.recurringItems,
         状态记录: _count.logs, 替换关系: _count.replacedCards + Number(Boolean(replacementId)), 提醒: notices };
     }
     case "bindings": {

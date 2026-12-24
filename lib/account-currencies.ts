@@ -1,0 +1,29 @@
+import { CURRENCIES, isCurrency, type Currency } from "./money";
+
+type Account = { type?: string; currency: string; extraCurrencies: string };
+
+/** WeChat and Alipay balances are kept in one currency. */
+export const holdsSeveral = (type: string) => type !== "微信" && type !== "支付宝";
+
+export function accountCurrencies(account: Pick<Account, "currency" | "extraCurrencies">): string[] {
+  return [...new Set([account.currency, ...account.extraCurrencies.split(",").filter(isCurrency)])];
+}
+
+/** Money already in a currency the account holds stays in it; anything else lands in the account's default. */
+export function accountCurrency(account: Pick<Account, "currency" | "extraCurrencies">, wanted: string) {
+  return accountCurrencies(account).includes(wanted) ? wanted : account.currency;
+}
+
+export function storeExtraCurrencies(type: string, currency: string, chosen: string[]) {
+  if (chosen.some(value => !isCurrency(value))) throw new Error("请选择有效的币种");
+  return holdsSeveral(type) ? CURRENCIES.filter((c: Currency) => c !== currency && chosen.includes(c)).join(",") : "";
+}
+
+/** The last four digits are always derived from a full number, so lists and choices never need to show it. */
+export function readAccountNumber(input: string) {
+  const accountNumber = input.trim().replace(/\s+/g, " ");
+  if (!/^[A-Za-z0-9][A-Za-z0-9 -]{4,39}$/.test(accountNumber)) throw new Error("完整账号须为 5 至 40 位数字或字母，可含空格和短横线");
+  const digits = accountNumber.replace(/\D/g, "");
+  if (digits.length < 4) throw new Error("完整账号至少包含 4 位数字");
+  return { accountNumber, last4: digits.slice(-4) };
+}

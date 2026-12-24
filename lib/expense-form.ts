@@ -21,6 +21,6 @@ export type ExpenseDraft = {
 export type Option = { id: string; name: string };
 export type ExpenseOptions = {
   websites: Option[]; entities: (Option & { currency: string })[]; categories: Option[]; recurring: Option[];
-  cards: (Option & { entityId: string; currency: string; type: string })[];
+  cards: (Option & { entityId: string; currency: string; extraCurrencies: string; type: string })[];
   accounts: (Option & { websiteId: string; entityId: string; cardId: string; lastCategoryId: string })[];
 };

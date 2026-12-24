@@ -1,15 +1,22 @@
 "use client";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 
-const links = [
-  ["/", "首页"], ["/expenses", "收支明细"], ["/transfers", "转账记录"], ["/reports", "收支报表"],
-  ["/records", "基础资料"], ["/recurring", "周期事项"], ["/companies", "公司档案"], ["/files", "文件管理"], ["/rates", "汇率"], ["/settings", "设置与通知"],
+const groups: { title: string; links: [string, string][] }[] = [
+  { title: "记账", links: [["/", "总览"], ["/expenses", "收支明细"], ["/transfers", "转账记录"], ["/reports", "收支报表"]] },
+  { title: "资料", links: [["/records?tab=cards", "支付账户"], ["/records?tab=accounts", "网站与账号"], ["/records?tab=entities", "个人与公司"]] },
+  { title: "管理", links: [["/recurring", "周期事项"], ["/files", "文件与发票"], ["/rates", "汇率"], ["/settings", "设置与通知"]] },
 ];
+
+function activeLink(pathname: string, tab: string | null) {
+  if (pathname.startsWith("/companies")) return "/records?tab=entities";
+  if (pathname === "/records") return "/records?tab=" + (tab === "cards" ? "cards" : tab === "accounts" || tab === "websites" || tab === "bindings" ? "accounts" : "entities");
+  return groups.flatMap(g => g.links).find(([url]) => pathname === url || pathname.startsWith(url + "/"))?.[0];
+}
 export function LedgerNav() {
-  const pathname = usePathname();
-  return <nav aria-label="账本导航">{links.map(([url, label]) => {
-    const active = pathname === url || pathname.startsWith(url + "/");
-    return <Link href={url} key={url} aria-current={active ? "page" : undefined}>{label}</Link>;
-  })}</nav>;
+  const active = activeLink(usePathname(), useSearchParams().get("tab"));
+  return <nav aria-label="账本导航" className="nav">{groups.map(group => <div className="nav-group" key={group.title}>
+    <span>{group.title}</span>
+    {group.links.map(([url, label]) => <Link href={url} key={url} aria-current={active === url ? "page" : undefined}>{label}</Link>)}
+  </div>)}</nav>;
 }

@@ -2,13 +2,20 @@ export const recordTypes = {
   entities: "主体",
   websites: "网站",
   accounts: "账号",
-  cards: "支付工具",
-  bindings: "绑卡记录",
+  cards: "支付账户",
+  bindings: "扣款绑定",
 } as const;
 
 export type RecordType = keyof typeof recordTypes;
 export { CURRENCIES as currencies } from "@/lib/money";
-export const cardTypes = ["信用卡", "借记卡", "虚拟卡", "PayPal", "支付宝", "微信", "银行账户", "交易所账户", "链上钱包", "其他"];
+export const cardGroups = [
+  { name: "银行卡", types: ["信用卡", "借记卡", "虚拟卡"], example: "例如 招行信用卡" },
+  { name: "银行账户", types: ["银行账户"], example: "例如 公司基本户" },
+  { name: "移动支付", types: ["微信", "支付宝", "PayPal"], example: "例如 我的微信" },
+  { name: "虚拟货币", types: ["交易所账户", "链上钱包"], example: "例如 冷钱包" },
+  { name: "其他", types: ["其他"], example: "例如 现金" },
+];
+export const cardTypes = cardGroups.flatMap(group => group.types);
 export const cardStatuses = ["正常", "冻结", "挂失", "停用", "已注销", "已过期"];
 export const accountStatuses = ["正常", "暂停", "停用"];
 

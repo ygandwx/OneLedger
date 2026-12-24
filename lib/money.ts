@@ -49,6 +49,16 @@ export function fromMinor(input: bigint, currency: string): string {
   return value.toFixed(isCrypto(currency) ? Math.max(2, value.decimalPlaces()) : places);
 }
 
+/** For reading only. Form fields and CSV keep the plain number from fromMinor. */
+export function formatMoney(input: bigint, currency: string): string {
+  return groupDigits(fromMinor(input, currency));
+}
+export function groupDigits(value: string): string {
+  const [whole, fraction] = value.split(".");
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return fraction === undefined ? grouped : grouped + "." + fraction;
+}
+
 export function normalizeRate(input: string): string {
   if (!/^\d+(\.\d+)?$/.test(input) || input.length > 160) throw new Error("汇率格式无效");
   const value = new MoneyDecimal(input);

@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client"
 import { db } from "@/lib/db"
+import { accountCurrency } from "@/lib/account-currencies"
 import { todayLocal } from "@/lib/calendar"
 import { convertMinor } from "@/lib/money"
 import { lookupRate } from "@/lib/rates"
@@ -72,7 +73,7 @@ async function generateDue(today: string) {
       const current: string = due
       const next: string | null = followingDue(current, item.frequency, item.intervalMonths, item.anchorDay)
       const currency = item.currency || item.entity.currency
-      const booked = item.card?.currency || item.entity.currency
+      const booked = item.card ? accountCurrency(item.card, currency) : item.entity.currency
       const amount = item.amount ?? 0n
       const rate = booked === currency ? "1" : await lookupRate(current, currency, booked)
       const updated = await db.$transaction(async tx => {

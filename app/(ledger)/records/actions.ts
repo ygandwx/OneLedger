@@ -7,8 +7,8 @@ import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { existingTermsCurrency, hasCreditTerms, creditFields, cardStatuses, cardTypes, accountStatuses, currencies, recordType, recordTypes, type RecordType } from "@/lib/records";
 import { toMinor } from "@/lib/money";
-import { isCoinAccount } from "@/lib/payment";
-import { isWallet } from "@/lib/payment";
+import { readAccountNumber, storeExtraCurrencies } from "@/lib/account-currencies";
+import { isCoinAccount, isWallet } from "@/lib/payment";
 import { describeReferences, recordReferences, wouldLoseBindingHistory } from "@/lib/record-references";
 
 type Tx = Prisma.TransactionClient;
@@ -48,6 +48,35 @@ function amount(value: string, currency: string) {
   throw new InvalidRecord("额度和年费须为本币精度内的非负金额");
 }
 
+function webAddress(url: string) {
+  if (url) {
+    try {
+      if (!["http:","https:"].includes(new URL(url).protocol)) throw new Error();
+    } catch { throw new InvalidRecord("网址须为完整的 HTTP 或 HTTPS 地址"); }
+  }
+  return url;
+}
+
+/** Adds the website typed along with an account, or reuses the one already listed under that name. */
+async function namedWebsite(tx: Tx, input: string, address: string) {
+  const name = required(input, "网站名称"), url = webAddress(address);
+  const existing = await tx.website.findFirst({where:{name,archived:false}});
+  return (existing ?? await tx.website.create({data:{name,url}})).id;
+}
+
+/** Changing the paying card ends the current binding today and starts a new one, so earlier spending keeps its history. */
+async function setDefaultCard(tx: Tx, accountId: string, cardId: string) {
+  const current = await tx.binding.findFirst({where:{accountId,endDate:null}});
+  if ((current?.cardId ?? "") === cardId) return;
+  if (cardId && !await tx.card.count({where:{id:cardId,status:"正常",archived:false}})) throw new InvalidRecord("请选择状态正常的支付账户");
+  if (current) await closeBinding(tx, current, today());
+  if (cardId) await tx.binding.create({data:{accountId,cardId,startDate:today()}});
+}
+
+function accountInput<T>(read: () => T): T {
+  try { return read(); } catch (e) { throw new InvalidRecord(e instanceof Error ? e.message : "请核对账户信息"); }
+}
+
 async function save(tx: Tx, tab: RecordType, id: string, data: FormData) {
   const val = (k: string) => field(data, k);
   const name = val("name"), notes = val("notes");
@@ -58,17 +87,13 @@ async function save(tx: Tx, tab: RecordType, id: string, data: FormData) {
     return id ? tx.entity.update({where:{id},data:row}) : tx.entity.create({data:row});
   }
   if (tab === "websites") {
-    const url = val("url");
-    if (url) {
-      try {
-        if (!["http:","https:"].includes(new URL(url).protocol)) throw new Error();
-      } catch { throw new InvalidRecord("网址须为完整的 HTTP 或 HTTPS 地址"); }
-    }
+    const url = webAddress(val("url"));
     const row = {name:required(name, "网站名称"), url, notes};
     return id ? tx.website.update({where:{id},data:row}) : tx.website.create({data:row});
   }
   if (tab === "accounts") {
-    const entityId = val("entityId"), websiteId = val("websiteId");
+    const entityId = val("entityId");
+    const websiteId = val("websiteId") === "new" ? await namedWebsite(tx, val("newWebsite"), val("newWebsiteUrl")) : required(val("websiteId"), "网站");
     const old = id ? await tx.account.findUniqueOrThrow({where:{id}}) : null;
     if (old?.entityId !== entityId) await tx.entity.findFirstOrThrow({where:{id:entityId,archived:false}});
     if (old?.websiteId !== websiteId) {
@@ -78,17 +103,20 @@ async function save(tx: Tx, tab: RecordType, id: string, data: FormData) {
       }
     }
     const row = {identifier:required(val("identifier"),"账号标识"),entityId,websiteId,status:choice(val("status"), accountStatuses),notes};
-    return id ? tx.account.update({where:{id},data:row}) : tx.account.create({data:row});
+    const account = id ? await tx.account.update({where:{id},data:row}) : await tx.account.create({data:row});
+    if (data.has("cardId")) await setDefaultCard(tx, account.id, val("cardId"));
+    return account;
   }
   if (tab === "cards") {
     const old = id ? await tx.card.findUniqueOrThrow({where:{id}}) : null;
-    const currency = choice(val("currency"), currencies), last4 = val("last4") || null;
+    const currency = choice(val("currency"), currencies), fullNumber = val("type") === "银行账户" && val("numberMode") === "full";
+    const { accountNumber, last4 } = fullNumber ? accountInput(() => readAccountNumber(val("accountNumber"))) : { accountNumber:null, last4:val("last4") || null };
     if (last4 && !/^\d{4}$/.test(last4)) throw new InvalidRecord("卡号后四位须为四位数字");
     const entityId = val("entityId");
     if (old?.entityId !== entityId) await tx.entity.findFirstOrThrow({where:{id:entityId,archived:false}});
     const type = choice(val("type"), cardTypes);
     if (old && isWallet(old.type) !== isWallet(type) && await tx.expense.count({where:{walletId:{not:null},OR:[{cardId:id},{walletId:id}]}})) {
-      throw new InvalidRecord("已有支出按此类型区分了钱包和扣款卡，请保留原类型或另建支付工具");
+      throw new InvalidRecord("已有支出按此类型区分了钱包和扣款卡，请保留原类型或另建支付账户");
     }
     const unit = (old && existingTermsCurrency(old)) || currency;
     let terms: Partial<Pick<Card, typeof creditFields[number] | "termsCurrency">> = {};
@@ -107,11 +135,12 @@ async function save(tx: Tx, tab: RecordType, id: string, data: FormData) {
     const onChain = type === "链上钱包";
     if (val("network").length > 40 || val("address").length > 200) throw new InvalidRecord("网络或地址过长，请核对");
     if (isCoinAccount(type) && old && !isCoinAccount(old.type) && await tx.expense.count({where:{cardId:id,walletId:{not:null}}})) {
-      throw new InvalidRecord("该支付工具已作为钱包的扣款卡使用，请另建交易所账户或链上钱包");
+      throw new InvalidRecord("该支付账户已作为钱包的扣款卡使用，请另建交易所账户或链上钱包");
     }
     const row = {
       network: onChain ? val("network") : "", address: onChain ? val("address") : "",
-      name:required(name, "支付工具昵称"), type, entityId, issuer:val("issuer"),
+      name:required(name, "支付账户昵称"), type, entityId, issuer:val("issuer"),
+      extraCurrencies:accountInput(() => storeExtraCurrencies(type, currency, data.getAll("extraCurrencies").map(String))), accountNumber,
       currency, last4, expiresOn:date(val("expiresOn")), status:choice(val("status"), cardStatuses),
       ...terms, notes,
     };
@@ -122,7 +151,7 @@ async function save(tx: Tx, tab: RecordType, id: string, data: FormData) {
   const startDate = required(date(val("startDate")) ?? "", "开始日期");
   const endDate = date(val("endDate"));
   if (endDate && endDate < startDate) throw new InvalidRecord("结束日期不能早于开始日期");
-  if (!endDate && startDate > today()) throw new InvalidRecord("当前绑卡记录的开始日期不能晚于今天");
+  if (!endDate && startDate > today()) throw new InvalidRecord("当前扣款绑定的开始日期不能晚于今天");
   if (endDate && endDate > today()) throw new InvalidRecord("结束日期不能晚于今天");
   const old = id ? await tx.binding.findUniqueOrThrow({where:{id}}) : null;
   if (old?.accountId !== accountId || (old?.endDate && !endDate)) await tx.account.findFirstOrThrow({where:{id:accountId,archived:false}});
@@ -132,10 +161,10 @@ async function save(tx: Tx, tab: RecordType, id: string, data: FormData) {
   // Half-open intervals allow a replacement on the day the old binding ends.
   if (startDate !== endDate && await tx.binding.count({where:{accountId,id:{not:id}, ...(endDate ? {startDate:{lt:endDate}} : {}),
     OR:[{endDate:null},{endDate:{gt:startDate},NOT:{endDate:{equals:tx.binding.fields.startDate}}}]}})) {
-    throw new InvalidRecord("此账号在该期间已有绑卡记录。请先结束旧绑定或调整日期");
+    throw new InvalidRecord("此账号在该期间已有扣款绑定。请先结束旧绑定或调整日期");
   }
   const row = {accountId,cardId,startDate,endDate};
-  if (old && await wouldLoseBindingHistory(tx,old,row)) throw new InvalidRecord("变更会移除已有支出的绑卡历史，请保留原账号、支付工具和使用日期");
+  if (old && await wouldLoseBindingHistory(tx,old,row)) throw new InvalidRecord("变更会移除已有支出的绑卡历史，请保留原账号、支付账户和使用日期");
   return id ? tx.binding.update({where:{id},data:row}) : tx.binding.create({data:row});
 }
 
@@ -152,7 +181,7 @@ async function closeBinding(tx: Tx, binding: {id:string; accountId:string; cardI
 
 async function replace(tx: Tx, id: string, newId: string) {
   const old = await tx.card.findUniqueOrThrow({where:{id}});
-  if (id === newId || (old.status === "正常" && !old.archived)) throw new InvalidRecord("请选择需要替换的停用支付工具");
+  if (id === newId || (old.status === "正常" && !old.archived)) throw new InvalidRecord("请选择需要替换的停用支付账户");
   await tx.card.findFirstOrThrow({where:{id:newId,status:"正常",archived:false}});
   const effective = today();
   const bindings = await tx.binding.findMany({where:{cardId:id,endDate:null}});
@@ -191,6 +220,29 @@ async function remove(tx: Tx, tab: RecordType, id: string) {
   }
 }
 
+function explain(e: unknown) {
+  if (e instanceof InvalidRecord) return e.message;
+  const code = e instanceof Prisma.PrismaClientKnownRequestError ? e.code : "";
+  return code === "P2002" ? "该记录已存在，请核对账号标识或当前绑定" : code === "P2003" ? "该记录仍有关联资料，请使用归档"
+    : "保存失败，请核对记录、金额及关联资料是否可用";
+}
+
+/** Returns the problem to show beside the form, or goes back to the list. */
+export async function saveRecord(_previous: string, data: FormData): Promise<string> {
+  await requireUser();
+  const tab = recordType(field(data,"tab")), id = field(data,"id");
+  const params = new URLSearchParams({tab});
+  try {
+    const saved = await db.$transaction(tx => save(tx,tab,id,data));
+    params.set("notice", (id ? "已保存" : "已添加") + recordTypes[tab]);
+    // A tool that just stopped working may still pay for accounts, so offer the replacement right away.
+    if (tab === "cards" && "type" in saved && id && field(data,"status") !== "正常") params.set("edit",saved.id);
+  } catch (e) { return explain(e); }
+  if (field(data,"archived") === "1") params.set("archived","1");
+  revalidatePath("/", "layout");
+  redirect("/records?" + params);
+}
+
 export async function editRecord(data: FormData) {
   await requireUser();
   const tab = recordType(field(data,"tab")), id = field(data,"id"), op = field(data,"op");
@@ -198,23 +250,20 @@ export async function editRecord(data: FormData) {
   try {
     await db.$transaction(async tx => {
       if (op === "replace" && tab === "cards") {
-        await replace(tx,id,required(field(data,"newId"),"新支付工具")); message = "已完成换绑";
+        await replace(tx,id,required(field(data,"newId"),"新支付账户")); message = "已完成换绑";
       } else if (op === "archive" || op === "restore") {
-        await archive(tx,tab,id,op === "archive"); message = op === "archive" ? "已归档" : "已恢复"; edit = tab === "cards" ? id : "";
+        await archive(tx,tab,id,op === "archive"); message = op === "archive" ? "已归档" : "已恢复"; edit = tab === "cards" && op === "archive" ? id : "";
       } else if (op === "end" && tab === "bindings") {
         const binding = await tx.binding.findUniqueOrThrow({where:{id,endDate:null}});
         await closeBinding(tx,binding,today()); message = "已结束绑定"; edit = "";
       } else if (op === "delete") {
         if (field(data,"confirm") !== "delete") throw new InvalidRecord("请先确认要删除的记录");
         const name = await remove(tx,tab,id); message = "已删除" + recordTypes[tab] + "「" + name + "」"; edit = "";
-      } else if (op === "save") {
-        const changed = await save(tx,tab,id,data); edit = tab === "cards" ? changed.id : "";
       } else throw new InvalidRecord("无效操作");
     });
   } catch (e) {
     error = true;
-    message = e instanceof InvalidRecord ? e.message : e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002"
-      ? "该记录已存在，请核对账号标识或当前绑定" : e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2003" ? "该记录仍有关联资料，请使用归档" : "保存失败，请核对记录、金额及关联资料是否可用";
+    message = explain(e);
   }
   revalidatePath("/", "layout");
   const params = new URLSearchParams({tab,[error ? "error" : "notice"]:message});
