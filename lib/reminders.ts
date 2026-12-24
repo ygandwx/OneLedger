@@ -5,7 +5,7 @@ import { todayLocal } from "@/lib/calendar"
 import { convertMinor } from "@/lib/money"
 import { lookupRate } from "@/lib/rates"
 import { dueEvents, type DueEvent } from "@/lib/due-items"
-import { followingDue } from "@/lib/recurrence-dates"
+import { dueLabel, followingDue } from "@/lib/recurrence-dates"
 
 export function telegramConfigured() {
   return Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID)
@@ -25,13 +25,15 @@ export async function sendTelegram(text: string) {
 }
 
 function describe(event: DueEvent) {
-  const when = event.daysBefore ? `还有 ${event.daysBefore} 天` : "今天到期"
-  return `${event.date}（${when}）${event.entity} · ${event.title}`
+  return `${event.date}（${dueLabel(event.daysBefore)}）${event.entity} · ${event.title}`
 }
 
 async function saveReminders(tx: Prisma.TransactionClient, today: string, events: DueEvent[]) {
   if (!events.length) return
   const now = new Date()
+  // A daily overdue notice supersedes the earlier ones, so each item counts as one unread notice.
+  for (const e of events) if (e.daysBefore < 0) await tx.notification.updateMany({
+    where: { itemType: e.kind, itemId: e.id, dueDate: e.date, channel: "站内", read: false, daysBefore: { gt: e.daysBefore } }, data: { read: true } })
   const notices = events.map(event => {
     const key = { itemType: event.kind, itemId: event.id, dueDate: event.date, daysBefore: event.daysBefore, channel: "站内" }
     return tx.notification.upsert({ where: { itemType_itemId_dueDate_daysBefore_channel: key },

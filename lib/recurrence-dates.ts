@@ -21,6 +21,10 @@ export function daysBetween(start: string, end: string) {
   return Math.round((Date.parse(end + "T00:00:00Z") - Date.parse(start + "T00:00:00Z")) / 86_400_000)
 }
 
+export function dueLabel(daysBefore: number) {
+  return daysBefore < 0 ? `已逾期 ${-daysBefore} 天` : daysBefore === 0 ? "今天到期" : `还有 ${daysBefore} 天`
+}
+
 export function repaymentDates(start: string, end: string, statement: number | null, payment: number) {
   const [year, month] = start.split("-").map(Number)
   let cursor = dateInMonth(year, month - 1, 1)

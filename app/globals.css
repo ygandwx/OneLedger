@@ -189,6 +189,7 @@ dl.facts dd { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   .stack tr:last-child { border-bottom: 0; }
   .stack td, .stack td.num, .flush .stack td:first-child, .flush .stack td:last-child { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 8px; padding: 4px 0; border: 0; text-align: left; white-space: normal; }
   .stack td::before { content: attr(data-label); color: var(--muted); font-size: 12px; line-height: 1.75; }
+  .stack td:has(> div:empty), .flush .stack td:has(> div:empty) { display: none; }
   .flush .stack td:is(.empty, .note), .flush .stack .group-row td, .stack td.empty { display: block; }
   .stack td:is(.empty, .note)::before, .stack .group-row td::before { content: none; }
   .stack .group-row { background: var(--head); }

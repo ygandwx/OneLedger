@@ -3,7 +3,7 @@ import { db } from "@/lib/db"
 import { addDays, dateInMonth } from "@/lib/calendar"
 import { daysBetween, followingDue, repaymentDates } from "@/lib/recurrence-dates"
 
-export type DueEvent = { kind: string; id: string; date: string; title: string; entity: string; daysBefore: number; href: string }
+export type DueEvent = { kind: string; id: string; date: string; title: string; entity: string; daysBefore: number; href: string; awaitingFinish?: boolean }
 export async function dueEvents(today: string, horizon: number, forReminder = false, reader: Prisma.TransactionClient = db): Promise<DueEvent[]> {
   const end = addDays(today, horizon)
   const [items, cards, files] = await Promise.all([
@@ -21,7 +21,12 @@ export async function dueEvents(today: string, horizon: number, forReminder = fa
     const leads = item.reminderDays.split(",").map(Number)
     // Only the outstanding next occurrence is actionable until it has been processed.
     let date: string | null = item.nextDue
-    if (date < today && !item.autoGenerate) continue
+    // A reminder-only item stays listed, and is announced daily, until its occurrence is finished.
+    if (!item.autoGenerate && date <= today) {
+      result.push({ kind: "周期事项", id: item.id, date, title: item.title, entity: item.entity.name, href: "/recurring?edit=" + item.id,
+        daysBefore: daysBetween(today, date), awaitingFinish: true })
+      date = followingDue(date, item.frequency, item.intervalMonths, item.anchorDay)
+    }
     // Catch-up for auto-generated items runs separately; project dates inside the displayed horizon.
     while (date && date <= end) {
       push("周期事项", item.id, date, item.title, item.entity.name, "/recurring?edit=" + item.id, leads)
