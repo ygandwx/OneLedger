@@ -3,6 +3,7 @@ import { promisify } from "node:util";
 import { mkdir, mkdtemp, readdir, rename, rm, chmod } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { db } from "./db";
+import { withUploadsLock } from "./uploads-lock";
 
 const exec = promisify(execFile);
 export async function backupDatabase() {
@@ -14,9 +15,11 @@ export async function backupDatabase() {
   const date = new Date().toISOString().replace(/[:.]/g, "-");
   const filename = `oneledger-${date}.tar.gz`;
   try {
-    await db.$executeRaw`VACUUM INTO ${join(stage, "ledger.db")}`;
-    // Uploads are immutable and published on disk before their metadata commits.
-    await exec("tar", ["-czf", join(stage, "snapshot.tar.gz"), "-C", stage, "ledger.db", "-C", root, "uploads"]);
+    await withUploadsLock(async () => {
+      await db.$executeRaw`VACUUM INTO ${join(stage, "ledger.db")}`;
+      // Uploads are immutable and published on disk before their metadata commits.
+      await exec("tar", ["-czf", join(stage, "snapshot.tar.gz"), "-C", stage, "ledger.db", "-C", root, "uploads"]);
+    });
     await chmod(join(stage, "snapshot.tar.gz"), 0o600);
     await rename(join(stage, "snapshot.tar.gz"), join(backups, filename));
     const archives = (await readdir(backups)).filter(name => /^oneledger-\d{4}-\d{2}-\d{2}T[\d-]+Z\.tar\.gz$/.test(name)).sort().reverse();

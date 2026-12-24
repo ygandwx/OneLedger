@@ -221,22 +221,28 @@ model RecurringItem {
 }
 
 model StoredFile {
-  id           String         @id @default(cuid())
-  entityId     String
-  entity       Entity         @relation(fields: [entityId], references: [id], onDelete: Restrict)
-  category     String
-  title        String
-  expiresOn    String?
-  expenseId    String?
-  expense      Expense?       @relation(fields: [expenseId], references: [id], onDelete: Restrict)
-  recurringId  String?
-  recurring    RecurringItem? @relation(fields: [recurringId], references: [id], onDelete: Restrict)
-  path         String         @unique
-  originalName String
-  size         Int
-  mimeType     String
-  uploadedAt   DateTime       @default(now())
-  archived     Boolean        @default(false)
+  id            String         @id @default(cuid())
+  entityId      String
+  entity        Entity         @relation(fields: [entityId], references: [id], onDelete: Restrict)
+  category      String
+  title         String
+  expiresOn     String?
+  expenseId     String?
+  expense       Expense?       @relation(fields: [expenseId], references: [id], onDelete: Restrict)
+  recurringId   String?
+  recurring     RecurringItem? @relation(fields: [recurringId], references: [id], onDelete: Restrict)
+  path          String         @unique
+  originalName  String
+  size          Int
+  mimeType      String
+  uploadedAt    DateTime       @default(now())
+  invoiceNumber String?
+  invoiceDate   String?
+  taxAmount     BigInt?
+  taxCurrency   String?
+  sellerName    String?
+  buyerName     String?
+  archived      Boolean        @default(false)
 }
 
 model ExchangeRate {
