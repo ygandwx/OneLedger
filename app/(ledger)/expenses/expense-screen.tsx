@@ -6,6 +6,7 @@ import { fromMinor } from "@/lib/money";
 import { ENTRY_INVOICE_STATUSES, entryKind, type ExpenseDraft, type ExpenseOptions } from "@/lib/expense-form";
 import { ledgerToday } from "@/lib/expense-date";
 import { isWallet } from "@/lib/payment";
+import { PageHead } from "@/components/page";
 import { ExpenseEditor } from "./editor";
 
 export async function ExpenseScreen({ id, copy, kind: requested }: { id?: string; copy?: boolean; kind?: string }) {
@@ -51,9 +52,9 @@ export async function ExpenseScreen({ id, copy, kind: requested }: { id?: string
     recurringId: source?.recurringId ?? "", invoiceStatus: (id && source?.invoiceStatus) || ENTRY_INVOICE_STATUSES[kind][0],
     settled: Boolean(id && source?.settled), rateOverride: source?.rateOverride ?? "", notes: source?.notes ?? "",
   };
-  return <><div className="actions"><Link href="/expenses">返回收支明细</Link></div>
-    <h1>{(id ? "编辑" : copy ? "复制上一条" : "记一笔") + kind}</h1>
-    {(!entities.length || !cards.length || (!income && !websites.length)) && <p className="notice">首次录入前，请先在<Link href="/records">基础资料</Link>中添加主体{income ? "" : "、网站"}和支付工具。</p>}
+  return <><p><Link href="/expenses">返回收支明细</Link></p>
+    <PageHead title={(id ? "编辑" : copy ? "复制上一条" : "记") + kind} />
+    {(!entities.length || !cards.length || (!income && !websites.length)) && <p className="notice">首次录入前，请先添加<Link href="/records?tab=entities">主体</Link>{!income && <>、<Link href="/records?tab=accounts">网站</Link></>}和<Link href="/records?tab=cards">支付账户</Link>。</p>}
     <ExpenseEditor kind={kind} id={id ?? null} initial={initial} options={options} preserveCurrencies={Boolean(source)} generated={Boolean(id && source?.recurringId)} />
   </>;
 }

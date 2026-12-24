@@ -30,7 +30,7 @@ export async function saveRecurring(form: FormData) {
     accountId ? db.account.findUnique({ where: { id: accountId } }) : null, cardId ? db.card.findUnique({ where: { id: cardId } }) : null])
   if (!entity || (entity.archived && entityId !== old?.entityId)) invalid("请选择可用的所属主体", id)
   if (accountId && (!account || (account.archived && accountId !== old?.accountId))) invalid("请选择可用账号", id)
-  if (cardId && (!card || (card.archived && cardId !== old?.cardId))) invalid("请选择可用支付工具", id)
+  if (cardId && (!card || (card.archived && cardId !== old?.cardId))) invalid("请选择可用支付账户", id)
   if (account && websiteId && websiteId !== account.websiteId) invalid("账号与网站不匹配", id)
   websiteId = websiteId || account?.websiteId || null
   if (websiteId) {

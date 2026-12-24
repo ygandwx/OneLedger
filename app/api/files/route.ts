@@ -31,7 +31,7 @@ export async function POST(request: Request) {
     const file = await storeUpload(form);
     return toLibrary({notice:"文件已上传", ...(file.expenseId ? {expenseId:file.expenseId} : {entityId:file.entityId})});
   } catch (error) {
-    if (error instanceof FileInputError) return toLibrary({error:error.message});
+    if (error instanceof FileInputError) return toLibrary({new:"1",error:error.message});
     throw error;
   }
 }
