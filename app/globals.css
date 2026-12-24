@@ -166,7 +166,9 @@ dl.facts dd { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .auth .brand { margin: 0 0 20px; padding: 0; }
 .auth h1 { margin-bottom: 16px; }
 .auth form { display: grid; gap: 14px; }
-.secret { padding: 10px; background: var(--brand-soft); border-radius: 6px; overflow-wrap: anywhere; }
+.auth .totp-qr { display: block; margin: 0 auto; background: #fff; border-radius: 6px; }
+.auth details p { margin: 8px 0; }
+.secret { display: block; padding: 10px; background: var(--brand-soft); border-radius: 6px; overflow-wrap: anywhere; }
 
 @media (max-width: 860px) {
   .shell { display: block; }
