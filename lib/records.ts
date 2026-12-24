@@ -16,7 +16,13 @@ export const cardGroups = [
   { name: "其他", types: ["其他"], example: "例如 现金" },
 ];
 export const cardTypes = cardGroups.flatMap(group => group.types);
-export const cardStatuses = ["正常", "冻结", "挂失", "停用", "已注销", "已过期"];
+/** What the form offers. 已更换 and 已销毁 are set when handling a card; 已过期 only remains on older records. */
+export const cardStatuses = ["正常", "冻结", "挂失", "停用", "已注销"];
+/** No further charges, so expiry and annual fee reminders stop. */
+export const closedCardStatuses = ["停用", "已注销", "已更换", "已销毁"];
+export function cardExpired(card: { status: string; expiresOn: string | null }, today: string) {
+  return Boolean(card.expiresOn && card.expiresOn < today && !closedCardStatuses.includes(card.status));
+}
 export const accountStatuses = ["正常", "暂停", "停用"];
 
 export function recordType(value: string): RecordType {

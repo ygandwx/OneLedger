@@ -2,9 +2,10 @@
 import Link from "next/link";
 import { startTransition, useActionState, type ReactNode } from "react";
 
-/** Shows the action's error in place. Submitting by hand keeps what was typed, which React's own form reset would clear. */
-export function ActionForm({ action, submitLabel, cancelHref, children }: {
-  action: (previous: string, form: FormData) => Promise<string>; submitLabel: string; cancelHref: string; children: ReactNode;
+/** `inline` suits a panel with several forms: the button stays with its fields and there is nothing to cancel.
+ * Shows the action's error in place. Submitting by hand keeps what was typed, which React's own form reset would clear. */
+export function ActionForm({ action, submitLabel, cancelHref, inline, children }: {
+  action: (previous: string, form: FormData) => Promise<string>; submitLabel: string; cancelHref?: string; inline?: boolean; children: ReactNode;
 }) {
   const [error, submit, pending] = useActionState(action, "");
   return <form action={submit} onSubmit={event => {
@@ -13,10 +14,10 @@ export function ActionForm({ action, submitLabel, cancelHref, children }: {
     startTransition(() => submit(form));
   }}>
     {children}
-    <div className="form-foot" style={{ flexWrap: "wrap" }}>
+    <div className={inline ? "actions" : "form-foot"} style={inline ? { marginTop: 14 } : { flexWrap: "wrap" }}>
       {error && <p role="alert" style={{ width: "100%", margin: 0 }}>{error}</p>}
       <button disabled={pending}>{pending ? "保存中…" : submitLabel}</button>
-      <Link className="btn secondary" href={cancelHref} scroll={false}>取消</Link>
+      {cancelHref && <Link className="btn secondary" href={cancelHref} scroll={false}>取消</Link>}
     </div>
   </form>;
 }

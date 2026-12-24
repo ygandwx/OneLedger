@@ -1,5 +1,7 @@
 import { requireUser } from "@/lib/auth";
-import { FileInputError, MAX_FILE, storeUpload } from "@/lib/files";
+import { revalidatePath } from "next/cache";
+import { FileInputError, MAX_FILE, renewFile, storeUpload } from "@/lib/files";
+import { InvalidRecord } from "@/lib/invalid-record";
 
 export const runtime = "nodejs";
 function toLibrary(params: Record<string,string>) {
@@ -27,6 +29,16 @@ export async function POST(request: Request) {
   try {
     form = await new Response(new Blob(chunks), {headers:{"content-type":request.headers.get("content-type")!}}).formData();
   } catch { return new Response("上传格式无效", {status:400}); }
+  const renewOf = String(form.get("renewOf") ?? "");
+  if (renewOf) {
+    try { await renewFile(renewOf, form); }
+    catch (error) {
+      if (error instanceof InvalidRecord) return toLibrary({manage:renewOf,error:error.message});
+      throw error;
+    }
+    revalidatePath("/", "layout");
+    return toLibrary({manage:renewOf,notice:"已续期，以往各期仍可查看"});
+  }
   // Attachments added from a transaction return to it. Only that list is accepted, never another address.
   const back = String(form.get("back") ?? "");
   const entryPage = /^\/expenses\?[^#\\]*$/.test(back) ? new URLSearchParams(back.slice(back.indexOf("?"))) : null;

@@ -5,14 +5,16 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
-import { existingTermsCurrency, hasCreditTerms, creditFields, cardStatuses, cardTypes, accountStatuses, currencies, recordType, recordTypes, type RecordType } from "@/lib/records";
+import { existingTermsCurrency, hasCreditTerms, creditFields, cardStatuses, closedCardStatuses, cardTypes, accountStatuses, currencies, recordType, recordTypes, type RecordType } from "@/lib/records";
 import { toMinor } from "@/lib/money";
 import { readAccountNumber, storeExtraCurrencies } from "@/lib/account-currencies";
 import { isCoinAccount, isWallet } from "@/lib/payment";
+import { closeBinding, destroyCard, finalRepayment, moveCharges, renewCard, replaceCard } from "@/lib/card-lifecycle";
+import { InvalidRecord } from "@/lib/invalid-record";
+import { settleNotices } from "@/lib/notices";
 import { describeReferences, recordReferences, wouldLoseBindingHistory } from "@/lib/record-references";
 
 type Tx = Prisma.TransactionClient;
-class InvalidRecord extends Error {}
 
 function field(data: FormData, name: string) {
   return String(data.get(name) ?? "").trim();
@@ -137,15 +139,24 @@ async function save(tx: Tx, tab: RecordType, id: string, data: FormData) {
     if (isCoinAccount(type) && old && !isCoinAccount(old.type) && await tx.expense.count({where:{cardId:id,walletId:{not:null}}})) {
       throw new InvalidRecord("该支付账户已作为钱包的扣款卡使用，请另建交易所账户或链上钱包");
     }
+    // 已更换 and 已销毁 come from handling the card; the form may only keep them.
+    const status = choice(val("status"), old ? [...cardStatuses, old.status] : cardStatuses);
     const row = {
       network: onChain ? val("network") : "", address: onChain ? val("address") : "",
       name:required(name, "支付账户昵称"), type, entityId, issuer:val("issuer"),
       extraCurrencies:accountInput(() => storeExtraCurrencies(type, currency, data.getAll("extraCurrencies").map(String))), accountNumber,
-      currency, last4, expiresOn:date(val("expiresOn")), status:choice(val("status"), cardStatuses),
+      currency, last4, expiresOn:date(val("expiresOn")), status,
       ...terms, notes,
     };
-    if (old && old.status !== row.status) await tx.cardStatusLog.create({data:{cardId:id,oldStatus:old.status,newStatus:row.status,reason:val("reason")}});
-    return id ? tx.card.update({where:{id},data:row}) : tx.card.create({data:row});
+    let finalPaymentDue = old?.finalPaymentDue ?? null;
+    if (old && old.status !== status) {
+      const closed = closedCardStatuses.includes(status);
+      finalPaymentDue = closed && val("outstanding") === "on" ? finalRepayment({type,statementDay:terms.statementDay ?? null,paymentDay:terms.paymentDay ?? null},today()) : null;
+      await tx.cardStatusLog.create({data:{cardId:id,oldStatus:old.status,newStatus:status,reason:val("reason")}});
+      if (closed) await settleNotices(tx,"卡片到期",id);
+    }
+    if (old && old.expiresOn !== row.expiresOn) await settleNotices(tx,"卡片到期",id);
+    return id ? tx.card.update({where:{id},data:{...row,finalPaymentDue}}) : tx.card.create({data:row});
   }
   const accountId = val("accountId"), cardId = val("cardId");
   const startDate = required(date(val("startDate")) ?? "", "开始日期");
@@ -172,25 +183,10 @@ function today() {
   return new Intl.DateTimeFormat("en-CA",{timeZone:process.env.TZ || "Asia/Shanghai",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
 }
 
-async function closeBinding(tx: Tx, binding: {id:string; accountId:string; cardId:string; startDate:string; endDate:string | null}, endDate:string) {
-  if (await wouldLoseBindingHistory(tx,binding,{...binding,endDate})) {
-    throw new InvalidRecord("此绑定已有结束日后的支出，请核对交易日期后再结束绑定");
-  }
-  await tx.binding.update({where:{id:binding.id,endDate:null},data:{endDate}});
-}
-
 async function replace(tx: Tx, id: string, newId: string) {
   const old = await tx.card.findUniqueOrThrow({where:{id}});
-  if (id === newId || (old.status === "正常" && !old.archived)) throw new InvalidRecord("请选择需要替换的停用支付账户");
-  await tx.card.findFirstOrThrow({where:{id:newId,status:"正常",archived:false}});
-  const effective = today();
-  const bindings = await tx.binding.findMany({where:{cardId:id,endDate:null}});
-  for (const binding of bindings) {
-    await closeBinding(tx,binding,effective);
-    await tx.binding.create({data:{cardId:newId,accountId:binding.accountId,startDate:effective}});
-  }
-  await tx.recurringItem.updateMany({where:{cardId:id,type:"订阅",status:"有效"},data:{cardId:newId}});
-  await tx.card.update({where:{id},data:{replacementId:newId}});
+  if (old.status === "正常" && !old.archived) throw new InvalidRecord("请选择需要替换的停用支付账户");
+  await moveCharges(tx,id,newId,today());
 }
 
 async function archive(tx: Tx, tab: RecordType, id: string, archived: boolean) {
@@ -269,5 +265,32 @@ export async function editRecord(data: FormData) {
   const params = new URLSearchParams({tab,[error ? "error" : "notice"]:message});
   if (edit || error) params.set(error && op === "delete" ? "remove" : "edit", edit || "new");
   if (field(data,"archived") === "1") params.set("archived","1");
+  redirect("/records?" + params);
+}
+
+/** Says what became of a card that expired or is no longer used. */
+export async function handleCard(_previous: string, data: FormData): Promise<string> {
+  await requireUser();
+  const id = field(data,"id"), op = field(data,"op");
+  const closing = {on:field(data,"on"),reason:field(data,"reason"),outstanding:field(data,"outstanding") === "on"};
+  const params = new URLSearchParams({tab:"cards"});
+  try {
+    await db.$transaction(async tx => {
+      if (op === "renew") {
+        await renewCard(tx,id,field(data,"expiresOn"),today());
+        params.set("notice","已续期，今后按新有效期提醒");
+      } else if (op === "replace") {
+        const next = field(data,"newId") || {name:field(data,"newName"),last4:field(data,"newLast4"),expiresOn:field(data,"newExpiresOn")};
+        await replaceCard(tx,id,next,closing,today());
+        params.set("notice","已更换新卡，旧卡的过往收支仍可查看");
+      } else if (op === "destroy") {
+        await destroyCard(tx,id,closing,today());
+        params.set("notice","已标为已销毁，过往收支仍可查看");
+        // Whatever is still charged to it needs another account.
+        if (await tx.binding.count({where:{cardId:id,endDate:null}}) || await tx.recurringItem.count({where:{cardId:id,status:"有效"}})) params.set("edit",id);
+      } else throw new InvalidRecord("请选择处理方式");
+    });
+  } catch (e) { return explain(e); }
+  revalidatePath("/", "layout");
   redirect("/records?" + params);
 }
