@@ -4,9 +4,11 @@ import { CURRENCIES, formatMoney, fromMinor, type Currency } from "@/lib/money"
 import { entryNet } from "@/lib/expense-form"
 import { todayLocal } from "@/lib/calendar"
 import { dueEvents } from "@/lib/due-items"
+import { dueLabel } from "@/lib/recurrence-dates"
 import { DataTable } from "@/components/data-table"
 import { PageHead } from "@/components/page"
 import { reviewCharge } from "./dashboard-actions"
+import { finishOccurrence } from "./recurring/actions"
 
 export default async function Dashboard({ searchParams }: { searchParams: Promise<{ notice?: string }> }) {
   await requireUser()
@@ -37,6 +39,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     if (p.date.slice(0,7) === today.slice(0,7)) add(months, p.currency, p.side, p.amount)
   }
   const sides = [["本月", months], ["今年以来", years]] as const
+  const overdue = due.filter(e => e.daysBefore < 0).length
   return <><PageHead title="总览" description={`截至 ${today}，各币种分别统计`}>
       <a className="btn secondary" href="/transfers?new=1">记转账</a><a className="btn secondary" href="/expenses/new?kind=收入">记收入</a><a className="btn" href="/expenses/new">记支出</a></PageHead>
     {notice && <p role="alert" className="notice">{notice}</p>}
@@ -54,8 +57,9 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
           <input type="hidden" name="bookedCurrency" value={e.bookedCurrency}/>
           <button name="result" value="confirm">确认入账</button><button name="result" value="skip" className="secondary">{e.kind === "收入" ? "未到账" : "未扣款"}</button></form>,
       ] })}/></section>
-    <section className="panel flush"><h2>未来 30 天到期</h2><DataTable headers={["到期日","事项","所属主体","类型"]} empty="未来 30 天没有到期事项" rows={due.map(e => [
-      <span key="date">{e.date}<small>{e.daysBefore === 0 ? "今天" : `${e.daysBefore} 天后`}</small></span>,
-      <a key="open" href={e.href}>{e.title}</a>, e.entity, e.kind === "卡片到期" ? "支付账户到期" : e.kind])}/></section>
+    <section className="panel flush"><h2>逾期与未来 30 天到期{overdue > 0 && <> <span className="badge bad">{overdue} 项逾期</span></>}</h2><DataTable headers={["到期日","事项","所属主体","类型","操作"]} empty="没有逾期事项，未来 30 天也没有到期事项" rows={due.map(e => [
+      <span key="date">{e.date}{e.daysBefore < 0 ? <><br/><span className="badge bad">{dueLabel(e.daysBefore)}</span></> : <small>{dueLabel(e.daysBefore)}</small>}</span>,
+      <a key="open" href={e.href}>{e.title}</a>, e.entity, e.kind === "卡片到期" ? "支付账户到期" : e.kind,
+      e.awaitingFinish ? <form key="finish" action={finishOccurrence}><input type="hidden" name="id" value={e.id}/><input type="hidden" name="priorDue" value={e.date}/><input type="hidden" name="from" value="home"/><button className="link" aria-label={`完成本期：${e.title}`}>完成本期</button></form> : null])}/></section>
   </>
 }

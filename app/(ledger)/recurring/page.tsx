@@ -3,7 +3,7 @@ import { db } from "@/lib/db"
 import { requireUser } from "@/lib/auth"
 import { formatMoney, fromMinor } from "@/lib/money"
 import { todayLocal } from "@/lib/calendar"
-import { FREQUENCIES, ITEM_TYPES } from "@/lib/recurrence-dates"
+import { FREQUENCIES, ITEM_TYPES, daysBetween, dueLabel } from "@/lib/recurrence-dates"
 import { DataTable } from "@/components/data-table"
 import { Drawer } from "@/components/drawer"
 import { Badge, PageHead } from "@/components/page"
@@ -14,6 +14,7 @@ export default async function RecurringPage({ searchParams }: { searchParams: Pr
   const q = await searchParams
   const items = await db.recurringItem.findMany({ include: { entity: true, card: true }, orderBy: { nextDue: "asc" } })
   const edit = items.find(i => i.id === q.edit)
+  const today = todayLocal()
   const showForm = Boolean(q.new || edit)
   const options = showForm ? await Promise.all([
     db.entity.findMany({ where: { OR: [{archived:false}, {id: edit?.entityId ?? ""}] }, orderBy: {name:"asc"} }),
@@ -21,7 +22,7 @@ export default async function RecurringPage({ searchParams }: { searchParams: Pr
     db.account.findMany({ where: { OR: [{archived:false}, {id: edit?.accountId ?? ""}] }, include: { website:true }, orderBy: {identifier:"asc"} }),
     db.card.findMany({ where: { OR: [{archived:false}, {id: edit?.cardId ?? ""}] }, orderBy: {name:"asc"} }),
   ]) : null
-  return <><PageHead title="周期事项" description="订阅、年审、报税和续费，到期前会提醒。"><Link className="btn" href="/recurring?new=1" scroll={false}>添加事项</Link></PageHead>
+  return <><PageHead title="周期事项" description="订阅、年审、报税和续费，到期前会提醒；逾期后每天提醒，直到完成本期。"><Link className="btn" href="/recurring?new=1" scroll={false}>添加事项</Link></PageHead>
     {q.error && !options && <p className="notice" role="alert">{q.error}</p>}
     {options && <Drawer key={edit?.id ?? "new"} title={edit ? "编辑周期事项" : "添加周期事项"} description={edit?.title} closeHref="/recurring">
       {q.error && <p className="notice" role="alert">{q.error}</p>}
@@ -38,7 +39,7 @@ export default async function RecurringPage({ searchParams }: { searchParams: Pr
         <label><span className="required">下次到期日</span><input type="date" required name="nextDue" defaultValue={edit?.nextDue || todayLocal()}/></label>
         <label>重复周期<select name="frequency" defaultValue={edit?.frequency || "每月"}>{FREQUENCIES.map(v => <option key={v}>{v}</option>)}</select></label>
         <label>间隔月数<input type="number" min="1" max="1200" name="intervalMonths" defaultValue={edit?.intervalMonths ?? 1}/><small>只在周期选“每 N 月”时使用。</small></label>
-        <label><span className="required">提前几天提醒</span><input required name="reminderDays" defaultValue={edit?.reminderDays ?? "7,1"}/><small>可填多个，用逗号分隔。到期当天也会提醒。</small></label>
+        <label><span className="required">提前几天提醒</span><input required name="reminderDays" defaultValue={edit?.reminderDays ?? "7,1"}/><small>可填多个，用逗号分隔。到期当天和逾期后每天也会提醒。</small></label>
         <label>状态<select name="status" defaultValue={edit?.status}>{["有效","暂停","已取消"].map(v => <option key={v}>{v}</option>)}</select></label>
       </div></section>
       <section className="form-section"><h3>扣款</h3><div className="grid">
@@ -52,7 +53,8 @@ export default async function RecurringPage({ searchParams }: { searchParams: Pr
       <div className="form-foot"><button>保存事项</button><Link className="btn secondary" href="/recurring" scroll={false}>取消</Link></div>
     </form></Drawer>}
     <section className="panel flush"><DataTable headers={["事项","所属主体","下次到期","周期","状态","预计金额","操作"]} numeric={[5]} empty="还没有周期事项" rows={items.map(i => [
-      <span key="title">{i.title}<small>{i.type}</small></span>, i.entity.name, i.nextDue,
+      <span key="title">{i.title}<small>{i.type}</small></span>, i.entity.name,
+      <span key="due">{i.nextDue}{i.status === "有效" && !i.autoGenerate && i.nextDue < today && <><br/><span className="badge bad">{dueLabel(daysBetween(today, i.nextDue))}</span></>}</span>,
       i.frequency === "每 N 月" ? `每 ${i.intervalMonths} 月` : i.frequency,
       <Badge key="status">{i.status}</Badge>, i.amount != null && i.currency ? formatMoney(i.amount,i.currency) + " " + i.currency : "—",
       <span key="actions" className="row-actions"><Link href={"/recurring?edit="+i.id} scroll={false}>编辑</Link>

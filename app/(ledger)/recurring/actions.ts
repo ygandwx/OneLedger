@@ -64,7 +64,8 @@ export async function finishOccurrence(form: FormData) {
     const nextDue = followingDue(item.nextDue, item.frequency, item.intervalMonths, item.anchorDay)
     await db.recurringItem.updateMany({ where: { id, status: "有效", nextDue: item.nextDue },
       data: nextDue ? { nextDue } : { status: "暂停" } })
+    await db.notification.updateMany({ where: { itemType: "周期事项", itemId: id, dueDate: item.nextDue, channel: "站内", read: false }, data: { read: true } })
   }
   revalidatePath("/")
-  redirect("/recurring")
+  redirect(field(form,"from") === "home" ? "/" : "/recurring")
 }
