@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client"
 import { db } from "@/lib/db"
 import { addDays, dateInMonth } from "@/lib/calendar"
+import { accountName } from "@/lib/payment"
 import { closedCardStatuses } from "@/lib/records"
 import { daysBetween, followingDue, repaymentDates } from "@/lib/recurrence-dates"
 
@@ -9,7 +10,7 @@ export async function dueEvents(today: string, horizon: number, forReminder = fa
   const end = addDays(today, horizon)
   const [items, cards, files] = await Promise.all([
     reader.recurringItem.findMany({ where: { status: "有效", nextDue: { lte: end } }, include: { entity: true } }),
-    reader.card.findMany({ where: { OR: [{ archived: false, status: { notIn: closedCardStatuses } }, { finalPaymentDue: { gte: today, lte: end } }] }, include: { entity: true } }),
+    reader.card.findMany({ where: { OR: [{ archived: false, status: { notIn: closedCardStatuses } }, { finalPaymentDue: { gte: today, lte: end } }] }, include: { entity: true, bank: true } }),
     reader.storedFile.findMany({ where: { archived: false, status: "有效", renewalOfId: null, expiresOn: { lte: end } }, include: { entity: true } }),
   ])
   const result: DueEvent[] = []
@@ -41,20 +42,20 @@ export async function dueEvents(today: string, horizon: number, forReminder = fa
   }
   for (const card of cards) {
     if (card.archived || closedCardStatuses.includes(card.status)) {
-      if (card.finalPaymentDue) push("信用卡还款", card.id, card.finalPaymentDue, card.name + " · 最后一期还款", card.entity.name, "/records?tab=cards&edit=" + card.id)
+      if (card.finalPaymentDue) push("信用卡还款", card.id, card.finalPaymentDue, accountName(card) + " · 最后一期还款", card.entity.name, "/records?tab=cards&edit=" + card.id)
       continue
     }
     if (card.type === "信用卡" && card.paymentDay) {
       for (const date of repaymentDates(today, end, card.statementDay, card.paymentDay)) {
-        push("信用卡还款", card.id, date, card.name + " · 还款", card.entity.name, "/records?tab=cards&edit=" + card.id)
+        push("信用卡还款", card.id, date, accountName(card) + " · 还款", card.entity.name, "/records?tab=cards&edit=" + card.id)
       }
     }
     if (card.type === "信用卡" && card.annualFeeDate) {
       const [firstYear, m, d] = card.annualFeeDate.split("-").map(Number)
       for (let y = Math.max(Number(today.slice(0,4)), firstYear); y <= Number(end.slice(0,4)); y++)
-        push("年费", card.id, dateInMonth(y, m, d), card.name + " · 年费", card.entity.name, "/records?tab=cards&edit=" + card.id)
+        push("年费", card.id, dateInMonth(y, m, d), accountName(card) + " · 年费", card.entity.name, "/records?tab=cards&edit=" + card.id)
     }
-    if (card.expiresOn) pushExpiry("卡片到期", card.id, card.expiresOn, card.name + " · 到期", card.entity.name, "/records?tab=cards&handle=" + card.id)
+    if (card.expiresOn) pushExpiry("卡片到期", card.id, card.expiresOn, accountName(card) + " · 到期", card.entity.name, "/records?tab=cards&handle=" + card.id)
   }
   for (const file of files) if (file.expiresOn)
     pushExpiry("文件到期", file.id, file.expiresOn, file.title + " · 到期", file.entity.name, "/files?manage=" + file.id, file.reminderDays.split(",").map(Number))

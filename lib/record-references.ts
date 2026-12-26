@@ -40,6 +40,10 @@ export async function recordReferences(db: Prisma.TransactionClient, tab: Record
       const { _count } = await db.account.findUniqueOrThrow({ where, select: { _count: true } });
       return { 扣款绑定: _count.bindings, 收支: _count.expenses, 周期事项: _count.recurringItems };
     }
+    case "banks": {
+      const { _count } = await db.bank.findUniqueOrThrow({ where, select: { _count: true } });
+      return { 银行卡和账户: _count.cards };
+    }
     case "cards": {
       const { _count, replacementId } = await db.card.findUniqueOrThrow({ where, select: { _count: true, replacementId: true } });
       const notices = await db.notification.count({

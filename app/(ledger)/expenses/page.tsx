@@ -5,7 +5,7 @@ import { requireUser } from "@/lib/auth";
 import { isLedgerDate } from "@/lib/expense-date";
 import { formatMoney } from "@/lib/money";
 import { ENTRY_KINDS, ENTRY_STATUSES, entryNet, type Option } from "@/lib/expense-form";
-import { describePayment, FUNDING_FILTERS, fundingFilter, isWallet, walletFilter } from "@/lib/payment";
+import { accountName, describePayment, FUNDING_FILTERS, fundingFilter, isWallet, walletFilter } from "@/lib/payment";
 import { DataTable } from "@/components/data-table";
 import { Badge, PageHead } from "@/components/page";
 import { Drawer } from "@/components/drawer";
@@ -32,14 +32,15 @@ export default async function Expenses({ searchParams }: { searchParams: Promise
     db.expense.count({ where }), db.entity.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }),
     db.website.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }),
     db.account.findMany({ orderBy: { identifier: "asc" }, select: { id: true, identifier: true, website: { select: { name: true } }, entity: { select: { name: true } } } }),
-    db.card.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true, type: true } }),
+    db.card.findMany({ orderBy: [{ bank: { name: "asc" } }, { name: "asc" }], select: { id: true, name: true, type: true, bank: { select: { name: true } } } })
+      .then(rows => rows.map(c => ({ id: c.id, type: c.type, name: accountName(c) }))),
     db.category.findMany({ orderBy: { name: "asc" } }),
   ]);
   const pages = Math.max(1, Math.ceil(count / 20));
   const page = Math.min(pages, Math.max(1, Number.parseInt(field("page"), 10) || 1));
   const expenses = await db.expense.findMany({
     where, orderBy: [{ date: "desc" }, { createdAt: "desc" }, { id: "desc" }], skip: (page - 1) * 20, take: 20,
-    include: { website: true, account: true, card: true, wallet: true, payer: true, owner: true, category: true,
+    include: { website: true, account: true, card: { include: { bank: true } }, wallet: { include: { bank: true } }, payer: true, owner: true, category: true,
       _count: { select: { refunds: { where: { deleted: false } }, files: { where: { archived: false } } } } },
   });
   const filter = (name: string, label: string, options: Option[]) => <label>{label}<select defaultValue={field(name)} name={name}>

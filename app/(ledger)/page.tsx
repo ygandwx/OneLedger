@@ -1,6 +1,7 @@
 import { db } from "@/lib/db"
 import { requireUser } from "@/lib/auth"
 import { CURRENCIES, formatMoney, fromMinor, type Currency } from "@/lib/money"
+import { accountName } from "@/lib/payment"
 import { entryNet } from "@/lib/expense-form"
 import { todayLocal } from "@/lib/calendar"
 import { dueEvents } from "@/lib/due-items"
@@ -22,7 +23,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     db.expense.findMany({ where: { status: "待确认", deleted: false }, include: { owner: true, website: true, recurring: true }, orderBy: { date: "asc" } }),
     db.card.findMany({ where: { OR: [{ status: {not: "正常"} }, {archived:true}], AND: [{ OR: [
       {bindings: { some: { endDate: null } }}, {recurringItems: { some: { status: "有效" } }}
-    ] }] }, include: {entity:true, _count:{select:{bindings:{where:{endDate:null}}, recurringItems:{where:{status:"有效"}}}}} }),
+    ] }] }, include: {entity:true, bank:true, _count:{select:{bindings:{where:{endDate:null}}, recurringItems:{where:{status:"有效"}}}}} }),
     db.notification.count({ where:{ channel:"站内", read:false } }),
   ])
   type Sums = Map<string, { income: bigint; expense: bigint }>
@@ -45,7 +46,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     {notice && <p role="alert" className="notice">{notice}</p>}
     {unread > 0 && <p className="notice">有 {unread} 项未读提醒。<a href="/settings#notices">查看提醒</a></p>}
     {cards.length > 0 && <section className="notice warning"><strong>{cards.length} 个支付账户已不可用，但仍在扣款</strong>
-      {cards.map(c => <div key={c.id}>{c.name}（{c.entity.name}，{c.archived ? "已归档" : c.status}）：{[c._count.bindings && `${c._count.bindings} 个账号`, c._count.recurringItems && `${c._count.recurringItems} 个周期付款`].filter(Boolean).join("、")}在用。<a href={"/records?tab=cards&edit="+c.id}>更换扣款账户</a></div>)}</section>}
+      {cards.map(c => <div key={c.id}>{accountName(c)}（{c.entity.name}，{c.archived ? "已归档" : c.status}）：{[c._count.bindings && `${c._count.bindings} 个账号`, c._count.recurringItems && `${c._count.recurringItems} 个周期付款`].filter(Boolean).join("、")}在用。<a href={"/records?tab=cards&edit="+c.id}>更换扣款账户</a></div>)}</section>}
     <div className="columns">{sides.map(([label, bucket]) => <article className="panel flush" key={label}>
       <h2>{label}收支</h2><DataTable headers={["币种","收入","支出","结余"]} numeric={[1,2,3]} empty="暂无已入账的收支" rows={[...bucket].sort(([a],[b]) => CURRENCIES.indexOf(a as Currency) - CURRENCIES.indexOf(b as Currency)).map(([c, s]) => [c, formatMoney(s.income,c), formatMoney(s.expense,c), <strong key="net">{formatMoney(s.income - s.expense,c)}</strong>])}/>
     </article>)}</div>

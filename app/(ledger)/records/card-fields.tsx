@@ -2,11 +2,15 @@
 
 import { useState } from "react";
 import { holdsSeveral } from "@/lib/account-currencies";
-import { cardGroups, cardStatuses, closedCardStatuses, currencies } from "@/lib/records";
+import { bankGroups, cardGroups, cardStatuses, closedCardStatuses, currencies } from "@/lib/records";
 import { CurrencyPicker } from "@/components/currency-picker";
 
 type Props = {
   entities: {id:string; name:string; currency:string}[];
+  banks: {id:string; name:string}[];
+  initialBankId: string;
+  /** Which kinds a new entry offers. An existing one may become any kind. */
+  scope: "bank" | "other" | null;
   editing: boolean;
   initialEntityId: string;
   initialType: string;
@@ -38,12 +42,15 @@ export function CardFields(props: Props) {
   const [annualFee, setAnnualFee] = useState(props.annualFee);
   const [fullNumber, setFullNumber] = useState(Boolean(props.accountNumber));
   const [extras, setExtras] = useState(props.extraCurrencies);
+  const [bank, setBank] = useState(props.initialBankId || (props.banks.length ? "" : "new"));
   const [status, setStatus] = useState(props.status);
   const unit = props.fixedTermsCurrency || currency;
   const group = cardGroups.find(g => g.types.includes(type)) ?? cardGroups[0];
   const bankCard = group.name === "银行卡";
   // A value saved earlier stays visible, because leaving its field out would clear it.
-  const showIssuer = bankCard || group.name === "银行账户" || group.name === "其他" || type === "交易所账户" || Boolean(props.issuer);
+  const inBank = bankGroups.includes(group.name);
+  const groups = cardGroups.filter(g => !props.scope || bankGroups.includes(g.name) === (props.scope === "bank"));
+  const showIssuer = !inBank && (group.name === "其他" || type === "交易所账户" || Boolean(props.issuer));
   const bankAccount = type === "银行账户";
   const showLast4 = bankCard || Boolean(props.last4);
   const showExpiry = bankCard || Boolean(props.expiresOn);
@@ -54,14 +61,20 @@ export function CardFields(props: Props) {
   }
   return <>
     <section className="form-section"><h3>账户类型</h3>
-      <div className="segments" role="group" aria-label="账户类别">{cardGroups.map(g =>
+      <div className="segments" role="group" aria-label="账户类别">{groups.map(g =>
         <button type="button" key={g.name} aria-pressed={g === group} onClick={() => { if (g !== group) setType(g.types[0]); }}>{g.name}</button>)}</div>
       {group.types.length > 1 ? <div className="segments" role="group" aria-label="具体类型" style={{ marginTop: 8 }}>{group.types.map(t =>
         <button type="button" key={t} aria-pressed={t === type} onClick={() => setType(t)}>{t}</button>)}</div> : null}
       <input type="hidden" name="type" value={type}/>
     </section>
     <section className="form-section"><h3>基本信息</h3><div className="grid">
-      <label className="wide"><span className="required">账户名称</span><input name="name" required defaultValue={props.name} placeholder={group.example}/></label>
+      {inBank && <label className={bank === "new" ? undefined : "wide"}><span className="required">所属银行</span><select name="bankId" required value={bank} onChange={event => setBank(event.target.value)}>
+        <option value="" disabled>请选择</option>
+        {props.banks.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+        <option value="new">＋ 添加新银行</option>
+      </select></label>}
+      {inBank && bank === "new" && <label><span className="required">银行名称</span><input name="newBank" required maxLength={100} placeholder="例如 汇丰银行"/></label>}
+      <label className="wide"><span className="required">{bankCard ? "卡片名称" : "账户名称"}</span><input name="name" required defaultValue={props.name} placeholder={group.example}/></label>
       <label><span className="required">所属主体</span><select name="entityId" defaultValue={props.initialEntityId} onChange={event => selectEntity(event.target.value)} required>
         <option value="" disabled>请选择</option>
         {props.entities.map(entity => <option key={entity.id} value={entity.id}>{entity.name}</option>)}
@@ -69,7 +82,7 @@ export function CardFields(props: Props) {
       {!holdsSeveral(type) && <label>币种<select name="currency" value={currency} onChange={event => { setCurrency(event.target.value); setCurrencyTouched(true); }}>
         {currencies.map(value => <option key={value}>{value}</option>)}
       </select></label>}
-      {showIssuer && <label>{type === "交易所账户" ? "交易所" : bankCard ? "发卡行" : "开户行或机构"}<input name="issuer" defaultValue={props.issuer}/></label>}
+      {showIssuer && <label>{type === "交易所账户" ? "交易所" : "机构"}<input name="issuer" defaultValue={props.issuer}/></label>}
       {bankAccount && <fieldset className="wide"><legend>银行账号</legend>
         <div className="segments" role="group" aria-label="账号填写方式"><button type="button" aria-pressed={!fullNumber} onClick={() => setFullNumber(false)}>只填后四位</button><button type="button" aria-pressed={fullNumber} onClick={() => setFullNumber(true)}>填写完整账号</button></div>
         <input type="hidden" name="numberMode" value={fullNumber ? "full" : "last4"}/>
@@ -77,7 +90,7 @@ export function CardFields(props: Props) {
           : <label style={{ marginTop: 8 }}><input name="last4" inputMode="numeric" pattern="[0-9]{4}" title="四位数字" maxLength={4} aria-label="账号后四位" placeholder="后四位数字" defaultValue={props.last4}/>{props.accountNumber && <small>保存后会清除已填的完整账号，只留后四位。</small>}</label>}
       </fieldset>}
       {!bankAccount && showLast4 && <label>{bankCard ? "卡号后四位" : "账号后四位"}<input name="last4" inputMode="numeric" pattern="[0-9]{4}" title="四位数字" maxLength={4} defaultValue={props.last4}/></label>}
-      {showExpiry && <label>有效期最后一天<input name="expiresOn" type="date" defaultValue={props.expiresOn}/></label>}
+      {showExpiry && <label>到期日期<input name="expiresOn" type="date" defaultValue={props.expiresOn}/><small>卡面只有年月时，填该月最后一天。</small></label>}
       {holdsSeveral(type) && <CurrencyPicker value={{ currency, extras }} onChange={next => { setCurrency(next.currency); setExtras(next.extras); setCurrencyTouched(true); }}
         hint="交易币种在其中时，按该币种入账，不折算成默认币种。"/>}
       {type === "链上钱包" && <>

@@ -10,7 +10,12 @@ export const canFundWallet = (type?: string | null) => Boolean(type) && !isWalle
 
 export const FUNDING_FILTERS = { balance: "钱包余额", card: "钱包绑定卡", unspecified: "钱包（未区分）" } as const;
 
-type Tool = { id: string; type: string; name: string; last4?: string | null };
+type Tool = { id: string; type: string; name: string; last4?: string | null; bank?: { name: string } | null };
+
+/** Within its bank an account may just be called 港币户, so everywhere else the bank comes first. */
+export function accountName({ name, bank }: Pick<Tool, "name" | "bank">) {
+  return bank && !name.includes(bank.name) ? bank.name + " · " + name : name;
+}
 
 /**
  * cardId is always the tool the money left. walletId is the wallet it went through:
@@ -25,7 +30,7 @@ export function paymentError(card: Tool | null, wallet: Tool | null, keepsUnspec
   return null;
 }
 
-const toolName = (tool: Tool) => tool.name + (tool.last4 ? " · " + tool.last4 : "");
+const toolName = (tool: Tool) => accountName(tool) + (tool.last4 ? " · " + tool.last4 : "");
 export function describePayment(card: Tool | null, wallet: Tool | null) {
   if (!card) return { tool: "—", source: "" };
   if (wallet) return { tool: toolName(wallet), source: wallet.id === card.id ? "余额" : "绑定卡 " + toolName(card) };

@@ -2,6 +2,7 @@ export const recordTypes = {
   entities: "主体",
   websites: "网站",
   accounts: "账号",
+  banks: "银行",
   cards: "支付账户",
   bindings: "扣款绑定",
 } as const;
@@ -15,6 +16,9 @@ export const cardGroups = [
   { name: "虚拟货币", types: ["交易所账户", "链上钱包"], example: "例如 冷钱包" },
   { name: "其他", types: ["其他"], example: "例如 现金" },
 ];
+/** These are kept under a bank; the other groups stand on their own. */
+export const bankGroups = ["银行卡", "银行账户"];
+export const underBank = (type: string) => cardGroups.some(group => bankGroups.includes(group.name) && group.types.includes(type));
 export const cardTypes = cardGroups.flatMap(group => group.types);
 /** What the form offers. 已更换 and 已销毁 are set when handling a card; 已过期 only remains on older records. */
 export const cardStatuses = ["正常", "冻结", "挂失", "停用", "已注销"];

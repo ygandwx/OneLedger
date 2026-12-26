@@ -64,8 +64,19 @@ model CompanyProfile {
   notes              String  @default("")
 }
 
+// Holds the cards and accounts opened with one bank, whichever subject they belong to.
+model Bank {
+  id       String  @id @default(cuid())
+  name     String  @unique
+  notes    String  @default("")
+  archived Boolean @default(false)
+  cards    Card[]
+}
+
 model Card {
   id              String          @id @default(cuid())
+  bankId          String?
+  bank            Bank?           @relation(fields: [bankId], references: [id], onDelete: Restrict)
   entityId        String
   entity          Entity          @relation(fields: [entityId], references: [id], onDelete: Restrict)
   type            String

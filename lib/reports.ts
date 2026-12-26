@@ -1,6 +1,7 @@
 import { db } from "@/lib/db"
 import { isCurrency, convertMinor, fromMinor } from "@/lib/money"
 import { lookupRate } from "@/lib/rates"
+import { accountName } from "@/lib/payment"
 import { dateInMonth, todayLocal, validDate } from "@/lib/calendar"
 import { calculateReport, combineTotals, type Dimension, type ReportRow } from "@/lib/report-totals"
 
@@ -32,12 +33,12 @@ export async function getReport(opt: ReturnType<typeof reportOptions>) {
   const [rows, transfers] = await Promise.all([db.expense.findMany({ where: { date: { gte: opt.start, lte: opt.end },
     deleted: false, status: { in: ["已入账", "已退款"] },
     ...(opt.subjects.length ? { [opt.by === "payer" ? "payerId" : "ownerId"]: { in: opt.subjects } } : {}),
-  }, include: { category: true, website: true, account: true, card: true, wallet: true, payer: true, owner: true }, orderBy: { date: "asc" } }),
+  }, include: { category: true, website: true, account: true, card: { include: { bank: true } }, wallet: { include: { bank: true } }, payer: true, owner: true }, orderBy: { date: "asc" } }),
     db.transfer.findMany({ where: { deleted: false, fee: { gt: 0 }, date: { gte: opt.start, lte: opt.end },
-      ...(opt.subjects.length ? { fromCard: { entityId: { in: opt.subjects } } } : {}) }, include: { fromCard: { include: { entity: true } } } })])
+      ...(opt.subjects.length ? { fromCard: { entityId: { in: opt.subjects } } } : {}) }, include: { fromCard: { include: { entity: true, bank: true } } } })])
   const inputs: ReportRow[] = rows.map(row => {
     const groupRef = opt.group === "wallet" ? row.wallet ?? row.card : row[opt.group]
-    const group = { id: groupRef?.id ?? "-", label: groupRef && "name" in groupRef ? groupRef.name :
+    const group = { id: groupRef?.id ?? "-", label: groupRef && "name" in groupRef ? "bank" in groupRef ? accountName(groupRef) : groupRef.name :
       row.account && opt.group === "account" ? `${row.website?.name ?? ""} · ${row.account.identifier}` : "未指定" }
     return { ...row, group, owner: { id: row.ownerId, label: row.owner.name }, payer: { id: row.payerId, label: row.payer.name } }
   })
@@ -45,7 +46,7 @@ export async function getReport(opt: ReturnType<typeof reportOptions>) {
   for (const { fromCard, ...transfer } of transfers) {
     const entity = { id: fromCard.entityId, label: fromCard.entity.name }
     const group = opt.group === "category" ? { id: "cat-fees", label: "手续费" }
-      : opt.group === "card" || opt.group === "wallet" ? { id: fromCard.id, label: fromCard.name } : { id: "-", label: "未指定" }
+      : opt.group === "card" || opt.group === "wallet" ? { id: fromCard.id, label: accountName(fromCard) } : { id: "-", label: "未指定" }
     inputs.push({ kind: "支出", status: "已入账", deleted: false, settled: true, date: transfer.date, bookedAmount: 0n, fee: transfer.fee,
       bookedCurrency: transfer.fromCurrency, payer: entity, owner: entity, group })
   }

@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
-import { existingTermsCurrency, hasCreditTerms, creditFields, cardStatuses, closedCardStatuses, cardTypes, accountStatuses, currencies, recordType, recordTypes, type RecordType } from "@/lib/records";
+import { existingTermsCurrency, hasCreditTerms, creditFields, cardStatuses, closedCardStatuses, cardTypes, accountStatuses, currencies, recordType, recordTypes, underBank, type RecordType } from "@/lib/records";
 import { toMinor } from "@/lib/money";
 import { readAccountNumber, storeExtraCurrencies } from "@/lib/account-currencies";
 import { isCoinAccount, isWallet } from "@/lib/payment";
@@ -66,6 +66,14 @@ async function namedWebsite(tx: Tx, input: string, address: string) {
   return (existing ?? await tx.website.create({data:{name,url}})).id;
 }
 
+/** Adds the bank typed along with a card or account, or reuses the one already listed under that name. */
+async function namedBank(tx: Tx, input: string) {
+  const name = required(input, "银行名称");
+  const existing = await tx.bank.findUnique({where:{name}});
+  if (existing?.archived) throw new InvalidRecord("「" + name + "」已归档，请先恢复使用");
+  return (existing ?? await tx.bank.create({data:{name}})).id;
+}
+
 /** Changing the paying card ends the current binding today and starts a new one, so earlier spending keeps its history. */
 async function setDefaultCard(tx: Tx, accountId: string, cardId: string) {
   const current = await tx.binding.findFirst({where:{accountId,endDate:null}});
@@ -94,6 +102,11 @@ async function save(tx: Tx, tab: RecordType, id: string, data: FormData) {
     const row = {name:required(name, "网站名称"), url, notes};
     return id ? tx.website.update({where:{id},data:row}) : tx.website.create({data:row});
   }
+  if (tab === "banks") {
+    const row = {name:required(name, "银行名称"), notes};
+    if (await tx.bank.count({where:{name,id:{not:id}}})) throw new InvalidRecord("已有名为「" + name + "」的银行，归档的银行也会占用名称");
+    return id ? tx.bank.update({where:{id},data:row}) : tx.bank.create({data:row});
+  }
   if (tab === "accounts") {
     const entityId = val("entityId");
     const websiteId = val("websiteId") === "new" ? await namedWebsite(tx, val("newWebsite"), val("newWebsiteUrl")) : required(val("websiteId"), "网站");
@@ -118,6 +131,8 @@ async function save(tx: Tx, tab: RecordType, id: string, data: FormData) {
     const entityId = val("entityId");
     if (old?.entityId !== entityId) await tx.entity.findFirstOrThrow({where:{id:entityId,archived:false}});
     const type = choice(val("type"), cardTypes);
+    const bankId = !underBank(type) ? null : val("bankId") === "new" ? await namedBank(tx, val("newBank")) : required(val("bankId"), "所属银行");
+    if (bankId && old?.bankId !== bankId && !await tx.bank.count({where:{id:bankId,archived:false}})) throw new InvalidRecord("请选择使用中的银行");
     if (old && isWallet(old.type) !== isWallet(type) && await tx.expense.count({where:{walletId:{not:null},OR:[{cardId:id},{walletId:id}]}})) {
       throw new InvalidRecord("已有支出按此类型区分了钱包和扣款卡，请保留原类型或另建支付账户");
     }
@@ -144,7 +159,7 @@ async function save(tx: Tx, tab: RecordType, id: string, data: FormData) {
     const status = choice(val("status"), old ? [...cardStatuses, old.status] : cardStatuses);
     const row = {
       network: onChain ? val("network") : "", address: onChain ? val("address") : "",
-      name:required(name, "支付账户昵称"), type, entityId, issuer:val("issuer"),
+      name:required(name, "支付账户昵称"), type, entityId, bankId, issuer:bankId ? "" : val("issuer"),
       extraCurrencies:accountInput(() => storeExtraCurrencies(type, currency, data.getAll("extraCurrencies").map(String))), accountNumber,
       currency, last4, expiresOn:date(val("expiresOn")), status,
       ...terms, notes,
@@ -195,6 +210,11 @@ async function archive(tx: Tx, tab: RecordType, id: string, archived: boolean) {
   switch (tab) {
     case "entities": return tx.entity.update(args);
     case "websites": return tx.website.update(args);
+    case "banks": {
+      const active = archived ? await tx.card.count({where:{bankId:id,archived:false}}) : 0;
+      if (active) throw new InvalidRecord(`该银行还有 ${active} 个使用中的银行卡或账户，请先归档它们`);
+      return tx.bank.update(args);
+    }
     case "accounts": return tx.account.update(args);
     case "cards": return tx.card.update(args);
     case "bindings": throw new InvalidRecord("请填写结束日期以结束绑定");
@@ -208,6 +228,7 @@ async function remove(tx: Tx, tab: RecordType, id: string) {
   switch (tab) {
     case "entities": return (await tx.entity.delete({ where })).name;
     case "websites": return (await tx.website.delete({ where })).name;
+    case "banks": return (await tx.bank.delete({ where })).name;
     case "accounts": return (await tx.account.delete({ where })).identifier;
     case "bindings": {
       const row = await tx.binding.delete({ where, include: { account: true, card: true } });
@@ -232,6 +253,9 @@ export async function saveRecord(_previous: string, data: FormData): Promise<str
   try {
     const saved = await db.$transaction(tx => save(tx,tab,id,data));
     params.set("notice", (id ? "已保存" : "已添加") + recordTypes[tab]);
+    // A new bank opens on its own, ready for its cards and accounts.
+    const bank = tab === "banks" && !id ? saved.id : field(data,"focusBank");
+    if (bank) params.set("bank",bank);
     // A tool that just stopped working may still pay for accounts, so offer the replacement right away.
     if (tab === "cards" && "type" in saved && id && field(data,"status") !== "正常") params.set("edit",saved.id);
   } catch (e) { return explain(e); }
