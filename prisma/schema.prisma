@@ -41,6 +41,7 @@ model Entity {
   archived       Boolean         @default(false)
   profile        CompanyProfile?
   cards          Card[]
+  banks          Bank[]
   accounts       Account[]
   paidExpenses   Expense[]       @relation("Payer")
   ownedExpenses  Expense[]       @relation("Owner")
@@ -71,6 +72,7 @@ model Bank {
   notes    String  @default("")
   archived Boolean @default(false)
   cards    Card[]
+  entities Entity[]
 }
 
 model Card {

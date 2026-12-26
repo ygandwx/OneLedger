@@ -7,7 +7,7 @@ import { Badge, PageHead, Tabs } from "@/components/page";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { accountCurrencies } from "@/lib/account-currencies";
-import { EntityCurrencies } from "./entity-currencies";
+import { EntityFields } from "./entity-fields";
 import { formatMoney, fromMinor } from "@/lib/money";
 import { bankGroups, cardExpired, cardGroups, closedCardStatuses, existingTermsCurrency, hasCreditTerms, recordType, recordTypes, underBank, type RecordType } from "@/lib/records";
 import { accountName } from "@/lib/payment";
@@ -49,7 +49,7 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
     db.account.findMany({include:{website:true,entity:true},orderBy:{identifier:"asc"}}),
     db.card.findMany({include:{entity:true,replacement:{include:{bank:true}},bank:true},orderBy:[{bank:{name:"asc"}},{name:"asc"}]}),
     db.binding.findMany({include:{account:{include:{website:true}},card:{include:{bank:true}}},orderBy:[{startDate:"desc"},{id:"desc"}]}),
-    db.bank.findMany({orderBy:{name:"asc"}}),
+    db.bank.findMany({include:{entities:{select:{id:true,name:true},orderBy:{name:"asc"}}},orderBy:{name:"asc"}}),
   ]);
   const entity = tab === "entities" ? entities.find(x=>x.id===selected) : undefined;
   const website = tab === "websites" ? websites.find(x=>x.id===selected) : undefined;
@@ -62,6 +62,9 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
   /** One bank opened on its own, from the list of all of them. */
   const focus = onBanks ? banks.find(x=>x.id===param("bank")) : undefined;
   const into = banks.find(x=>x.id===param("into") && !x.archived) ?? (focus?.archived ? undefined : focus);
+  const activeSubjects = entities.filter(x=>!x.archived);
+  const soleSubject = activeSubjects.length === 1 ? activeSubjects[0].id : undefined;
+  const newOwner = activeSubjects.find(x=>x.id === (owner || (into?.entities.length === 1 ? into.entities[0].id : soleSubject)));
   const scope = param("kind") === "other" ? "other" : "bank", newType = scope === "other" ? "微信" : param("kind") === "account" ? "银行账户" : "信用卡";
   const newCard = scope === "other" ? "其他账户" : newType === "银行账户" ? "银行账户" : "银行卡";
   const typeLabel = tab === "cards" && !card ? newCard : card && underBank(card.type) ? card.type === "银行账户" ? "银行账户" : "银行卡" : recordTypes[tab];
@@ -100,7 +103,7 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
     const status = (x:Row) => <span key="status">{!(x.status === "正常" && cardExpired(x,today)) && <Badge>{x.status}</Badge>}{cardExpired(x,today) && <> <Badge>已过期</Badge></>}{x.status === "已更换" && x.replacement && <small>新卡 {cardLabel(x.replacement)}</small>}</span>;
     const actions = (x:Row) => <span key="actions" className="row-actions">{editLink("cards",x.id)}{(x.expiresOn || (underBank(x.type) && x.type !== "银行账户")) && !x.archived && !closedCardStatuses.includes(x.status) && <Link href={href("cards",{handle:x.id})} scroll={false}>续期或更换</Link>}</span>;
     const limit = (x:Row) => x.creditLimit === null ? "—" : formatMoney(x.creditLimit,existingTermsCurrency(x) || x.currency) + " " + (existingTermsCurrency(x) || x.currency);
-    const listed = banks.filter(b=>focus ? b === focus : (visible(b) && !owner) || shown.some(x=>x.bankId===b.id));
+    const listed = banks.filter(b=>focus ? b === focus : (visible(b) && (!owner || b.entities.some(e=>e.id===owner))) || shown.some(x=>x.bankId===b.id));
     const others: RowGroup[] = focus ? [] : [{name:"未归入银行",rows:shown.filter(x=>underBank(x.type) && !x.bankId)},
       ...cardGroups.filter(g=>!bankGroups.includes(g.name)).map(g=>({name:g.name,rows:shown.filter(x=>g.types.includes(x.type))}))].filter(g=>g.rows.length).map(g=>({
         id:g.name, title:<strong>{g.name}</strong>, aside:<small>{g.rows.length} 个</small>, rows:g.rows.map(x=>({id:x.id,cells:[
@@ -112,7 +115,7 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
         const own = shown.filter(x=>x.bankId===b.id), held = own.filter(x=>x.type === "银行账户"), plastic = own.filter(x=>x.type !== "银行账户");
         return <section className="panel flush bank" key={b.id}>
           <div className="panel-head"><div><h2>{focus ? b.name : <Link href={"/records?"+new URLSearchParams({tab:"cards",...(showArchived && {archived:"1"}),bank:b.id})}>{b.name}</Link>}{b.archived && <> <Badge>已归档</Badge></>}</h2>
-            {b.notes && <p className="muted">{b.notes}</p>}</div>
+            <p className="muted">所属主体：{b.entities.map(e=>e.name).join("、") || "未选择，请点「编辑」补选"}</p>{b.notes && <p className="muted">{b.notes}</p>}</div>
             <span className="row-actions">{!b.archived && <><Link href={href("cards",{edit:"new",kind:"card",into:b.id})} scroll={false}>添加银行卡</Link><Link href={href("cards",{edit:"new",kind:"account",into:b.id})} scroll={false}>添加账户</Link></>}{editLink("banks",b.id)}</span></div>
           {!own.length && <p className="muted">{showArchived ? "没有已归档的银行卡或账户。" : "还没有银行卡或账户。"}</p>}
           {held.length > 0 && <><h3>账户 <small>{held.length} 个</small></h3><DataTable headers={["账户名称","尾号","所属主体","币种","用于扣款","状态","操作"]} rows={held.map(x=>[
@@ -218,14 +221,14 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
           {focus && <input type="hidden" name="focusBank" value={focus.id}/>}
           {tab === "banks" && <div className="grid">
             <label className="wide"><span className="required">银行名称</span><input name="name" required maxLength={100} defaultValue={bank?.name} placeholder="例如 汇丰银行"/>{!bank && <small>保存后即可在它下面添加银行卡和账户。</small>}</label>
+            <fieldset className="wide"><legend className="required">所属主体（可多选）</legend>
+              <div className="actions currency-choices">{entities.filter(x=>!x.archived || bank?.entities.some(e=>e.id===x.id)).map(x=><label key={x.id}><input type="checkbox" name="entityIds" value={x.id}
+                defaultChecked={bank ? bank.entities.some(e=>e.id===x.id) : x.id === (owner || soleSubject)}/>{x.name}</label>)}</div>
+              <small>{entities.length ? "勾选后，这家银行会显示在对应主体下。已有银行卡或账户的主体会自动保留。" : <>还没有主体，请先<Link href="/records?tab=entities&edit=new">添加主体</Link>。</>}</small></fieldset>
             <label className="wide">备注<textarea name="notes" defaultValue={bank?.notes} placeholder="例如 分行、客户经理或客服电话"/></label>
           </div>}
-          {tab === "entities" && <div className="grid">
-            <label className="wide"><span className="required">名称</span><input name="name" required defaultValue={entity?.name} placeholder="例如 本人，或公司简称"/></label>
-            <Select label="类型" name="type" options={["个人","公司"]} value={entity?.type || (param("type") === "company" ? "公司" : "")}/>
-            <EntityCurrencies initial={{currency:entity?.currency || "CNY",extras:entity ? accountCurrencies(entity).slice(1) : []}}/>
-            <label className="wide">备注<textarea name="notes" defaultValue={entity?.notes}/></label>
-          </div>}
+          {tab === "entities" && <EntityFields initial={{name:entity?.name ?? "",type:entity?.type || (param("type") === "company" ? "公司" : ""),jurisdiction:entity?.profile?.jurisdiction ?? "",
+            currencies:{currency:entity?.currency || "CNY",extras:entity ? accountCurrencies(entity).slice(1) : []},notes:entity?.notes ?? ""}}/>}
           {tab === "websites" && <div className="grid">
             <label className="wide"><span className="required">网站名称</span><input name="name" required defaultValue={website?.name} placeholder="例如 阿里云"/></label>
             <label className="wide">网址<input name="url" type="url" placeholder="https://" defaultValue={website?.url}/></label>
@@ -234,9 +237,9 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
           {tab === "accounts" && <AccountFields websites={websiteOptions} entities={entityOptions} cards={usable(boundCard?.id)} initial={{
             websiteId:account?.websiteId || websiteOptions.find(w=>w.id===param("site"))?.id || "", identifier:account?.identifier || "",
             entityId:account?.entityId || (!account && entityOptions.find(e=>e.id===owner)?.id) || "", cardId:boundCard?.id || "", status:account?.status || "正常", notes:account?.notes || "" }}/>}
-          {tab === "cards" && <CardFields editing={Boolean(card)} scope={card ? null : scope} banks={banks.filter(x=>!x.archived || x.id === card?.bankId).map(({id,name})=>({id,name}))} initialBankId={card ? card.bankId ?? "" : into?.id ?? ""} initialEntityId={card?.entityId || entities.find(x=>x.id===owner && !x.archived)?.id || ""}
+          {tab === "cards" && <CardFields editing={Boolean(card)} scope={card ? null : scope} banks={banks.filter(x=>!x.archived || x.id === card?.bankId).map(({id,name})=>({id,name}))} initialBankId={card ? card.bankId ?? "" : into?.id ?? ""} initialEntityId={card?.entityId || newOwner?.id || ""}
             entities={entities.filter(x=>!x.archived || x.id === card?.entityId).map(({id,name,currency})=>({id,name,currency}))}
-            initialType={card?.type || newType} initialCurrency={card?.currency || entities.find(x=>x.id===owner)?.currency || "CNY"}
+            initialType={card?.type || newType} initialCurrency={card?.currency || newOwner?.currency || "CNY"}
             name={card?.name ?? ""} issuer={card?.issuer ?? ""} last4={card?.last4 ?? ""} accountNumber={card?.accountNumber ?? ""} extraCurrencies={card ? accountCurrencies(card).slice(1) : []} expiresOn={card?.expiresOn ?? ""} status={card?.status || "正常"} notes={card?.notes ?? ""}
             fixedTermsCurrency={cardUnit ?? null} historicalTerms={card ? hasCreditTerms(card) : false}
             creditLimit={card && card.creditLimit !== null ? fromMinor(card.creditLimit,cardUnit || card.currency) : ""}
