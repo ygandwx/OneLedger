@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
+import { useState } from "react";
 
 const groups: { title: string; links: [string, string][] }[] = [
   { title: "记账", links: [["/", "总览"], ["/expenses", "收支明细"], ["/transfers", "转账记录"], ["/reports", "收支报表"]] },
@@ -15,8 +16,11 @@ function activeLink(pathname: string, tab: string | null) {
 }
 export function LedgerNav() {
   const active = activeLink(usePathname(), useSearchParams().get("tab"));
-  return <nav aria-label="账本导航" className="nav">{groups.map(group => <div className="nav-group" key={group.title}>
+  // Only phones show the button; wider screens always show the list.
+  const [open, setOpen] = useState(false);
+  return <><button type="button" className="nav-toggle" aria-expanded={open} aria-controls="ledger-nav" onClick={() => setOpen(!open)}>{open ? "收起" : "菜单"}</button>
+  <nav id="ledger-nav" aria-label="账本导航" className="nav">{groups.map(group => <div className="nav-group" key={group.title}>
     <span>{group.title}</span>
-    {group.links.map(([url, label]) => <Link href={url} key={url} aria-current={active === url ? "page" : undefined}>{label}</Link>)}
-  </div>)}</nav>;
+    {group.links.map(([url, label]) => <Link href={url} key={url} onClick={() => setOpen(false)} aria-current={active === url ? "page" : undefined}>{label}</Link>)}
+  </div>)}</nav></>;
 }

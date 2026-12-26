@@ -55,7 +55,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
     else days.set(day, [n])
   }
   return <><PageHead title="设置与通知"/>{notice && <p className="notice" role="status">{notice}</p>}
-    <section className="panel flush" id="notices"><h2>站内通知</h2><DataTable headers={["提醒日期", "到期事项", "状态"]} rows={[...days.entries()].sort((a,b) => b[0].localeCompare(a[0])).map(([day,list]) => [
+    <section className="panel flush" id="notices"><h2>站内通知</h2><DataTable headers={["提醒日期", "到期事项", "状态"]} empty="还没有提醒。周期事项或卡片临近到期时会出现在这里。" rows={[...days.entries()].sort((a,b) => b[0].localeCompare(a[0])).map(([day,list]) => [
       day, <ul key="events">{list.map(n => <li key={n.id}>{n.message}</li>)}</ul>,
       list.every(n => n.read) ? "已读" : <form key="read" action={readNotifications}>{list.filter(n => !n.read).map(n => <input key={n.id} type="hidden" name="id" value={n.id}/>)}<button className="secondary">标为已读</button></form>,
     ])}/></section>

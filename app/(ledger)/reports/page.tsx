@@ -38,12 +38,13 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
   const numbered = (row: string[], from: number) => row.map((cell, i) => i < from ? cell : groupDigits(cell))
   return <><PageHead title="收支报表" description={`${opt.start} 至 ${opt.end}，按${opt.by === "owner" ? "归属" : "收付款"}主体统计`}>
       <a className="btn secondary" href={`/api/reports/csv?${paramsToSearch(params)}`}>导出 CSV</a></PageHead>
-    <form className="panel" method="get"><div className="grid tight">
+    <form className="panel filters" method="get"><div className="grid tight">
       <label>统计期间<select name="period" defaultValue={opt.period}>{["月","季","年","自定义"].map(v => <option key={v} value={v}>{v === "自定义" ? v : "按" + v}</option>)}</select></label>
       <label>期间内任一天<input type="date" name="anchor" defaultValue={opt.anchor} required /></label>
       <label>展示方式<select name="split" defaultValue={opt.split ? "1" : "0"}><option value="0">合并汇总</option><option value="1">分主体对比</option></select></label>
       <label>显示币种<select name="currency" defaultValue={opt.target || ""}><option value="">各币种分别统计</option>{CURRENCIES.map(c => <option key={c} value={c}>折算为 {c}</option>)}</select></label>
       <label>汇总方式<select name="group" defaultValue={opt.group}>{Object.entries(GROUPS).map(([k,v]) => <option key={k} value={k}>按{v}</option>)}</select></label>
+      <div className="actions"><button>更新报表</button></div>
     </div><details style={{ marginTop: 14 }} open={opt.period === "自定义" || opt.by === "payer" || opt.subjects.length > 0}><summary>更多条件</summary><div className="grid" style={{ marginTop: 12 }}>
       <label>自定义开始<input type="date" name="start" defaultValue={opt.start} /></label>
       <label>自定义结束<input type="date" name="end" defaultValue={opt.end} /></label>
@@ -51,7 +52,6 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
       {entities.length > 0 && <fieldset className="wide"><legend>只看以下主体（不选即全部）</legend><div className="actions" style={{ gap: "8px 20px" }}>
       {entities.map(entity => <label key={entity.id}><input type="checkbox" name="subject" value={entity.id} defaultChecked={opt.subjects.includes(entity.id)} />{entity.name}</label>)}</div></fieldset>}
       </div></details>
-      <div className="actions" style={{ marginTop: 14 }}><button>更新报表</button></div>
     </form>
     {report.missing.length ? <section className="notice" role="alert"><strong>缺少折算汇率</strong><p>补录以下汇率后，才能显示完整合计。</p><ul>{report.missing.map(m => <li key={m}>{m}</li>)}</ul><a href="/rates">去补录汇率</a></section> : <>
       <section className="panel flush"><h2>合计</h2><DataTable headers={["主体", "币种", "收入", "支出", "结余"]} numeric={[2,3,4]} empty="这段期间没有已入账的收支" rows={report.totals.map(t => [t.label, t.currency, formatMoney(t.income, t.currency), formatMoney(t.expense, t.currency), <strong key="net">{formatMoney(t.income - t.expense, t.currency)}</strong>])}/>

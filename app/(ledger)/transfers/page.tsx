@@ -47,11 +47,11 @@ export default async function Transfers({ searchParams }: { searchParams: Promis
     {(edit || field("new")) && <Drawer key={edit?.id ?? "new"} title={edit ? "编辑转账" : "记转账"} closeHref={listHref}>
       {accounts.length ? <TransferEditor id={edit?.id ?? null} initial={initial} accounts={accounts} />
         : <p>请先添加<Link href="/records?tab=cards">支付账户</Link>。</p>}</Drawer>}
-    <form className="panel"><div className="grid">
+    <form className="panel filters"><div className="grid">
         <label>起始日期<input type="date" name="start" defaultValue={start} /></label><label>截止日期<input type="date" name="end" defaultValue={end} /></label>
         <label>账户（转出或转入）<select name="card" defaultValue={card}><option value="">全部</option>{cards.map(c => <option key={c.id} value={c.id}>{label(c)}</option>)}</select></label>
         <label>类型<select name="type" defaultValue={type}><option value="">全部</option>{TRANSFER_TYPES.map(t => <option key={t}>{t}</option>)}</select></label>
-      </div><div className="actions" style={{ marginTop: 14 }}><button>筛选</button>{Boolean(start || end || card || type) && <Link className="btn secondary" href="/transfers">清空条件</Link>}</div></form>
+        <div className="actions"><button>筛选</button>{Boolean(start || end || card || type) && <Link className="btn secondary" href="/transfers">清空条件</Link>}</div></div></form>
     <section className="panel flush"><h2>全部转账 <small>{count} 笔</small></h2>
       <DataTable headers={["日期", "类型", "转出", "转入", "手续费", "流水号与备注", "操作"]} numeric={[4]} rows={transfers.map(t => [
         t.date, t.type,

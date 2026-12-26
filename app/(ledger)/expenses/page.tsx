@@ -67,24 +67,24 @@ export default async function Expenses({ searchParams }: { searchParams: Promise
       <details className="menu"><summary className="btn secondary">复制上一条</summary><div><Link href="/expenses/new?copy=last">上一条支出</Link><Link href="/expenses/new?copy=last&kind=收入">上一条收入</Link></div></details>
       <Link className="btn secondary" href="/expenses/new?kind=收入">记收入</Link><Link className="btn" href="/expenses/new">记支出</Link></PageHead>
     {field("notice") && <p className="notice" role="status">{field("notice")}</p>}
-    <form className="panel"><div className="grid">
+    <form className="panel filters"><div className="grid">
         <label>起始日期<input type="date" name="start" defaultValue={start} /></label><label>截止日期<input type="date" name="end" defaultValue={end} /></label>
         {filter("kind", "收支类型", ENTRY_KINDS.map(kind => ({ id: kind, name: kind })))}
-        {filter("entity", "主体", entities)}</div>
+        {filter("entity", "主体", entities)}
+        <div className="actions"><button>筛选</button>{filtered && <Link className="btn secondary" href="/expenses">清空条件</Link>}</div></div>
       <details open={more > 0} style={{ marginTop: 14 }}><summary>更多筛选{more > 0 && `（已用 ${more} 项）`}</summary><div className="grid" style={{ marginTop: 12 }}>
         {filter("website", "网站", websites)}
         {filter("account", "账号", accounts.map(a => ({ id: a.id, name: [a.website.name, a.identifier, a.entity.name].join(" · ") })))}
         {filter("card", "实际收付款账户", cards)}{filter("wallet", "支付渠道（钱包）", cards.filter(c => isWallet(c.type)))}
         {filter("funding", "钱包资金来源", Object.entries(FUNDING_FILTERS).map(([id, name]) => ({ id, name })))}{filter("category", "分类", categories)}
         {filter("status", "状态", [...new Set([...ENTRY_STATUSES.支出, ...ENTRY_STATUSES.收入, "已退款"])].map(s => ({ id:s, name:s })))}
-      </div></details>
-      <div className="actions" style={{ marginTop: 14 }}><button>筛选</button>{filtered && <Link className="btn secondary" href="/expenses">清空条件</Link>}</div></form>
+      </div></details></form>
     <section className="panel flush"><h2>{filtered ? "筛选结果" : "全部记录"} <small>{count} 笔</small></h2>
-      <DataTable headers={["日期", "项目", "主体", "收付款账户", "分类", "状态", "金额", "操作"]} numeric={[6]} empty={filtered ? "没有符合条件的记录" : "还没有收支记录"} rows={expenses.map(e => { const payment = describePayment(e.card, e.wallet); const income = e.kind === "收入"; return [
+      <DataTable headers={["日期", "项目", "主体", "收付款账户", "状态", "金额", "操作"]} numeric={[5]} empty={filtered ? "没有符合条件的记录" : "还没有收支记录"} rows={expenses.map(e => { const payment = describePayment(e.card, e.wallet); const income = e.kind === "收入"; return [
         <span key="date" style={{ whiteSpace: "nowrap" }}>{e.date}</span>,
-        <span key="site">{e.website?.name || e.counterparty || noteTitle(e.notes) || "—"}<small>{[e.account?.identifier, e.website && e.counterparty].filter(Boolean).join(" · ")}</small></span>,
+        <span key="site">{e.website?.name || e.counterparty || noteTitle(e.notes) || "—"}<small>{[e.category.name, e.account?.identifier, e.website && e.counterparty].filter(Boolean).join("，")}</small></span>,
         <span key="entity">{e.owner.name}{e.payerId !== e.ownerId && <small>{e.payer.name}{income ? "代收" : "垫付"}</small>}</span>,
-        <span key="payment">{payment.tool}{!income && payment.source && <small>{payment.source}</small>}</span>, <span key="category" style={{ whiteSpace: "nowrap" }}>{e.category.name}</span>, <Badge key="status">{e.status}</Badge>,
+        <span key="payment">{payment.tool}{!income && payment.source && <small>{payment.source}</small>}</span>, <Badge key="status">{e.status}</Badge>,
         <span key="amount"><strong className={income === entryNet(e) >= 0n ? "amount-in" : undefined}>{income === entryNet(e) >= 0n ? "+" : "−"}{formatMoney(entryNet(e), e.bookedCurrency).replace(/^-/, "")} {e.bookedCurrency}</strong>
           {(e.originalCurrency !== e.bookedCurrency || e.originalAmount !== e.bookedAmount) && <small>原币 {formatMoney(e.originalAmount, e.originalCurrency)} {e.originalCurrency}</small>}
           {e.fee !== 0n && <small>{income ? "已扣手续费" : "含手续费"} {formatMoney(e.fee, e.bookedCurrency)}</small>}</span>,
