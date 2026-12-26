@@ -10,6 +10,7 @@ import { toMinor } from "@/lib/money";
 import { readAccountNumber, storeExtraCurrencies } from "@/lib/account-currencies";
 import { isCoinAccount, isWallet } from "@/lib/payment";
 import { closeBinding, destroyCard, finalRepayment, moveCharges, renewCard, replaceCard } from "@/lib/card-lifecycle";
+import { isBareProfile } from "@/lib/jurisdictions";
 import { InvalidRecord } from "@/lib/invalid-record";
 import { settleNotices } from "@/lib/notices";
 import { describeReferences, recordReferences, wouldLoseBindingHistory } from "@/lib/record-references";
@@ -92,10 +93,21 @@ async function save(tx: Tx, tab: RecordType, id: string, data: FormData) {
   const name = val("name"), notes = val("notes");
   if (tab === "entities") {
     const type = choice(val("type"), ["个人", "公司"]);
-    if (id && type === "个人" && await tx.companyProfile.count({where:{entityId:id}})) throw new InvalidRecord("已有公司档案，请保留公司类型");
+    const old = id ? await tx.entity.findUniqueOrThrow({where:{id},include:{profile:true}}) : null;
+    if (type === "个人" && old?.profile) {
+      if (!isBareProfile(old.profile, old.name)) throw new InvalidRecord("已有公司档案，请保留公司类型");
+      await tx.companyProfile.delete({where:{entityId:id}});
+    }
     const row = { name: required(name, "主体名称"), type, currency: choice(val("currency"), currencies), extraCurrencies: "", notes };
     row.extraCurrencies = accountInput(() => storeExtraCurrencies(type, row.currency, data.getAll("extraCurrencies").map(String)));
-    return id ? tx.entity.update({where:{id},data:row}) : tx.entity.create({data:row});
+    const entity = id ? await tx.entity.update({where:{id},data:row}) : await tx.entity.create({data:row});
+    const jurisdiction = val("jurisdiction");
+    if (jurisdiction.length > 100) throw new InvalidRecord("注册地过长，请核对");
+    if (type === "公司" && old?.profile) {
+      // The full name follows the subject's until it is filled in on its own.
+      await tx.companyProfile.update({where:{entityId:id},data:{jurisdiction,...(old.profile.fullName === old.name && {fullName:row.name})}});
+    } else if (type === "公司" && jurisdiction) await tx.companyProfile.create({data:{entityId:entity.id,fullName:row.name,jurisdiction}});
+    return entity;
   }
   if (tab === "websites") {
     const url = webAddress(val("url"));
@@ -105,7 +117,13 @@ async function save(tx: Tx, tab: RecordType, id: string, data: FormData) {
   if (tab === "banks") {
     const row = {name:required(name, "银行名称"), notes};
     if (await tx.bank.count({where:{name,id:{not:id}}})) throw new InvalidRecord("已有名为「" + name + "」的银行，归档的银行也会占用名称");
-    return id ? tx.bank.update({where:{id},data:row}) : tx.bank.create({data:row});
+    const chosen = data.getAll("entityIds").map(String);
+    if (!chosen.length) throw new InvalidRecord("请至少选择一个使用这家银行的主体");
+    if (await tx.entity.count({where:{id:{in:chosen}}}) !== new Set(chosen).size) throw new InvalidRecord("请选择有效的主体");
+    // Whoever still holds a card or account here stays listed.
+    const holders = id ? await tx.card.findMany({where:{bankId:id},select:{entityId:true}}) : [];
+    const subjects = [...new Set([...chosen, ...holders.map(x => x.entityId)])].map(entityId => ({id:entityId}));
+    return id ? tx.bank.update({where:{id},data:{...row,entities:{set:subjects}}}) : tx.bank.create({data:{...row,entities:{connect:subjects}}});
   }
   if (tab === "accounts") {
     const entityId = val("entityId");
@@ -164,6 +182,7 @@ async function save(tx: Tx, tab: RecordType, id: string, data: FormData) {
       currency, last4, expiresOn:date(val("expiresOn")), status,
       ...terms, notes,
     };
+    if (bankId) await tx.bank.update({where:{id:bankId},data:{entities:{connect:{id:entityId}}}});
     let finalPaymentDue = old?.finalPaymentDue ?? null;
     if (old && old.status !== status) {
       const closed = closedCardStatuses.includes(status);
@@ -226,7 +245,9 @@ async function remove(tx: Tx, tab: RecordType, id: string) {
   if (references) throw new InvalidRecord("已有" + references + "，请保留关联历史。");
   const where = { id };
   switch (tab) {
-    case "entities": return (await tx.entity.delete({ where })).name;
+    case "entities":
+      await tx.companyProfile.deleteMany({ where: { entityId: id } });
+      return (await tx.entity.delete({ where })).name;
     case "websites": return (await tx.website.delete({ where })).name;
     case "banks": return (await tx.bank.delete({ where })).name;
     case "accounts": return (await tx.account.delete({ where })).identifier;

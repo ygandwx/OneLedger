@@ -1,4 +1,5 @@
 import type { Binding, Prisma } from "@prisma/client";
+import { isBareProfile } from "./jurisdictions";
 import type { RecordType } from "./records";
 
 type Counts = Record<string, number>;
@@ -26,10 +27,10 @@ export async function recordReferences(db: Prisma.TransactionClient, tab: Record
   const where = { id };
   switch (tab) {
     case "entities": {
-      const { profile, _count } = await db.entity.findUniqueOrThrow({
-        where, select: { profile: { select: { entityId: true } }, _count: true },
+      const { name, profile, _count } = await db.entity.findUniqueOrThrow({
+        where, select: { name: true, profile: true, _count: true },
       });
-      return { 公司档案: Number(Boolean(profile)), 支付账户: _count.cards, 账号: _count.accounts,
+      return { 公司档案: Number(Boolean(profile && !isBareProfile(profile, name))), 支付账户: _count.cards, 账号: _count.accounts,
         收付款记录: _count.paidExpenses, 归属记录: _count.ownedExpenses, 周期事项: _count.recurringItems, 文件: _count.files };
     }
     case "websites": {

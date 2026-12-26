@@ -1,5 +1,6 @@
 import type { CompanyProfile } from "@prisma/client";
 import { ActionForm } from "@/components/action-form";
+import { JurisdictionField } from "@/components/jurisdiction-field";
 import { profileFields } from "./fields";
 import { saveProfile } from "./actions";
 
@@ -9,6 +10,7 @@ export function ProfileEditor({entityId,name,profile}:{entityId:string; name:str
       <input type="hidden" name="entityId" value={entityId}/>
       <div className="grid">{profileFields.map(({key,label,multiline}) => {
         const value = profile?.[key] ?? (key === "fullName" ? name : "");
+        if (key === "jurisdiction") return <JurisdictionField key={key} initial={value}/>;
         return <label key={key}><span className={key === "fullName" ? "required" : undefined}>{label}</span>
           {multiline ? <textarea name={key} defaultValue={value}/> :
             <input name={key} required={key === "fullName"} defaultValue={value}
