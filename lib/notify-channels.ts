@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client"
 import { db } from "@/lib/db"
-import { sendMail, sendTelegram, type MailConfig, type TelegramConfig } from "@/lib/notify-send"
+import { describeTelegram, sendMail, sendTelegram, type MailConfig, type TelegramConfig } from "@/lib/notify-send"
 
 export const CHANNELS = ["Telegram", "邮件"] as const
 export type ChannelId = typeof CHANNELS[number]
@@ -47,6 +47,21 @@ export function readChannelForm(form: FormData, current: Channel): Pick<Channel,
   const secret = typed || current.secret
   if (!secret) throw Error("请填写邮箱密码或授权码")
   return { enabled, secret, config: { host, port, security, username, from, to } }
+}
+
+/** Adds the names of the bot and the chat. Being unable to look them up does not stand in the way of saving. */
+export async function nameTelegram(config: Partial<TelegramConfig>, secret: string): Promise<Partial<TelegramConfig>> {
+  if (!secret || !config.chatId) return config
+  try { return { ...config, ...await describeTelegram(secret, config.chatId) } } catch { return config }
+}
+
+/** The connected bot, looked up once for settings saved before its name was kept. */
+export async function connectedBot(channel: Channel): Promise<Partial<TelegramConfig>> {
+  if (channel.id !== "Telegram" || channel.config.bot) return channel.config as Partial<TelegramConfig>
+  const config = await nameTelegram(channel.config, channel.secret)
+  // Only if the settings are still the ones that were looked up.
+  if (config.bot && !channel.fromEnv) await db.notifyChannel.updateMany({ where: { id: channel.id, secret: channel.secret, config: JSON.stringify(channel.config) }, data: { config: JSON.stringify(config) } })
+  return config
 }
 
 /** Summaries that a channel did not send in time are dropped once it is turned off. The ledger's own notices stay. */

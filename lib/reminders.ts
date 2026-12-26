@@ -4,13 +4,11 @@ import { accountCurrency } from "@/lib/account-currencies"
 import { todayLocal } from "@/lib/calendar"
 import { convertMinor } from "@/lib/money"
 import { activeChannels, deliver } from "@/lib/notify-channels"
+import { defaultTemplate, renderItem, renderSummary } from "@/lib/notify-template"
+import { readTemplate } from "@/lib/notify-template-store"
 import { lookupRate } from "@/lib/rates"
 import { dueEvents, type DueEvent } from "@/lib/due-items"
-import { dueLabel, followingDue } from "@/lib/recurrence-dates"
-
-function describe(event: DueEvent) {
-  return `${event.date}（${dueLabel(event.daysBefore)}）${event.entity} · ${event.title}`
-}
+import { followingDue } from "@/lib/recurrence-dates"
 
 async function saveReminders(tx: Prisma.TransactionClient, today: string, events: DueEvent[]) {
   if (!events.length) return
@@ -21,24 +19,16 @@ async function saveReminders(tx: Prisma.TransactionClient, today: string, events
   const notices = events.map(event => {
     const key = { itemType: event.kind, itemId: event.id, dueDate: event.date, daysBefore: event.daysBefore, channel: "站内" }
     return tx.notification.upsert({ where: { itemType_itemId_dueDate_daysBefore_channel: key },
-      create: { ...key, message: describe(event), sentAt: now }, update: {} })
+      create: { ...key, message: renderItem(defaultTemplate.item, event), sentAt: now }, update: {} })
   })
-  const heading = `OneLedger · ${today}\n共 ${events.length} 项提醒\n`
-  for (const { id: channel } of await activeChannels(tx)) {
+  const channels = await activeChannels(tx)
+  const template = await readTemplate(tx)
+  for (const { id: channel } of channels) {
     // Telegram refuses longer messages.
-    const limit = channel === "Telegram" ? 4000 : 100000
-    let message = heading
-    for (const e of events) {
-      const line = describe(e) + "\n"
-      if (message.length + line.length > limit) {
-        message += "完整列表请查看站内通知。"
-        break
-      }
-      message += line
-    }
+    const summary = renderSummary(template, events, today, channel === "Telegram" ? 4000 : 100000)
     const key = { itemType: "每日汇总", itemId: today, dueDate: today, daysBefore: 0, channel }
     notices.push(tx.notification.upsert({ where: { itemType_itemId_dueDate_daysBefore_channel: key },
-      create: { ...key, message, sentAt: null }, update: {} }))
+      create: { ...key, ...summary, sentAt: null }, update: {} }))
   }
   await Promise.all(notices)
 }
@@ -50,7 +40,7 @@ async function deliverBatches() {
     const batches = await db.notification.findMany({ where: { channel: channel.id, sentAt: null }, orderBy: { dueDate: "asc" } })
     try {
       for (const batch of batches) {
-        await deliver(channel, `OneLedger 提醒 · ${batch.dueDate}`, batch.message)
+        await deliver(channel, batch.subject || `OneLedger 提醒 · ${batch.dueDate}`, batch.message)
         await db.notification.update({ where: { id: batch.id }, data: { sentAt: new Date() } })
       }
     } catch (error) { problems.push(channel.id + "：" + (error instanceof Error ? error.message : "发送失败")) }

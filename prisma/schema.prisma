@@ -358,6 +358,7 @@ model Notification {
   daysBefore Int
   channel    String
   message    String
+  subject    String    @default("")
   sentAt     DateTime?
   read       Boolean   @default(false)
 
@@ -373,4 +374,12 @@ model NotifyChannel {
   lastSentAt  DateTime?
   lastError   String    @default("")
   lastErrorAt DateTime?
+}
+
+// The wording of the daily summary. Without a row the built-in one applies.
+model NotifyTemplate {
+  id      Int    @id @default(1)
+  subject String
+  body    String
+  item    String
 }

@@ -1,11 +1,13 @@
 import { db } from "@/lib/db"
 import { requireUser } from "@/lib/auth"
-import { readChannel, type Channel } from "@/lib/notify-channels"
+import { connectedBot, readChannel, type Channel } from "@/lib/notify-channels"
 import { addDays } from "@/lib/calendar"
 import { DataTable } from "@/components/data-table"
+import { readTemplate } from "@/lib/notify-template-store"
 import { PageHead } from "@/components/page"
 import { TotpField } from "@/components/totp-field"
 import { readNotifications } from "./actions"
+import { TemplateForm } from "./template-form"
 import { MailForm, TelegramForm } from "./channel-forms"
 import { changePassword } from "./password-action"
 
@@ -41,7 +43,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       status: [channel.lastSentAt && "上次发送成功：" + at.format(channel.lastSentAt), pending > 0 && `${pending} 条提醒待发送，下次检查时重试`].filter(Boolean).join(" · "),
       problem: channel.lastError && `上次发送失败（${at.format(channel.lastErrorAt ?? new Date())}）：${channel.lastError}` }
   }
-  const [telegramState, mailState] = await Promise.all([describe(telegram), describe(mail)])
+  const [telegramState, mailState, bot, template] = await Promise.all([describe(telegram), describe(mail), connectedBot(telegram), readTemplate()])
   const days = new Map<string, typeof notices>()
   for (const n of notices) {
     const day = addDays(n.dueDate, -n.daysBefore)
@@ -56,8 +58,9 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
     ])}/></section>
     <section className="panel" id="reminders"><h2>提醒时间</h2><p>时区 {zone} · {daily ? `每天 ${daily[2].padStart(2, "0")}:${daily[1].padStart(2, "0")}` : <>提醒计划 <code>{schedule}</code></>}</p>
       <p className="muted">有到期事项时，每个启用的通知方式每天收到一条汇总。站内通知始终保留。</p></section>
-    <TelegramForm {...telegramState} chatId={telegram.id === "Telegram" ? telegram.config.chatId ?? "" : ""}/>
+    <TelegramForm {...telegramState} chatId={bot.chatId ?? ""} bot={bot.bot} chat={bot.chat}/>
     <MailForm {...mailState} mail={mailFields(mail)}/>
+    <TemplateForm initial={template}/>
     <section className="panel" id="password"><h2>修改密码</h2>
       <form action={changePassword}>
         <div className="grid">
