@@ -2,6 +2,7 @@ import Link from "next/link"
 import { db } from "@/lib/db"
 import { requireUser } from "@/lib/auth"
 import { formatMoney, fromMinor } from "@/lib/money"
+import { accountName } from "@/lib/payment"
 import { todayLocal } from "@/lib/calendar"
 import { FREQUENCIES, ITEM_TYPES, daysBetween, dueLabel } from "@/lib/recurrence-dates"
 import { DataTable } from "@/components/data-table"
@@ -26,7 +27,7 @@ export default async function RecurringPage({ searchParams }: { searchParams: Pr
     db.entity.findMany({ where: { OR: [{archived:false}, {id: edit?.entityId ?? ""}] }, orderBy: {name:"asc"} }),
     db.website.findMany({ where: { OR: [{archived:false}, {id: edit?.websiteId ?? ""}] }, orderBy: {name:"asc"} }),
     db.account.findMany({ where: { OR: [{archived:false}, {id: edit?.accountId ?? ""}] }, include: { website:true }, orderBy: {identifier:"asc"} }),
-    db.card.findMany({ where: { OR: [{archived:false}, {id: edit?.cardId ?? ""}] }, orderBy: {name:"asc"} }),
+    db.card.findMany({ where: { OR: [{archived:false}, {id: edit?.cardId ?? ""}] }, include: { bank: true }, orderBy: [{bank:{name:"asc"}}, {name:"asc"}] }),
   ]) : null
   return <><PageHead title="周期事项" description="订阅、年审、报税和续费，到期前会提醒；逾期后每天提醒，直到完成本期。"><Link className="btn" href="/recurring?new=1" scroll={false}>添加事项</Link></PageHead>
     {q.error && !options && <p className="notice" role="alert">{q.error}</p>}
@@ -52,7 +53,7 @@ export default async function RecurringPage({ searchParams }: { searchParams: Pr
       <section className="form-section"><h3>扣款</h3><div className="grid">
         <label>网站<select name="websiteId" defaultValue={edit?.websiteId || ""}><option value="">未指定</option>{options[1].map(e => <option key={e.id} value={e.id}>{e.name}</option>)}</select></label>
         <label>账号<select name="accountId" defaultValue={edit?.accountId || ""}><option value="">未指定</option>{options[2].map(e => <option key={e.id} value={e.id}>{e.website.name} · {e.identifier}</option>)}</select></label>
-        <label className="wide">支付账户<select name="cardId" defaultValue={edit?.cardId || ""}><option value="">未指定</option>{options[3].map(e => <option key={e.id} value={e.id}>{e.name} · {e.currency}</option>)}</select></label>
+        <label className="wide">支付账户<select name="cardId" defaultValue={edit?.cardId || ""}><option value="">未指定</option>{options[3].map(e => <option key={e.id} value={e.id}>{accountName(e)}{e.last4 && " · 尾号 " + e.last4} · {e.currency}</option>)}</select></label>
         <label className="wide"><input type="checkbox" name="autoGenerate" defaultChecked={edit?.autoGenerate}/>到期时自动生成一笔待确认支出</label>
         <label className="wide">备注<textarea name="notes" defaultValue={edit?.notes}/></label>
       </div></section>

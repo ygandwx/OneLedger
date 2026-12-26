@@ -4,6 +4,8 @@ import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { isLedgerDate, ledgerToday } from "@/lib/expense-date";
 import { formatMoney, fromMinor } from "@/lib/money";
+import { accountName } from "@/lib/payment";
+import { currencyNote } from "@/lib/account-currencies";
 import { TRANSFER_TYPES, type TransferDraft } from "@/lib/transfer";
 import { DataTable } from "@/components/data-table";
 import { Drawer } from "@/components/drawer";
@@ -20,14 +22,14 @@ export default async function Transfers({ searchParams }: { searchParams: Promis
     date: { ...(isLedgerDate(start) && { gte: start }), ...(isLedgerDate(end) && { lte: end }) },
     ...(card && { OR: [{ fromCardId: card }, { toCardId: card }] }), ...(type && { type }) };
   const [count, cards, edit] = await Promise.all([
-    db.transfer.count({ where }), db.card.findMany({ include: { entity: true }, orderBy: { name: "asc" } }),
+    db.transfer.count({ where }), db.card.findMany({ include: { entity: true, bank: true }, orderBy: [{ bank: { name: "asc" } }, { name: "asc" }] }),
     field("edit") ? db.transfer.findFirst({ where: { id: field("edit"), deleted: false } }) : null,
   ]);
   const pages = Math.max(1, Math.ceil(count / 20));
   const page = Math.min(pages, Math.max(1, Number.parseInt(field("page"), 10) || 1));
   const transfers = await db.transfer.findMany({ where, orderBy: [{ date: "desc" }, { createdAt: "desc" }, { id: "desc" }], skip: (page - 1) * 20, take: 20,
-    include: { fromCard: { include: { entity: true } }, toCard: { include: { entity: true } } } });
-  const label = (c: typeof cards[number]) => [c.name, c.last4 && "尾号 " + c.last4, c.network, c.entity.name].filter(Boolean).join(" · ");
+    include: { fromCard: { include: { entity: true, bank: true } }, toCard: { include: { entity: true, bank: true } } } });
+  const label = (c: typeof cards[number]) => [accountName(c), c.last4 && "尾号 " + c.last4, currencyNote(c), c.network, c.entity.name].filter(Boolean).join(" · ");
   const accounts = cards.filter(c => !c.archived || c.id === edit?.fromCardId || c.id === edit?.toCardId).map(c => ({ id: c.id, name: label(c), currency: c.currency, extraCurrencies: c.extraCurrencies }));
   const initial: TransferDraft = edit ? { ...edit, fromAmount: fromMinor(edit.fromAmount, edit.fromCurrency), toAmount: fromMinor(edit.toAmount, edit.toCurrency), fee: fromMinor(edit.fee, edit.fromCurrency) }
     : { date: ledgerToday(), type: "", fromCardId: "", toCardId: "", fromAmount: "", fromCurrency: "CNY", toAmount: "", toCurrency: "CNY", fee: "0", reference: "", notes: "" };
@@ -43,7 +45,7 @@ export default async function Transfers({ searchParams }: { searchParams: Promis
     {field("edit") && !edit && <p className="notice" role="alert">找不到这笔转账。</p>}
     {(edit || field("new")) && <Drawer key={edit?.id ?? "new"} title={edit ? "编辑转账" : "记转账"} closeHref={listHref}>
       {accounts.length ? <TransferEditor id={edit?.id ?? null} initial={initial} accounts={accounts} />
-        : <p>请先添加<Link href="/records?tab=cards&edit=new">支付账户</Link>。</p>}</Drawer>}
+        : <p>请先添加<Link href="/records?tab=cards">支付账户</Link>。</p>}</Drawer>}
     <form className="panel"><div className="grid">
         <label>起始日期<input type="date" name="start" defaultValue={start} /></label><label>截止日期<input type="date" name="end" defaultValue={end} /></label>
         <label>账户（转出或转入）<select name="card" defaultValue={card}><option value="">全部</option>{cards.map(c => <option key={c.id} value={c.id}>{label(c)}</option>)}</select></label>
@@ -52,8 +54,8 @@ export default async function Transfers({ searchParams }: { searchParams: Promis
     <section className="panel flush"><h2>全部转账 <small>{count} 笔</small></h2>
       <DataTable headers={["日期", "类型", "转出", "转入", "手续费", "流水号与备注", "操作"]} numeric={[4]} rows={transfers.map(t => [
         t.date, t.type,
-        <span key="from">{formatMoney(t.fromAmount, t.fromCurrency)} {t.fromCurrency}<small>{t.fromCard.name} · {t.fromCard.entity.name}</small></span>,
-        <span key="to">{formatMoney(t.toAmount, t.toCurrency)} {t.toCurrency}<small>{t.toCard.name} · {t.toCard.entity.name}</small></span>,
+        <span key="from">{formatMoney(t.fromAmount, t.fromCurrency)} {t.fromCurrency}<small>{accountName(t.fromCard)} · {t.fromCard.entity.name}</small></span>,
+        <span key="to">{formatMoney(t.toAmount, t.toCurrency)} {t.toCurrency}<small>{accountName(t.toCard)} · {t.toCard.entity.name}</small></span>,
         t.fee ? formatMoney(t.fee, t.fromCurrency) + " " + t.fromCurrency : "—",
         <span key="notes">{t.reference || "—"}{t.notes && <small>{t.notes}</small>}</span>,
         <div key="actions" className="row-actions"><Link href={"/transfers?edit=" + t.id} scroll={false}>编辑</Link><RemoveTransfer id={t.id} /></div>,

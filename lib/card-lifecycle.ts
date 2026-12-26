@@ -74,8 +74,8 @@ export async function replaceCard(tx: Tx, id: string, next: string | NewCard, cl
     if (!next.name) throw new InvalidRecord("请填写新卡名称");
     if (next.last4 && !/^\d{4}$/.test(next.last4)) throw new InvalidRecord("卡号后四位须为四位数字");
     if (next.expiresOn && (!validDate(next.expiresOn) || next.expiresOn <= today)) throw new InvalidRecord("新卡有效期须晚于今天");
-    const { entityId, type, issuer, currency, extraCurrencies, termsCurrency, creditLimit, statementDay, paymentDay, annualFee, annualFeeDate } = old;
-    newId = (await tx.card.create({ data: { entityId, type, issuer, currency, extraCurrencies, termsCurrency, creditLimit, statementDay, paymentDay, annualFee, annualFeeDate,
+    const { entityId, bankId, type, issuer, currency, extraCurrencies, termsCurrency, creditLimit, statementDay, paymentDay, annualFee, annualFeeDate } = old;
+    newId = (await tx.card.create({ data: { entityId, bankId, type, issuer, currency, extraCurrencies, termsCurrency, creditLimit, statementDay, paymentDay, annualFee, annualFeeDate,
       name: next.name, last4: next.last4 || null, expiresOn: next.expiresOn || null } })).id;
   }
   await moveCharges(tx, id, newId, today);

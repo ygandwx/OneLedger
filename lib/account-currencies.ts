@@ -9,6 +9,13 @@ export function accountCurrencies(account: Pick<Account, "currency" | "extraCurr
   return [...new Set([account.currency, ...account.extraCurrencies.split(",").filter(isCurrency)])];
 }
 
+/** Tells the accounts of one bank apart in a list of choices. */
+export function currencyNote(account: { type: string; currency: string; extraCurrencies: string }) {
+  if (account.type !== "银行账户") return "";
+  const held = accountCurrencies(account);
+  return held.length > 3 ? `${held[0]} 等 ${held.length} 种币种` : held.join("、");
+}
+
 /** Money already in a currency the account holds stays in it; anything else lands in the account's default. */
 export function accountCurrency(account: Pick<Account, "currency" | "extraCurrencies">, wanted: string) {
   return accountCurrencies(account).includes(wanted) ? wanted : account.currency;
