@@ -15,6 +15,7 @@ delete process.env.TELEGRAM_CHAT_ID
 let db: PrismaClient
 let channels: typeof import("../lib/notify-channels")
 let send: typeof import("../lib/notify-send")
+let bots: typeof import("../lib/telegram-bots")
 let store: typeof import("../lib/notify-template-store")
 let runDaily: typeof import("../lib/reminders").runDaily
 const token = "123456789:" + "A".repeat(35)
@@ -28,6 +29,7 @@ before(async () => {
   ;({ db } = await import("../lib/db"))
   channels = await import("../lib/notify-channels")
   send = await import("../lib/notify-send")
+  bots = await import("../lib/telegram-bots")
   store = await import("../lib/notify-template-store")
   ;({ runDaily } = await import("../lib/reminders"))
   const root = join(__dirname, "../prisma/migrations")
@@ -40,48 +42,103 @@ before(async () => {
 })
 beforeEach(async () => {
   calls = []; reply = () => Response.json({ ok: true, result: {} })
-  await db.notifyChannel.deleteMany(); await db.notifyTemplate.deleteMany(); await db.notification.deleteMany()
+  await db.notifyChannel.deleteMany(); await db.telegramBot.deleteMany(); await db.notifyTemplate.deleteMany(); await db.notification.deleteMany()
 })
 after(async () => { globalThis.fetch = realFetch; await db.$disconnect(); rmSync(dir, { recursive: true, force: true }) })
 
-test("设置页保存后优先于 .env；令牌留空保留原值", async () => {
-  assert.equal((await channels.readChannel("Telegram")).enabled, false)
+const names = (chat = "Jean") => () => Response.json({ ok: true, result: calls.at(-1)?.url.endsWith("getMe") ? { first_name: "提醒", username: "demo_bot" } : { id: 42, type: "private", first_name: chat } })
+const other = "987654321:" + "B".repeat(35)
+
+test("没有绑定机器人时使用 .env；绑定后以页面为准", async () => {
+  assert.deepEqual((await bots.readTelegram()).bots, [])
   process.env.TELEGRAM_BOT_TOKEN = token; process.env.TELEGRAM_CHAT_ID = "42"
   try {
-    const env = await channels.readChannel("Telegram")
-    assert.deepEqual([env.fromEnv, env.enabled, env.config], [true, true, { chatId: "42" }])
-    await channels.saveChannel("Telegram", channels.readChannelForm(form({ chatId: "-1001" }), env))
-    const saved = await channels.readChannel("Telegram")
-    assert.deepEqual([saved.fromEnv, saved.enabled, saved.secret, saved.config], [false, false, token, { chatId: "-1001" }])
-    assert.equal((await channels.activeChannels()).length, 0)
+    const env = await bots.readTelegram()
+    assert.deepEqual([env.fromEnv, env.enabled, env.bots.map(b => b.chatId), (await channels.activeChannels()).length], [true, true, ["42"], 1])
+    reply = names()
+    await bots.addBot(other, "7")
+    const saved = await bots.readTelegram()
+    assert.deepEqual([saved.fromEnv, saved.bots.map(b => b.chatId)], [false, ["7"]])
   } finally { delete process.env.TELEGRAM_BOT_TOKEN; delete process.env.TELEGRAM_CHAT_ID }
 })
 
+test("多个机器人只由默认的发送；删除默认后由最早绑定的接替；同一会话重新绑定只更新令牌", async () => {
+  reply = names()
+  const first = (await bots.addBot(token, "42")).bot, second = (await bots.addBot(other, "42")).bot, third = (await bots.addBot(token, "-100")).bot
+  assert.deepEqual([first.name, first.username, first.chat], ["提醒", "demo_bot", "Jean（私聊）"])
+  assert.equal((await bots.readTelegram()).defaultId, first.id)
+  await bots.setDefaultBot(second.id)
+  calls = []
+  await runDaily("2026-12-20")
+  assert.deepEqual(calls.map(c => c.url.includes(other)), [true])
+  assert.ok((await db.telegramBot.findUniqueOrThrow({ where: { id: second.id } })).lastSentAt)
+  await bots.removeBot(second.id)
+  assert.equal((await bots.readTelegram()).defaultId, first.id)
+  await bots.removeBot(third.id)
+  assert.equal((await bots.readTelegram()).defaultId, first.id)
+  const renewed = await bots.addBot("123456789:" + "C".repeat(35), "42")
+  assert.deepEqual([renewed.renewed, renewed.bot.id, await db.telegramBot.count()], [true, first.id, 1])
+  await assert.rejects(bots.setDefaultBot("gone"), /已被删除/)
+})
+
+test("令牌或会话无效时不绑定；停用后不发送并丢弃未发的汇总", async () => {
+  await assert.rejects(bots.addBot("abc", "42"), /格式/)
+  await assert.rejects(bots.addBot(token, "a b"), /会话 ID/)
+  reply = () => Response.json({ ok: false }, { status: 401 })
+  await assert.rejects(bots.addBot(token, "42"), /令牌/)
+  assert.equal(await db.telegramBot.count(), 0)
+  reply = names(); await bots.addBot(token, "42")
+  reply = () => Response.json({ ok: false }, { status: 500 })
+  await assert.rejects(runDaily("2026-12-20"), /Telegram/)
+  const waiting = () => db.notification.count({ where: { channel: "Telegram", sentAt: null } })
+  assert.equal(await waiting(), 1)
+  assert.match((await bots.readTelegram()).bots[0].lastError, /500/)
+  await bots.enableTelegram(false)
+  assert.equal(await waiting(), 0)
+  await runDaily("2026-12-20")
+  await bots.enableTelegram(true)
+  assert.equal((await channels.activeChannels()).length, 1)
+})
+
+test("升级时已配置的机器人转入列表并设为默认，发送状态保留", async () => {
+  const sql = readFileSync(join(__dirname, "../prisma/migrations/20261226050000_telegram_bots/migration.sql"), "utf8").split(/;\s*\n/).filter(part => /^\s*(INSERT|UPDATE)/.test(part))
+  assert.equal(sql.length, 2)
+  const at = new Date("2026-12-26T03:32:00Z")
+  await db.notifyChannel.create({ data: { id: "Telegram", enabled: true, secret: token, lastSentAt: at, config: JSON.stringify({ chatId: "42", bot: { name: "提醒", username: "demo_bot" }, chat: "Jean（私聊）" }) } })
+  for (const part of sql) await db.$executeRawUnsafe(part)
+  const { bots: [bot], defaultId, enabled } = await bots.readTelegram()
+  assert.deepEqual([bot.secret, bot.chatId, bot.name, bot.username, bot.chat, bot.lastSentAt, enabled], [token, "42", "提醒", "demo_bot", "Jean（私聊）", at, true])
+  assert.equal(defaultId, bot.id)
+  assert.equal((await db.notifyChannel.findUniqueOrThrow({ where: { id: "Telegram" } })).secret, "")
+  reply = names(); await bots.addBot(other, "7")
+  assert.equal((await bots.readTelegram()).bots[0].id, bot.id, "原有机器人排在前面")
+})
+
 test("邮件设置校验；换服务器须重填密码", async () => {
-  const empty = await channels.readChannel("邮件")
-  const data = channels.readChannelForm(form(mail), empty)
+  const empty = await channels.readMail()
+  const data = channels.readMailForm(form(mail), empty)
   assert.deepEqual(data.config, { host: "smtp.example.com", port: 465, security: "ssl", username: "me@example.com", from: "me@example.com", to: ["a@example.com", "b@example.com"] })
   for (const [change, message] of [[{ secret: "" }, /密码/], [{ to: "nobody" }, /收件/], [{ port: "0" }, /端口/], [{ security: "none" }, /加密/], [{ host: "a b" }, /服务器/], [{ to: "a@example.com\r\nBcc:x" }, /收件/]] as const)
-    assert.throws(() => channels.readChannelForm(form({ ...mail, ...change }), empty), message)
-  await channels.saveChannel("邮件", data)
-  const saved = await channels.readChannel("邮件")
-  assert.equal(channels.readChannelForm(form({ ...mail, secret: "", port: "587", security: "starttls" }), saved).secret, "code")
-  assert.throws(() => channels.readChannelForm(form({ ...mail, secret: "", host: "smtp.other.com" }), saved), /重新填写密码/)
+    assert.throws(() => channels.readMailForm(form({ ...mail, ...change }), empty), message)
+  await channels.saveMail(data)
+  const saved = await channels.readMail()
+  assert.equal(channels.readMailForm(form({ ...mail, secret: "", port: "587", security: "starttls" }), saved).secret, "code")
+  assert.throws(() => channels.readMailForm(form({ ...mail, secret: "", host: "smtp.other.com" }), saved), /重新填写密码/)
 })
 
 test("一种方式失败不影响另一种，失败原因留存，下次重试", async () => {
-  await channels.saveChannel("邮件", { enabled: true, secret: "x", config: { host: "127.0.0.1", port: 1, security: "ssl", username: "u", from: "a@example.com", to: ["b@example.com"] } })
-  await channels.saveChannel("Telegram", { enabled: true, secret: token, config: { chatId: "42" } })
+  await channels.saveMail({ enabled: true, secret: "x", config: { host: "127.0.0.1", port: 1, security: "ssl", username: "u", from: "a@example.com", to: ["b@example.com"] } })
+  reply = names(); await bots.addBot(token, "42"); calls = []
   await assert.rejects(runDaily("2026-12-20"), /^Error: 邮件：连不上邮件服务器/)
   assert.equal(calls.length, 1)
   assert.match(String(calls[0].body.text), /年审/)
   const waiting = () => db.notification.findMany({ where: { channel: { not: "站内" }, sentAt: null } })
   assert.deepEqual((await waiting()).map(n => n.channel), ["邮件"])
-  assert.match((await channels.readChannel("邮件")).lastError, /连不上/)
-  assert.ok((await channels.readChannel("Telegram")).lastSentAt)
+  assert.match((await channels.readMail()).lastError, /连不上/)
+  assert.ok((await bots.readTelegram()).bots[0].lastSentAt)
   await assert.rejects(runDaily("2026-12-20"))
   assert.equal(calls.length, 1, "已送达的汇总不重复发送")
-  await channels.saveChannel("邮件", { ...await channels.readChannel("邮件"), enabled: false })
+  await channels.saveMail({ ...await channels.readMail(), enabled: false })
   assert.equal((await waiting()).length, 0)
   await runDaily("2026-12-20")
 })
@@ -89,7 +146,7 @@ test("一种方式失败不影响另一种，失败原因留存，下次重试",
 test("Telegram 报错说明原因，且不泄露令牌；可查找会话", async () => {
   for (const [status, message] of [[401, /令牌/], [400, /会话 ID/], [403, /无权/], [500, /500/]] as const) {
     reply = () => Response.json({ ok: false }, { status })
-    await assert.rejects(send.sendTelegram(token, { chatId: "1" }, "x"), (e: Error) => message.test(e.message) && !e.message.includes(token))
+    await assert.rejects(send.sendTelegram(token, "1", "x"), (e: Error) => message.test(e.message) && !e.message.includes(token))
   }
   reply = () => Response.json({ ok: true, result: [{ update_id: 1, message: { chat: { id: 7, first_name: "Jean" } } }, { update_id: 2, my_chat_member: { chat: { id: -100, title: "财务群" } } }, { update_id: 3, message: { chat: { id: 7, first_name: "Jean" } } }] })
   assert.deepEqual(await send.recentChats(token), [{ id: "7", name: "Jean" }, { id: "-100", name: "财务群" }])
@@ -127,7 +184,7 @@ test("模板缺少必要内容或写错名称时说明原因", () => {
 
 test("每日汇总使用保存的模板，站内通知不变", async () => {
   await store.saveTemplate({ subject: "{数量} 项", body: "您好 {日期}\n{事项列表}\n完", item: "[{类型}] {名称}" })
-  await channels.saveChannel("Telegram", { enabled: true, secret: token, config: { chatId: "42" } })
+  reply = names(); await bots.addBot(token, "42"); calls = []
   await runDaily("2026-12-20")
   assert.equal(calls[0].body.text, "您好 2026-12-20\n[周期事项] 年审\n完")
   const saved = await db.notification.findMany({ orderBy: { channel: "asc" } })
@@ -137,15 +194,14 @@ test("每日汇总使用保存的模板，站内通知不变", async () => {
   assert.deepEqual(await store.readTemplate(), defaultTemplate)
 })
 
-test("已保存的机器人补查名称并留存；查询失败时不影响使用", async () => {
-  await channels.saveChannel("Telegram", { enabled: true, secret: token, config: { chatId: "42" } })
+test("缺少名称的机器人补查一次并留存；查询失败时不影响使用", async () => {
+  await db.telegramBot.create({ data: { botId: "123456789", secret: token, chatId: "42" } })
+  const named = async () => (await bots.nameBots((await bots.readTelegram()).bots)).map(b => b.name)
   reply = () => Response.json({ ok: false }, { status: 500 })
-  assert.deepEqual(await channels.connectedBot(await channels.readChannel("Telegram")), { chatId: "42" })
-  reply = () => Response.json({ ok: true, result: calls.at(-1)?.url.endsWith("getMe") ? { first_name: "记账提醒", username: "demo_bot" } : { id: 42, type: "private", first_name: "Jean" } })
-  const named = { chatId: "42", bot: { name: "记账提醒", username: "demo_bot" }, chat: "Jean（私聊）" }
-  assert.deepEqual(await channels.connectedBot(await channels.readChannel("Telegram")), named)
-  assert.deepEqual((await channels.readChannel("Telegram")).config, named)
+  assert.deepEqual(await named(), [""])
+  reply = names()
+  assert.deepEqual(await named(), ["提醒"])
   calls = []
-  await channels.connectedBot(await channels.readChannel("Telegram"))
+  assert.deepEqual(await named(), ["提醒"])
   assert.equal(calls.length, 0)
 })
