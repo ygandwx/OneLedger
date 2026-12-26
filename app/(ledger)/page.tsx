@@ -1,3 +1,4 @@
+import { noteTitle } from "@/lib/notes";
 import { db } from "@/lib/db"
 import { requireUser } from "@/lib/auth"
 import { CURRENCIES, formatMoney, fromMinor, type Currency } from "@/lib/money"
@@ -52,7 +53,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     </article>)}</div>
     <section className="panel flush"><h2>待确认 <small>{charges.length} 笔</small></h2>
       <DataTable headers={["交易日期","项目","归属主体","实际入账金额","操作"]} empty="没有需要确认的收支" rows={charges.map(e => { const form = "review-" + e.id; return [
-        e.date, <a key="expense" href={"/expenses/"+e.id}>{e.recurring?.title || e.website?.name || e.counterparty || e.notes || "明细"}<small>{e.kind}</small></a>, e.owner.name,
+        e.date, <a key="expense" href={"/expenses/"+e.id}>{e.recurring?.title || e.website?.name || e.counterparty || noteTitle(e.notes) || "明细"}<small>{e.kind}</small></a>, e.owner.name,
         <span key="amount" className="actions"><input form={form} aria-label={`实际入账金额（${e.bookedCurrency}）`} style={{ width: 120 }} inputMode="decimal" name="amount" defaultValue={fromMinor(e.bookedAmount,e.bookedCurrency)}/>{e.bookedCurrency}</span>,
         <form key="review" id={form} action={reviewCharge} className="actions"><input type="hidden" name="id" value={e.id}/>
           <input type="hidden" name="bookedCurrency" value={e.bookedCurrency}/>

@@ -1,3 +1,4 @@
+import { Notes } from "@/components/notes";
 import Link from "next/link";
 import { DataTable } from "@/components/data-table";
 import { Badge, PageHead, Tabs } from "@/components/page";
@@ -43,7 +44,7 @@ export default async function Companies({searchParams}:{searchParams:Promise<Que
       {!entity.archived && <Link className="btn" href={companyUrl(entity.id,true)}>{profile ? "编辑档案" : "建立档案"}</Link>}
       {entity.archived && <Badge>已归档</Badge>}</div>
       {profile ? <dl className="facts">{profileFields.map(({key,label})=><div key={key}>
-        <dt>{label}</dt><dd>{profile[key] || "—"}</dd>
+        <dt>{label}</dt><dd>{key === "notes" && profile.notes ? <Notes>{profile.notes}</Notes> : profile[key] || "—"}</dd>
       </div>)}</dl> : <p>尚未填写公司档案。</p>}
     </section>}
   </>;

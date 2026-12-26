@@ -1,5 +1,6 @@
 "use client";
 
+import { NotesField } from "@/components/notes-field";
 import { useState } from "react";
 import { holdsSeveral } from "@/lib/account-currencies";
 import { bankGroups, cardGroups, cardStatuses, closedCardStatuses, currencies } from "@/lib/records";
@@ -110,12 +111,12 @@ export function CardFields(props: Props) {
         <input type="checkbox" name="reviewTerms" required/>已核对保留的信用卡条款和提醒日期
       </label>}
     </div></section>}
-    <section className="form-section"><h3>{props.editing ? "状态与备注" : "备注"}</h3><div className="grid">
+    <section className="form-section"><h3>{props.editing ? "状态与备注" : "其他"}</h3><div className="grid">
       {props.editing ? <label>状态<select name="status" value={status} onChange={event => setStatus(event.target.value)}>{[...new Set([...cardStatuses, props.status])].map(value => <option key={value}>{value}</option>)}</select></label>
         : <input type="hidden" name="status" value={status}/>}
       {status !== props.status && <label>变更原因<input name="reason" placeholder="选填"/></label>}
       {status !== props.status && closedCardStatuses.includes(status) && type === "信用卡" && props.paymentDay && <label className="wide"><input type="checkbox" name="outstanding"/>还有未还清的账单，再提醒最近一次还款</label>}
-      <label className="wide"><span>{props.editing ? "备注" : "备注内容"}</span><textarea name="notes" defaultValue={props.notes}/></label>
+      <NotesField initial={props.notes}/>
     </div></section>
   </>;
 }

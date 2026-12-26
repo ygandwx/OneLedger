@@ -1,5 +1,6 @@
 "use client";
 
+import { NotesField } from "@/components/notes-field";
 import { useState } from "react";
 import { accountStatuses } from "@/lib/records";
 
@@ -30,7 +31,7 @@ export function AccountFields({ websites, entities, cards, initial }: {
         <option value="">不设置</option>{cards.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
       </select><small>记支出时选中这个账号，会自动填入。更换后从今天起生效，过去的记录不变。</small></label>
       <label>状态<select name="status" defaultValue={initial.status}>{accountStatuses.map(s => <option key={s}>{s}</option>)}</select></label>
-      <label className="wide">备注<textarea name="notes" defaultValue={initial.notes}/></label>
+      <NotesField initial={initial.notes}/>
     </div></section>
   </>;
 }

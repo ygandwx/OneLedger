@@ -1,3 +1,4 @@
+import { NotesField } from "@/components/notes-field";
 import Link from "next/link"
 import { db } from "@/lib/db"
 import { requireUser } from "@/lib/auth"
@@ -55,7 +56,7 @@ export default async function RecurringPage({ searchParams }: { searchParams: Pr
         <label>账号<select name="accountId" defaultValue={edit?.accountId || ""}><option value="">未指定</option>{options[2].map(e => <option key={e.id} value={e.id}>{e.website.name} · {e.identifier}</option>)}</select></label>
         <label className="wide">支付账户<select name="cardId" defaultValue={edit?.cardId || ""}><option value="">未指定</option>{options[3].map(e => <option key={e.id} value={e.id}>{accountName(e)}{e.last4 && " · 尾号 " + e.last4} · {e.currency}</option>)}</select></label>
         <label className="wide"><input type="checkbox" name="autoGenerate" defaultChecked={edit?.autoGenerate}/>到期时自动生成一笔待确认支出</label>
-        <label className="wide">备注<textarea name="notes" defaultValue={edit?.notes}/></label>
+        <NotesField initial={edit?.notes}/>
       </div></section>
       {edit && <p><Link href={"/files?recurringId="+edit.id}>查看事项文件</Link>　<Link href={"/recurring?manage="+edit.id} scroll={false}>暂停、取消与历史</Link></p>}
       <div className="form-foot"><button>保存事项</button><Link className="btn secondary" href="/recurring" scroll={false}>取消</Link></div>

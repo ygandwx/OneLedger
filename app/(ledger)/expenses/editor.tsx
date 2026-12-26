@@ -1,5 +1,6 @@
 "use client";
 
+import { NotesField } from "@/components/notes-field";
 import { useActionState, useState } from "react";
 import Link from "next/link";
 import { type ExpenseDraft, type ExpenseOptions, type Option, type EntryKind, ENTRY_STATUSES, ENTRY_INVOICE_STATUSES } from "@/lib/expense-form";
@@ -120,7 +121,7 @@ export function ExpenseEditor({ kind, id, initial, options, generated, preserveC
       <label>{income ? "开票状态" : "发票状态"}<select name="invoiceStatus" value={draft.invoiceStatus} onChange={e => set({ invoiceStatus: e.target.value })}>{ENTRY_INVOICE_STATUSES[kind].map(v => <option key={v}>{v}</option>)}</select></label>
       <label>订单号或流水号<input name="orderNumber" placeholder="也可填链上哈希" value={draft.orderNumber} onChange={e => set({ orderNumber: e.target.value })} /></label>
       {!income && <label>关联周期事项<select name="recurringId" value={draft.recurringId} onChange={e => set({ recurringId: e.target.value })}><option value="">无</option>{items(options.recurring)}</select></label>}
-      <label className="wide">备注<textarea name="notes" value={draft.notes} onChange={e => set({ notes: e.target.value })} /></label>
+      <NotesField initial={draft.notes} onChange={notes => set({ notes })} />
       <label className="wide"><input type="checkbox" name="settled" checked={draft.settled} onChange={e => set({ settled: e.target.checked })} />{income ? "代收款已转交归属主体" : "垫付款已结清"}</label>
     </div></section>
     {error && <p role="alert" className="notice">{error}</p>}

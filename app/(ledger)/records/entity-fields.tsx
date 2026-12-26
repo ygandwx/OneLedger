@@ -1,5 +1,6 @@
 "use client";
 
+import { NotesField } from "@/components/notes-field";
 import { useState } from "react";
 import { CurrencyPicker, type CurrencyChoice } from "@/components/currency-picker";
 import { JurisdictionField } from "@/components/jurisdiction-field";
@@ -14,6 +15,6 @@ export function EntityFields({ initial }: { initial: { name: string; type: strin
     </select></label>
     {type !== "个人" && <JurisdictionField initial={initial.jurisdiction}/>}
     <CurrencyPicker value={currencies} onChange={setCurrencies} hint="记账和新建周期事项时，这些币种会排在前面。"/>
-    <label className="wide">备注<textarea name="notes" defaultValue={initial.notes}/></label>
+    <NotesField initial={initial.notes}/>
   </div>;
 }

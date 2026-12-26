@@ -1,3 +1,4 @@
+import { noteTitle } from "@/lib/notes";
 import Link from "next/link";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
@@ -81,7 +82,7 @@ export default async function Expenses({ searchParams }: { searchParams: Promise
     <section className="panel flush"><h2>{filtered ? "筛选结果" : "全部记录"} <small>{count} 笔</small></h2>
       <DataTable headers={["日期", "项目", "主体", "收付款账户", "分类", "状态", "金额", "操作"]} numeric={[6]} empty={filtered ? "没有符合条件的记录" : "还没有收支记录"} rows={expenses.map(e => { const payment = describePayment(e.card, e.wallet); const income = e.kind === "收入"; return [
         <span key="date" style={{ whiteSpace: "nowrap" }}>{e.date}</span>,
-        <span key="site">{e.website?.name || e.counterparty || e.notes || "—"}<small>{[e.account?.identifier, e.website && e.counterparty].filter(Boolean).join(" · ")}</small></span>,
+        <span key="site">{e.website?.name || e.counterparty || noteTitle(e.notes) || "—"}<small>{[e.account?.identifier, e.website && e.counterparty].filter(Boolean).join(" · ")}</small></span>,
         <span key="entity">{e.owner.name}{e.payerId !== e.ownerId && <small>{e.payer.name}{income ? "代收" : "垫付"}</small>}</span>,
         <span key="payment">{payment.tool}{!income && payment.source && <small>{payment.source}</small>}</span>, <span key="category" style={{ whiteSpace: "nowrap" }}>{e.category.name}</span>, <Badge key="status">{e.status}</Badge>,
         <span key="amount"><strong className={income === entryNet(e) >= 0n ? "amount-in" : undefined}>{income === entryNet(e) >= 0n ? "+" : "−"}{formatMoney(entryNet(e), e.bookedCurrency).replace(/^-/, "")} {e.bookedCurrency}</strong>
@@ -92,7 +93,7 @@ export default async function Expenses({ searchParams }: { searchParams: Promise
       {pages > 1 && <div className="actions pager">{page > 1 && <Link className="btn secondary" href={pageHref(page - 1)}>上一页</Link>}<span>{page} / {pages}</span>{page < pages && <Link className="btn secondary" href={pageHref(page + 1)}>下一页</Link>}</div>}
     </section>
     {field("files") && (opened ? <Drawer key={opened.id} wide title="发票与附件" closeHref={listHref}
-      description={[opened.date, opened.website?.name || opened.counterparty || opened.notes, opened.owner.name, `${opened.kind} ${formatMoney(entryNet(opened), opened.bookedCurrency)} ${opened.bookedCurrency}`].filter(Boolean).join(" · ")}>
+      description={[opened.date, opened.website?.name || opened.counterparty || noteTitle(opened.notes), opened.owner.name, `${opened.kind} ${formatMoney(entryNet(opened), opened.bookedCurrency)} ${opened.bookedCurrency}`].filter(Boolean).join(" · ")}>
       {field("fileNotice") && <p className="notice" role="status">{field("fileNotice")}</p>}
       {field("fileError") && <p className="notice" role="alert">{field("fileError")}</p>}
       <section><EntryFiles expenseId={opened.id} base={filesHref(opened.id)} preview={field("preview")}/></section>
