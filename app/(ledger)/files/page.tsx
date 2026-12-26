@@ -1,3 +1,4 @@
+import { noteTitle } from "@/lib/notes";
 import Link from "next/link";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
@@ -69,7 +70,7 @@ export default async function Files({searchParams}:{searchParams:Promise<Query>}
     return "/files" + (next.size ? "?" + next : "");
   };
   type File = typeof files[number];
-  const entryOf = (f: File) => f.expense && <Link href={"/expenses/"+f.expense.id}>{f.expense.website?.name || f.expense.counterparty || f.expense.notes || f.expense.kind}
+  const entryOf = (f: File) => f.expense && <Link href={"/expenses/"+f.expense.id}>{f.expense.website?.name || f.expense.counterparty || noteTitle(f.expense.notes) || f.expense.kind}
     <small>{f.expense.date} · {f.expense.kind} {formatMoney(entryNet(f.expense),f.expense.bookedCurrency)} {f.expense.bookedCurrency}</small></Link>;
   const groups = groupFiles(files,group).map(g=>({ id:g.id, title:<strong>{g.title}</strong>, aside:<small>{g.files.length} 份</small>, rows:g.files.map(f=>({ id:f.id, cells:[
     <span key="name">{f.title}<small>{f.originalName} · {fileSize(f.size)}</small></span>,

@@ -1,5 +1,6 @@
 "use client";
 
+import { NotesField } from "@/components/notes-field";
 import { useActionState, useState } from "react";
 import Link from "next/link";
 import { CurrencyOptions } from "@/components/currency-options";
@@ -41,7 +42,7 @@ export function TransferEditor({ id, initial, accounts }: { id: string | null; i
         : <label>到账金额（{draft.toCurrency}）<input name="toAmount" inputMode="decimal" required value={draft.toAmount} onChange={e => set({ toAmount: e.target.value })} /></label>}
       <label>手续费（{draft.fromCurrency}）<input name="fee" inputMode="decimal" value={draft.fee} onChange={e => set({ fee: e.target.value })} /></label>
       <label>流水号或链上哈希<input name="reference" value={draft.reference} onChange={e => set({ reference: e.target.value })} /></label>
-      <label className="wide">备注<textarea name="notes" value={draft.notes} onChange={e => set({ notes: e.target.value })} /></label>
+      <NotesField initial={draft.notes} onChange={notes => set({ notes })} />
     </div>
     {error && <p role="alert" className="notice">{error}</p>}
     <div className="form-foot"><button disabled={pending}>{pending ? "保存中…" : "保存转账"}</button><Link className="secondary btn" href="/transfers">取消</Link></div>

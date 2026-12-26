@@ -1,3 +1,5 @@
+import { NotesField } from "@/components/notes-field";
+import { Notes } from "@/components/notes";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { ActionForm } from "@/components/action-form";
@@ -115,8 +117,9 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
         const own = shown.filter(x=>x.bankId===b.id), held = own.filter(x=>x.type === "银行账户"), plastic = own.filter(x=>x.type !== "银行账户");
         return <section className="panel flush bank" key={b.id}>
           <div className="panel-head"><div><h2>{focus ? b.name : <Link href={"/records?"+new URLSearchParams({tab:"cards",...(showArchived && {archived:"1"}),bank:b.id})}>{b.name}</Link>}{b.archived && <> <Badge>已归档</Badge></>}</h2>
-            <p className="muted">所属主体：{b.entities.map(e=>e.name).join("、") || "未选择，请点「编辑」补选"}</p>{b.notes && <p className="muted">{b.notes}</p>}</div>
+            <p className="muted">所属主体：{b.entities.map(e=>e.name).join("、") || "未选择，请点「编辑」补选"}</p></div>
             <span className="row-actions">{!b.archived && <><Link href={href("cards",{edit:"new",kind:"card",into:b.id})} scroll={false}>添加银行卡</Link><Link href={href("cards",{edit:"new",kind:"account",into:b.id})} scroll={false}>添加账户</Link></>}{editLink("banks",b.id)}</span></div>
+          {b.notes && <Notes>{b.notes}</Notes>}
           {!own.length && <p className="muted">{showArchived ? "没有已归档的银行卡或账户。" : "还没有银行卡或账户。"}</p>}
           {held.length > 0 && <><h3>账户 <small>{held.length} 个</small></h3><DataTable headers={["账户名称","尾号","所属主体","币种","用于扣款","状态","操作"]} rows={held.map(x=>[
             x.name, x.last4 || "—", x.entity.name, accountCurrencies(x).join("、"), inUse(x.id), status(x), actions(x)])}/></>}
@@ -225,14 +228,14 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
               <div className="actions currency-choices">{entities.filter(x=>!x.archived || bank?.entities.some(e=>e.id===x.id)).map(x=><label key={x.id}><input type="checkbox" name="entityIds" value={x.id}
                 defaultChecked={bank ? bank.entities.some(e=>e.id===x.id) : x.id === (owner || soleSubject)}/>{x.name}</label>)}</div>
               <small>{entities.length ? "勾选后，这家银行会显示在对应主体下。已有银行卡或账户的主体会自动保留。" : <>还没有主体，请先<Link href="/records?tab=entities&edit=new">添加主体</Link>。</>}</small></fieldset>
-            <label className="wide">备注<textarea name="notes" defaultValue={bank?.notes} placeholder="例如 分行、客户经理或客服电话"/></label>
+            <NotesField initial={bank?.notes} placeholder={"收款户名: 某某有限公司\nSWIFT: ABCDHKHH\n客服电话: 1234 5678"}/>
           </div>}
           {tab === "entities" && <EntityFields initial={{name:entity?.name ?? "",type:entity?.type || (param("type") === "company" ? "公司" : ""),jurisdiction:entity?.profile?.jurisdiction ?? "",
             currencies:{currency:entity?.currency || "CNY",extras:entity ? accountCurrencies(entity).slice(1) : []},notes:entity?.notes ?? ""}}/>}
           {tab === "websites" && <div className="grid">
             <label className="wide"><span className="required">网站名称</span><input name="name" required defaultValue={website?.name} placeholder="例如 阿里云"/></label>
             <label className="wide">网址<input name="url" type="url" placeholder="https://" defaultValue={website?.url}/></label>
-            <label className="wide">备注<textarea name="notes" defaultValue={website?.notes}/></label>
+            <NotesField initial={website?.notes}/>
           </div>}
           {tab === "accounts" && <AccountFields websites={websiteOptions} entities={entityOptions} cards={usable(boundCard?.id)} initial={{
             websiteId:account?.websiteId || websiteOptions.find(w=>w.id===param("site"))?.id || "", identifier:account?.identifier || "",

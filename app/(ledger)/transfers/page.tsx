@@ -1,3 +1,4 @@
+import { Notes } from "@/components/notes";
 import Link from "next/link";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
@@ -57,7 +58,7 @@ export default async function Transfers({ searchParams }: { searchParams: Promis
         <span key="from">{formatMoney(t.fromAmount, t.fromCurrency)} {t.fromCurrency}<small>{accountName(t.fromCard)} · {t.fromCard.entity.name}</small></span>,
         <span key="to">{formatMoney(t.toAmount, t.toCurrency)} {t.toCurrency}<small>{accountName(t.toCard)} · {t.toCard.entity.name}</small></span>,
         t.fee ? formatMoney(t.fee, t.fromCurrency) + " " + t.fromCurrency : "—",
-        <span key="notes">{t.reference || "—"}{t.notes && <small>{t.notes}</small>}</span>,
+        <span key="notes">{t.reference || "—"}{t.notes && <Notes>{t.notes}</Notes>}</span>,
         <div key="actions" className="row-actions"><Link href={"/transfers?edit=" + t.id} scroll={false}>编辑</Link><RemoveTransfer id={t.id} /></div>,
       ])} />
       {pages > 1 && <div className="actions pager">{page > 1 && <Link href={pageHref(page - 1)}>上一页</Link>}<span>{page} / {pages}</span>{page < pages && <Link href={pageHref(page + 1)}>下一页</Link>}</div>}
