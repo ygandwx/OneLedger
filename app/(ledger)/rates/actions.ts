@@ -6,6 +6,8 @@ import { db } from "@/lib/db";
 import { isLedgerDate } from "@/lib/expense-date";
 import { isCurrency, normalizeRate } from "@/lib/money";
 import { syncRates } from "@/lib/rates";
+import { RANGES, isRange, saveBaseCurrency } from "@/lib/rate-series";
+import { addDays, todayLocal } from "@/lib/calendar";
 
 export async function saveRate(_: string, form: FormData) {
   await requireUser();
@@ -35,4 +37,24 @@ export async function fetchRates(_: string, form: FormData) {
     revalidatePath("/reports");
     return `已获取 ${count} 条报价，同日手动汇率优先。`;
   } catch { return "暂时无法获取该日期的汇率，请重试或手动录入。"; }
+}
+
+export async function changeBaseCurrency(value: string): Promise<string> {
+  await requireUser();
+  try { await saveBaseCurrency(String(value)); }
+  catch (error) { return error instanceof Error ? error.message : "保存失败，请重试"; }
+  revalidatePath("/rates");
+  return "";
+}
+
+/** Fetches every day of the period on screen. Manual quotes are kept. */
+export async function fillHistory(range: string): Promise<string> {
+  await requireUser();
+  const days = isRange(range) && RANGES[range].days;
+  if (!days) return "请选择要补齐的时间范围";
+  try { await syncRates(todayLocal(), addDays(todayLocal(), -days)); }
+  catch { return "暂时无法获取历史汇率，请稍后重试。"; }
+  revalidatePath("/rates");
+  revalidatePath("/reports");
+  return "";
 }
