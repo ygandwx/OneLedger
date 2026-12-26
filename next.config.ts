@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 const config: NextConfig = {
   poweredByHeader: false,
-  serverExternalPackages: ["@node-rs/argon2", "node-cron", "@prisma/client"],
+  serverExternalPackages: ["@node-rs/argon2", "node-cron", "@prisma/client", "nodemailer"],
   experimental: { cpus: 2 },
   async headers() {
     return [{ source: "/:path*", headers: [
