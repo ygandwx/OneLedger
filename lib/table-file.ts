@@ -54,41 +54,69 @@ const unescape = (text: string) => text.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(amp|l
 /** Text runs only, without the phonetic guides Excel stores beside them. */
 const runs = (xml: string) => [...xml.replace(/<rPh\b[\s\S]*?<\/rPh>/g, "").matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map(m => unescape(m[1])).join("");
 
-/** The first sheet of a workbook as text. Dates stay the serial numbers Excel keeps, which the date column reads later. */
-export function readXlsx(bytes: Buffer): string[][] {
+/** `numbers` are the row numbers shown in Excel, since empty rows are left out. `shared` names the cells, as "row:column", whose one value stands for several rows. */
+export type Sheet = { name: string; rows: string[][]; numbers: number[]; shared: Set<string> };
+/** The sheets of a workbook as text. Dates stay the serial numbers Excel keeps, which the date column reads later.
+ * With `fill`, a cell merged over several rows counts for each of them. */
+function readSheets(bytes: Buffer, all: boolean, fill: boolean): Sheet[] {
   const parts = unzip(bytes, name => /^xl\/(workbook\.xml|_rels\/workbook\.xml\.rels|sharedStrings\.xml|worksheets\/[^/]+\.xml)$/.test(name));
-  const first = /<sheet\b[^>]*\br:id="([^"]+)"/.exec(parts.get("xl/workbook.xml") ?? "")?.[1];
-  const relation = [...(parts.get("xl/_rels/workbook.xml.rels") ?? "").matchAll(/<Relationship\b[^>]*>/g)].map(m => m[0]).find(r => r.includes(`Id="${first}"`));
-  const target = /Target="\/?(?:xl\/)?([^"]+)"/.exec(relation ?? "")?.[1];
-  const sheet = parts.get("xl/" + target) ?? parts.get("xl/worksheets/sheet1.xml");
-  if (!sheet) throw new InvalidRecord("Excel 文件里没有找到工作表，请另存为 CSV 再试");
+  const relations = [...(parts.get("xl/_rels/workbook.xml.rels") ?? "").matchAll(/<Relationship\b[^>]*>/g)].map(m => m[0]);
+  const listed = [...(parts.get("xl/workbook.xml") ?? "").matchAll(/<sheet\b[^>]*>/g)].slice(0, all ? 50 : 1).map(([tag]) => {
+    const relation = relations.find(r => r.includes(`Id="${/\br:id="([^"]+)"/.exec(tag)?.[1]}"`));
+    return { name: unescape(/\bname="([^"]*)"/.exec(tag)?.[1] ?? ""), xml: parts.get("xl/" + /Target="\/?(?:xl\/)?([^"]+)"/.exec(relation ?? "")?.[1]) };
+  });
+  if (!listed.some(s => s.xml)) listed.splice(0, listed.length, { name: "", xml: parts.get("xl/worksheets/sheet1.xml") });
+  if (!listed[0].xml && !all) listed[0].xml = parts.get("xl/worksheets/sheet1.xml");
+  if (!listed.some(s => s.xml)) throw new InvalidRecord("Excel 文件里没有找到工作表，请另存为 CSV 再试");
   const strings = [...(parts.get("xl/sharedStrings.xml") ?? "").matchAll(/<si>([\s\S]*?)<\/si>/g)].map(m => runs(m[1]));
-  const rows: string[][] = [];
-  for (const [, body] of sheet.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
+  return listed.filter(s => s.xml).map(({ name, xml }) => ({ name, ...sheetRows(xml!, strings, fill) }));
+}
+const columnOf = (letters: string) => [...letters].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0) - 1;
+function sheetRows(sheet: string, strings: string[], fill: boolean) {
+  const merged = fill ? [...sheet.matchAll(/<mergeCell\b[^>]*\bref="([A-Z]+)(\d+):[A-Z]+(\d+)"/g)].map(([, letters, from, to]) => ({ column: columnOf(letters), from: Number(from), to: Number(to), text: "" })) : [];
+  const rows: string[][] = [], numbers: number[] = [], shared = new Set<string>();
+  let number = 0;
+  for (const [, rowAttributes, body] of sheet.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>/g)) {
     const row: string[] = [];
+    number = Number(/\br="(\d+)"/.exec(rowAttributes)?.[1] ?? number + 1);
     for (const [, attributes, content = ""] of body.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
       const letters = /\br="([A-Z]+)/.exec(attributes)?.[1], type = /\bt="(\w+)"/.exec(attributes)?.[1], value = /<v>([\s\S]*?)<\/v>/.exec(content)?.[1] ?? "";
-      const column = letters ? [...letters].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0) - 1 : row.length;
+      const column = letters ? columnOf(letters) : row.length;
       if (column >= MAX_COLUMNS) continue;
       const text = type === "s" ? strings[Number(value)] ?? "" : type === "inlineStr" ? runs(content) : type === "str" ? unescape(value) : /^-?\d*\.?\d+(e[+-]?\d+)?$/i.test(value) ? plainNumber(value) : unescape(value);
       while (row.length < column) row.push("");
       row[column] = clean(text);
     }
-    if (row.some(Boolean)) rows.push(row);
+    // Only rows that hold something of their own are filled in.
+    if (!row.some(Boolean)) continue;
+    for (const m of merged) if (number >= m.from && number <= m.to && m.to > m.from) shared.add(rows.length + ":" + m.column);
+    for (const m of merged) if (number === m.from) m.text = row[m.column] ?? ""; else if (number > m.from && number <= m.to && m.text) { while (row.length <= m.column) row.push(""); row[m.column] ||= m.text; }
+    rows.push(row); numbers.push(number);
     if (rows.length > MAX_ROWS + 100) break;
   }
-  return rows;
+  return { rows, numbers, shared };
 }
 /** Excel keeps 12.3 as 12.300000000000001. */
 const plainNumber = (value: string) => /^\d{16,}$/.test(value) ? value : Number(Number(value).toPrecision(15)).toLocaleString("en", { useGrouping: false, maximumFractionDigits: 12 });
 
-export function readTable(bytes: Buffer): string[][] {
+function checkFormat(bytes: Buffer) {
   if (bytes.subarray(0, 4).toString("hex") === "d0cf11e0") throw new InvalidRecord("暂不支持旧版 xls 或加密的 Excel 文件，请另存为 xlsx 或 CSV");
-  if (bytes.subarray(0, 5).toString("latin1") === "%PDF-") throw new InvalidRecord("暂不支持 PDF 流水，请在网银导出 CSV 或 Excel");
+  if (bytes.subarray(0, 5).toString("latin1") === "%PDF-") throw new InvalidRecord("暂不支持 PDF，请导出 CSV 或 Excel");
   const zip = bytes.subarray(0, 4).toString("hex") === "504b0304";
   if (zip && !bytes.includes("xl/")) throw new InvalidRecord("这是压缩包，请先解压，再上传里面的 CSV 或 Excel 文件");
-  const rows = zip ? readXlsx(bytes) : readCsv(decodeText(bytes));
+  return zip;
+}
+export function readTable(bytes: Buffer): string[][] {
+  const rows = checkFormat(bytes) ? readSheets(bytes, false, false)[0].rows : readCsv(decodeText(bytes));
   if (rows.length < 2) throw new InvalidRecord("文件里没有读到表格内容");
   if (rows.length > MAX_ROWS) throw new InvalidRecord(`一次最多导入 ${MAX_ROWS} 行，请缩短导出的日期范围`);
   return rows;
+}
+
+/** Every sheet of a workbook, or the one table of a CSV file. */
+export function readWorkbook(bytes: Buffer): Sheet[] {
+  const sheets = (checkFormat(bytes) ? readSheets(bytes, true, true) : [readCsv(decodeText(bytes))].map(rows => ({ name: "", rows, numbers: rows.map((_, i) => i + 1), shared: new Set<string>() }))).filter(s => s.rows.length > 1);
+  if (!sheets.length) throw new InvalidRecord("文件里没有读到表格内容");
+  if (sheets.some(s => s.rows.length > MAX_ROWS)) throw new InvalidRecord(`一张表最多 ${MAX_ROWS} 行`);
+  return sheets;
 }

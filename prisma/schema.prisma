@@ -32,19 +32,19 @@ model LoginLimit {
 }
 
 model Entity {
-  id              String          @id @default(cuid())
+  id              String           @id @default(cuid())
   type            String
   name            String
-  currency        String          @default("CNY")
-  extraCurrencies String          @default("")
-  notes           String          @default("")
-  archived        Boolean         @default(false)
+  currency        String           @default("CNY")
+  extraCurrencies String           @default("")
+  notes           String           @default("")
+  archived        Boolean          @default(false)
   profile         CompanyProfile?
   cards           Card[]
   banks           Bank[]
   accounts        Account[]
-  paidExpenses    Expense[]       @relation("Payer")
-  ownedExpenses   Expense[]       @relation("Owner")
+  paidExpenses    Expense[]        @relation("Payer")
+  ownedExpenses   Expense[]        @relation("Owner")
   recurringItems  RecurringItem[]
   files           StoredFile[]
   resources       Resource[]
@@ -52,8 +52,8 @@ model Entity {
   contracts       Contract[]
   domains         Domain[]
   bills           Bill[]
-  loansGiven      EntityLoan[]        @relation("LoanFrom")
-  loansTaken      EntityLoan[]        @relation("LoanTo")
+  loansGiven      EntityLoan[]     @relation("LoanFrom")
+  loansTaken      EntityLoan[]     @relation("LoanTo")
   complianceSkips ComplianceSkip[]
 }
 
@@ -71,6 +71,11 @@ model CompanyProfile {
   directors          String  @default("")
   shareholders       String  @default("")
   secretaryCompany   String  @default("")
+  agentExpiresOn     String?
+  ein                String  @default("")
+  asn                String  @default("")
+  arinOrg            String  @default("")
+  arinInfo           String  @default("")
   notes              String  @default("")
 }
 
@@ -452,49 +457,60 @@ model Customer {
 
 // A server, a block of addresses or anything else a subject lets. Whether it is free follows from its uses.
 model Resource {
-  id        String        @id @default(cuid())
-  entityId  String
-  entity    Entity        @relation(fields: [entityId], references: [id], onDelete: Restrict)
-  type      String
-  name      String
-  address   String        @default("")
-  asn       String        @default("")
-  location  String        @default("")
-  spec      String        @default("")
-  supplier  String        @default("")
-  notes     String        @default("")
-  archived  Boolean       @default(false)
-  uses      ResourceUse[]
-  contracts Contract[]
-  files     StoredFile[]
-  check     NetworkCheck?
-  abuse     AbuseReport[]
+  id         String        @id @default(cuid())
+  entityId   String
+  entity     Entity        @relation(fields: [entityId], references: [id], onDelete: Restrict)
+  type       String
+  name       String
+  address    String        @default("")
+  asn        String        @default("")
+  location   String        @default("")
+  spec       String        @default("")
+  supplier   String        @default("")
+  purpose    String        @default("")
+  vlan       String        @default("")
+  gateway    String        @default("")
+  mac        String        @default("")
+  switchPort String        @default("")
+  powerPort  String        @default("")
+  bandwidth  String        @default("")
+  traffic    String        @default("")
+  notes      String        @default("")
+  archived   Boolean       @default(false)
+  uses       ResourceUse[]
+  contracts  Contract[]
+  files      StoredFile[]
+  check      NetworkCheck?
+  abuse      AbuseReport[]
 
   @@index([entityId])
 }
 
 // What a customer rents. expiresOn is the last day paid for. graceDays is how long after it an unrenewed lease is kept; empty means it only ends by hand.
 model Lease {
-  id           String        @id @default(cuid())
-  entityId     String
-  entity       Entity        @relation(fields: [entityId], references: [id], onDelete: Restrict)
-  customerId   String
-  customer     Customer      @relation(fields: [customerId], references: [id], onDelete: Restrict)
-  startsOn     String
-  expiresOn    String
-  cycleMonths  Int           @default(1)
-  amount       BigInt?
-  currency     String
-  graceDays    Int?
-  reminderDays String        @default("7,3,1")
-  status       String        @default("租用中")
-  endedOn      String?
-  endReason    String        @default("")
-  notes        String        @default("")
-  createdAt    DateTime      @default(now())
-  uses         ResourceUse[]
-  logs         LeaseLog[]
-  bills        Bill[]
+  id            String        @id @default(cuid())
+  entityId      String
+  entity        Entity        @relation(fields: [entityId], references: [id], onDelete: Restrict)
+  customerId    String
+  customer      Customer      @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  startsOn      String
+  expiresOn     String
+  cycleMonths   Int           @default(1)
+  amount        BigInt?
+  currency      String
+  graceDays     Int?
+  deposit       BigInt?
+  contractState String        @default("")
+  customerIps   String        @default("")
+  reminderDays  String        @default("7,3,1")
+  status        String        @default("租用中")
+  endedOn       String?
+  endReason     String        @default("")
+  notes         String        @default("")
+  createdAt     DateTime      @default(now())
+  uses          ResourceUse[]
+  logs          LeaseLog[]
+  bills         Bill[]
 
   @@index([status, expiresOn])
 }
@@ -579,18 +595,22 @@ model ComplianceSkip {
 
 // expiresOn comes from the registry when it answers, otherwise from what was typed in.
 model Domain {
-  id           String        @id @default(cuid())
-  entityId     String
-  entity       Entity        @relation(fields: [entityId], references: [id], onDelete: Restrict)
-  name         String        @unique
-  registrar    String        @default("")
-  expiresOn    String?
-  reminderDays String        @default("30,7,1")
-  notes        String        @default("")
-  checkedAt    DateTime?
-  problem      String        @default("")
-  archived     Boolean       @default(false)
-  certificates Certificate[]
+  id                String        @id @default(cuid())
+  entityId          String
+  entity            Entity        @relation(fields: [entityId], references: [id], onDelete: Restrict)
+  name              String        @unique
+  registrar         String        @default("")
+  expiresOn         String?
+  reminderDays      String        @default("30,7,1")
+  renewalPrice      BigInt?
+  renewalCurrency   String?
+  loginAccount      String        @default("")
+  cloudflareAccount String        @default("")
+  notes             String        @default("")
+  checkedAt         DateTime?
+  problem           String        @default("")
+  archived          Boolean       @default(false)
+  certificates      Certificate[]
 
   @@index([entityId])
 }
@@ -650,8 +670,7 @@ model Bill {
   entity       Entity     @relation(fields: [entityId], references: [id], onDelete: Restrict)
   customerId   String
   customer     Customer   @relation(fields: [customerId], references: [id], onDelete: Restrict)
-  leaseId      String?
-  lease        Lease?     @relation(fields: [leaseId], references: [id], onDelete: Restrict)
+  leases       Lease[]
   issuedOn     String
   dueOn        String?
   currency     String
@@ -676,7 +695,6 @@ model Bill {
 
   @@unique([entityId, number])
   @@index([status, dueOn])
-  @@index([leaseId])
 }
 
 // quantity is a decimal number as typed; amounts follow from it and are not stored.

@@ -2,7 +2,7 @@ import { domainToASCII } from "node:url";
 import { isIP } from "node:net";
 import { connect } from "node:tls";
 import type { Prisma } from "@prisma/client";
-import { readField, readReminderDays } from "./business";
+import { readField, readMoney, readReminderDays } from "./business";
 import { validDate } from "./calendar";
 import { db } from "./db";
 import { ledgerDate } from "./expense-date";
@@ -39,7 +39,8 @@ export async function saveDomain(tx: Tx, id: string, form: FormData) {
   if (old?.entityId !== entityId && !await tx.entity.count({ where: { id: entityId, archived: false } })) throw new InvalidRecord("请选择所属主体");
   if (await tx.domain.count({ where: { name, id: { not: id } } })) throw new InvalidRecord("已有这个域名：" + name + "。找不到时请查看已归档");
   const hosts = readHosts(readField(form, "hosts", 5000));
-  const data = { name, entityId, expiresOn, registrar: readField(form, "registrar"), reminderDays: readReminderDays(readField(form, "reminderDays"), "30,7,1"), notes: readField(form, "notes", 20000), ...(old?.name !== name && { checkedAt: null, problem: "" }) };
+  const currency = readField(form, "renewalCurrency"), price = readField(form, "renewalPrice"), renewalPrice = price ? readMoney(price, currency) : null;
+  const data = { name, entityId, expiresOn, renewalPrice, renewalCurrency: renewalPrice === null ? null : currency, loginAccount: readField(form, "loginAccount"), cloudflareAccount: readField(form, "cloudflareAccount"), registrar: readField(form, "registrar"), reminderDays: readReminderDays(readField(form, "reminderDays"), "30,7,1"), notes: readField(form, "notes", 20000), ...(old?.name !== name && { checkedAt: null, problem: "" }) };
   const saved = old ? await tx.domain.update({ where: { id }, data }) : await tx.domain.create({ data });
   if (old && old.expiresOn !== expiresOn) await settleNotices(tx, DOMAIN_NOTICE, id);
   for (const c of await tx.certificate.findMany({ where: { domainId: saved.id } })) if (!hosts.some(h => h.host === c.host && h.port === c.port)) await dropCertificate(tx, c.id);

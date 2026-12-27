@@ -4,7 +4,7 @@ import { DataTable } from "@/components/data-table";
 import { Drawer } from "@/components/drawer";
 import { Notes } from "@/components/notes";
 import { NotesField } from "@/components/notes-field";
-import { Badge, PageHead } from "@/components/page";
+import { Badge, PageHead, Words } from "@/components/page";
 import { requireUser } from "@/lib/auth";
 import { billState } from "@/lib/bill-terms";
 import { leaseTitle } from "@/lib/business";
@@ -35,7 +35,7 @@ export default async function Customers({ searchParams }: { searchParams: Promis
       <Link href={archived ? "/customers" : "/customers?archived=1"}>{archived ? "返回使用中" : "查看已归档"}</Link></div>
     <section className="panel flush"><DataTable headers={["用户名称", "公司", "联系方式", "租用中", "合同", "操作"]}
       empty={search ? "没有符合条件的用户。" : archived ? "没有已归档的用户。" : "还没有用户。添加后即可为他登记租用和合同。"} rows={customers.map(c => [
-        <Link key="name" href={at({ open: c.id })} scroll={false}><strong>{c.name}</strong></Link>, c.company || "—",
+        <Link key="name" href={at({ open: c.id })} scroll={false}><strong><Words>{c.name}</Words></strong></Link>, c.company || "—",
         <span key="contact">{contacts.filter(([key]) => c[key]).map(([key, label]) => <small key={key}>{label}：{c[key]}</small>)}{!contacts.some(([key]) => c[key]) && "—"}</span>,
         `${c.leases.filter(l => l.status === "租用中").length} 份`, `${c._count.contracts} 份`,
         <span key="actions" className="row-actions"><Link href={at({ edit: c.id })} scroll={false}>编辑</Link>{!c.archived && <Link href={"/leases?edit=new&customer=" + c.id}>登记租用</Link>}</span>])}/></section>
@@ -51,7 +51,7 @@ export default async function Customers({ searchParams }: { searchParams: Promis
     {query.open && !editing && record && <Drawer key={"open" + record.id} wide title={record.name} description={record.company} closeHref={at()}>
       <section><Facts items={[...contacts.map(([key, label]): [string, string] => [label, record[key]]), ["状态", record.archived ? "已归档" : ""], ["备注", record.notes && <Notes>{record.notes}</Notes>]]}/>
         <p className="row-actions"><Link href={at({ edit: record.id })} scroll={false}>编辑资料</Link>{!record.archived && <><Link href={"/leases?edit=new&customer=" + record.id}>登记租用</Link><Link href={"/contracts?edit=new&customer=" + record.id}>添加合同</Link><Link href={"/bills?edit=new&customer=" + record.id}>开账单</Link></>}</p></section>
-      <section><h3>租用记录</h3><DataTable headers={["租用内容", "起止日期", "状态"]} empty="还没有租用记录。" rows={record.leases.map(l => [
+      <section><h3>租用记录</h3>{record.leases.filter(l => l.status === "租用中").length > 1 && <p><Link className="btn secondary" href={"/leases?together=" + record.id}>一起续费或合开账单</Link></p>}<DataTable headers={["租用内容", "起止日期", "状态"]} empty="还没有租用记录。" rows={record.leases.map(l => [
         <Link key="lease" href={"/leases?open=" + l.id}>{leaseTitle({ ...l, uses: l.uses.filter(u => l.status === "租用中" ? !u.releasedOn : u.closedByLease) }).slice(record.name.length + 3)}</Link>, `${l.startsOn} 至 ${l.endedOn ?? l.expiresOn}`, <Badge key="state">{leaseState(l, today)}</Badge>])}/></section>
       <section><h3>账单</h3><DataTable headers={["编号", "日期", "付款期限", "状态"]} empty="还没有账单。" rows={record.bills.map(b => [<Link key="bill" href={"/bills?open=" + b.id}>{b.number}<small>{b.type}</small></Link>, b.issuedOn, b.dueOn ?? "—", <Badge key="state">{billState(b, today)}</Badge>])}/></section>
       <section><h3>合同</h3><DataTable headers={["合同", "期限", "状态"]} empty="还没有合同。" rows={record.contracts.map(c => [

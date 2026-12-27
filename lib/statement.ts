@@ -19,7 +19,7 @@ const SYNONYMS: Record<Column, string[]> = {
   method: ["收/付款方式", "支付方式", "付款方式"],
   status: ["交易状态", "当前状态", "状态", "status", "state"],
 };
-const headerText = (text: string) => text.toLowerCase().replace(/[（(][^）)]*[）)]/g, "").replace(/[\s_:：]+/g, "").replace(/^人民币/, "");
+export const headerText = (text: string) => text.toLowerCase().replace(/[（(][^）)]*[）)]/g, "").replace(/[\s_:：]+/g, "").replace(/^人民币/, "");
 
 /** Finds the row with the column titles and what each column holds. Files open with a few lines about the account. */
 export function detectColumns(table: string[][]): Settings {

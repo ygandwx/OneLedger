@@ -7,7 +7,7 @@ type Party = { name: string; number: string; address: string; contact: string };
 type Subject = Party & { id: string; label: string };
 type Line = { description: string; quantity: string; unitPrice: string };
 type PayOption = { id: string; entityId: string; label: string; zh: string; en: string };
-export type BillDraft = { type: string; language: string; number: string; entityId: string; customerId: string; leaseId: string; issuedOn: string; dueOn: string; currency: string; ours: Party; other: Party; payTo: string; taxName: string; taxRate: string; notes: string; reminderDays: string; lines: Line[] };
+export type BillDraft = { type: string; language: string; number: string; entityId: string; customerId: string; leaseIds: string[]; issuedOn: string; dueOn: string; currency: string; ours: Party; other: Party; payTo: string; taxName: string; taxRate: string; notes: string; reminderDays: string; lines: Line[] };
 const parts = [["name", "Name", "名称", 200], ["number", "Number", "注册编号或税号", 100], ["address", "Address", "地址", 500], ["contact", "Contact", "联系方式", 200]] as const;
 
 function PartyFields({ title, prefix, value, onChange }: { title: string; prefix: "our" | "other"; value: Party; onChange: (party: Party) => void }) {
@@ -27,8 +27,8 @@ export function BillFields({ initial, entities, customers, accounts, numbers, fi
   const set = (changes: Partial<BillDraft>) => setDraft(old => ({ ...old, ...changes })), from = ({ name, number, address, contact }: Subject): Party => ({ name, number, address, contact });
   const line = (index: number, changes: Partial<Line>) => set({ lines: draft.lines.map((l, i) => i === index ? { ...l, ...changes } : l) });
   const payFrom = (id: string, language: string) => { const found = accounts.find(a => a.id === id); return found ? { payTo: found[language === "en" ? "en" : "zh"] } : {}; };
-  const locked = Boolean(draft.leaseId);
-  return <div className="grid"><input type="hidden" name="leaseId" value={draft.leaseId}/><input type="hidden" name="lines" value={JSON.stringify(draft.lines)}/>
+  const locked = draft.leaseIds.length > 0;
+  return <div className="grid">{draft.leaseIds.map(id => <input key={id} type="hidden" name="leaseIds" value={id}/>)}<input type="hidden" name="lines" value={JSON.stringify(draft.lines)}/>
     <label><span className="required">类型</span><select name="type" value={draft.type} onChange={e => set({ type: e.target.value })}>{BILL_TYPES.map(t => <option key={t}>{t}</option>)}</select></label>
     <label><span className="required">语言</span><select name="language" value={draft.language} onChange={e => set({ language: e.target.value, ...payFrom(account, e.target.value) })}>{LANGUAGES.map(([key, name]) => <option key={key} value={key}>{name}</option>)}</select><small>只影响 PDF 上的固定文字，明细请自行填写。</small></label>
     <label><span className="required">开票主体</span>{locked && <input type="hidden" name="entityId" value={draft.entityId}/>}<select name={locked ? undefined : "entityId"} disabled={locked} required value={draft.entityId} onChange={e => { const found = entities.find(x => x.id === e.target.value)!; setAccount(""); set({ entityId: found.id, ours: from(found), payTo: "", ...(!numbered && { number: numbers[found.id] ?? numbers[""] }) }); }}>

@@ -3,7 +3,7 @@ import { addDays, dateInMonth, validDate } from "./calendar";
 import { InvalidRecord } from "./invalid-record";
 import { ENDED_STATUSES } from "./recurring-lifecycle";
 
-type Profile = Pick<CompanyProfile, "jurisdiction" | "state" | "fullName" | "incorporationDate" | "fiscalYearEnd">;
+type Profile = Pick<CompanyProfile, "jurisdiction" | "state" | "fullName" | "incorporationDate" | "fiscalYearEnd"> & { agentExpiresOn?: string | null };
 export type Filing = {
   key: string; type: string; title: string; frequency: "每年" | "每季" | "每月"; note: string; source?: string;
   /** The next date it falls due. Null while the profile lacks what it is counted from. */
@@ -34,7 +34,8 @@ export function filings(profile: Profile, today: string): Filing[] {
   const fixed = (month: number, day: number, first = bornYear + 1) => next(y => dateInMonth(y, month, day), y => y >= first);
   const bornNeed = born ? undefined : "成立日期", yearNeed = profile.fiscalYearEnd ? undefined : "财年结束日";
   const monthEnd = endOnLast ? MONTH_END : undefined;
-  const agent = (title: string): Filing => ({ key: "agent", type: "地址续费", title, frequency: "每年", due: anniversary(), needs: bornNeed, reminderDays: "30,7,1", optional: true, note: "先按成立周年日填写，请改成代理账单上的到期日。" });
+  const agent = (title: string): Filing => ({ key: "agent", type: "地址续费", title, frequency: "每年", reminderDays: "30,7,1", optional: true,
+    ...(profile.agentExpiresOn && profile.agentExpiresOn >= today ? { due: profile.agentExpiresOn, note: "公司档案里填写的注册代理到期日。" } : { due: anniversary(), needs: bornNeed, note: "先按成立周年日填写，请改成代理账单上的到期日。" }) });
   const llc = /\bL\.?\s?L\.?\s?C\b/i.test(profile.fullName);
 
   switch (profile.jurisdiction) {

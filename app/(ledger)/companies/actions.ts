@@ -15,8 +15,10 @@ export async function saveProfile(_error: string, form: FormData): Promise<strin
   const fullName = field("fullName");
   const incorporationDate = field("incorporationDate") || null;
   const fiscalYearEnd = field("fiscalYearEnd") || null;
+  const agentExpiresOn = field("agentExpiresOn") || null;
   if (!fullName) return "请填写公司全称";
   if (incorporationDate && !isLedgerDate(incorporationDate)) return "请输入有效的成立日期";
+  if (agentExpiresOn && !isLedgerDate(agentExpiresOn)) return "请输入有效的注册代理到期日";
   if (fiscalYearEnd && !isLedgerDate("2000-" + fiscalYearEnd)) return "财年结束日请填写有效的月-日，例如 12-31";
   let state = "";
   try { state = readState(field("jurisdiction"), field("state")); } catch (error) { return error instanceof InvalidRecord ? error.message : "注册州无效"; }
@@ -30,6 +32,7 @@ export async function saveProfile(_error: string, form: FormData): Promise<strin
     directors: field("directors"),
     shareholders: field("shareholders"),
     secretaryCompany: field("secretaryCompany"),
+    agentExpiresOn, ein: field("ein"), asn: field("asn"), arinOrg: field("arinOrg"), arinInfo: field("arinInfo"),
     notes: field("notes"),
   };
   let saved: boolean;

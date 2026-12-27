@@ -28,7 +28,7 @@ export async function draftContract(tx: Tx, form: FormData) {
   const items = uses.map(({ resource: r }) => "- " + [en ? types[r.type] ?? r.type : r.type, r.name, r.address !== r.name && r.type === "IP 地址" && r.address, r.spec, r.location].filter(Boolean).join(en ? ", " : "，")).join("\n");
   const body = fillContract(template.body, { 合同编号: number, 签订日期: "", 我方名称: ours.ourName, 我方编号: ours.ourNumber, 我方地址: ours.ourAddress, 我方联系: ours.ourContact,
     对方名称: other.otherName, 对方编号: other.otherNumber, 对方地址: other.otherAddress, 对方联系: other.otherContact, 资源清单: items, 开始日期: lease.startsOn, 到期日期: lease.expiresOn,
-    付款周期: cycleText(lease.cycleMonths, template.language), 每期金额: lease.amount === null ? "" : formatMoney(lease.amount, lease.currency) + " " + lease.currency, 保留天数: lease.graceDays === null ? "" : String(lease.graceDays) });
+    付款周期: cycleText(lease.cycleMonths, template.language), 每期金额: lease.amount === null ? "" : formatMoney(lease.amount, lease.currency) + " " + lease.currency, 押金: lease.deposit === null ? "" : formatMoney(lease.deposit, lease.currency) + " " + lease.currency, 保留天数: lease.graceDays === null ? "" : String(lease.graceDays) });
   return tx.contract.create({ data: { title: readField(form, "title") || (en ? "Lease Agreement" : "租用合同") + " · " + other.otherName.slice(0, 150), number, entityId: entity.id, customerId: customer.id, ...ours, ...other, body, language: template.language,
     startsOn: lease.startsOn, expiresOn: lease.expiresOn, amount: lease.amount, currency: lease.amount === null ? null : lease.currency, resources: { connect: uses.map(u => ({ id: u.resourceId })) } } });
 }

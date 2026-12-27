@@ -1,6 +1,11 @@
 import { addDays, dateInMonth } from "./calendar";
 
 export const RESOURCE_TYPES = ["服务器", "IP 地址", "机柜", "带宽", "其他"] as const;
+/** What a resource that is not for letting is kept for. An empty purpose means it can be let. */
+export const PURPOSES = ["自用", "预留"] as const;
+export const CONTRACT_STATES = ["已签", "未签"] as const;
+/** The separate VLAN numbers a field names, since a trunk port carries several. */
+export const vlansOf = (text: string) => text.split(/[\s,，、/;；]+/).filter(Boolean);
 export const CYCLES = [[1, "月付"], [3, "季付"], [6, "半年付"], [12, "年付"]] as const;
 export const cycleName = (months: number) => CYCLES.find(([n]) => n === months)?.[1] ?? `每 ${months} 个月`;
 export const WARN_DAYS = 7;

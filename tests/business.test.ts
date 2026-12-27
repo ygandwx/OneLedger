@@ -43,7 +43,7 @@ test("注册州只用于美国，且不算作历史资料", () => {
   assert.equal(readState("美国", "新墨西哥州"), "新墨西哥州")
   assert.equal(readState("英国", "新墨西哥州"), "")
   assert.throws(() => readState("美国", "不存在"), /列表/)
-  const blank = { entityId: "x", fullName: "A", jurisdiction: "美国", state: "科罗拉多州", registrationNumber: "", incorporationDate: null, registeredAddress: "", officeAddress: "", fiscalYearEnd: null, directors: "", shareholders: "", secretaryCompany: "", notes: "" }
+  const blank = { entityId: "x", fullName: "A", jurisdiction: "美国", state: "科罗拉多州", registrationNumber: "", incorporationDate: null, registeredAddress: "", officeAddress: "", fiscalYearEnd: null, directors: "", shareholders: "", secretaryCompany: "", agentExpiresOn: null, ein: "", asn: "", arinOrg: "", arinInfo: "", notes: "" }
   assert.ok(isBareProfile(blank, "A"))
 })
 
@@ -200,4 +200,36 @@ test("合同关联多个资源和已签文件，更换主体时文件一起更�
   assert.deepEqual((await lib.dueEvents(TODAY, 30)).filter(e => e.id === contract.id).map(e => [e.kind, e.daysBefore]), [["合同到期", 6]])
   await db.$transaction(tx => lib.endContract(tx, contract.id, TODAY, "", TODAY))
   assert.equal((await lib.dueEvents(TODAY, 30)).filter(e => e.id === contract.id).length, 0)
+})
+
+test("自用不能出租，预留租出后取消，MAC 和 VLAN 统一写法", async () => {
+  const save = (values: Record<string, string>, id = "") => db.$transaction(tx => lib.saveResource(tx, id, form({ type: "服务器", entityId: "co", name: "S", ...values })))
+  const own = await save({ purpose: "自用", mac: "AA-BB-CC-00-11-22", vlan: "1001，1002" }), held = await save({ name: "H", purpose: "预留" })
+  assert.deepEqual([own.mac, own.vlan], ["aa:bb:cc:00:11:22", "1001, 1002"])
+  await assert.rejects(save({ mac: "xyz" }), /MAC/)
+  await assert.rejects(save({ purpose: "别的" }), /用途/)
+  await assert.rejects(lease({}, [own.id]), /自用/)
+  await lease({ expiresOn: "2027-01-20" }, [held.id])
+  assert.equal((await db.resource.findUniqueOrThrow({ where: { id: held.id } })).purpose, "")
+  await assert.rejects(save({ name: "H", purpose: "自用" }, held.id), /租用中/)
+})
+
+test("押金、合同和客户自带 IP 随租用保存", async () => {
+  await resource("dep"); await resource("mine", { type: "IP 地址", address: "100.64.0.0/22" })
+  await assert.rejects(lease({ customerIps: "100.64.1.0/24" }, ["dep"]), /重叠/)
+  await assert.rejects(lease({ contractState: "x" }, ["dep"]), /合同/)
+  const saved = await lease({ deposit: "300", contractState: "未签", customerIps: "198.18.5.0/24, 3FFF::/32\n198.18.5.0/24", expiresOn: "2027-01-20" }, ["dep"])
+  assert.deepEqual([saved.deposit, saved.contractState, saved.customerIps], [30000n, "未签", "198.18.5.0/24\n3fff::/32"])
+})
+
+test("同一用户的多份租用一起续费，有一份不行就都不改", async () => {
+  await db.customer.create({ data: { id: "many", name: "多份" } })
+  await resource("j1"); await resource("j2")
+  const [a, b] = [await lease({ customerId: "many", expiresOn: "2026-12-31" }, ["j1"]), await lease({ customerId: "many", expiresOn: "2027-01-10" }, ["j2"])]
+  const renew = (second: string, customer = "many") => { const f = form({ detail: "转账", [`prior:${a.id}`]: "2026-12-31", [`expiresOn:${a.id}`]: "2027-01-31", [`amount:${a.id}`]: "99.5", [`prior:${b.id}`]: "2027-01-10", [`expiresOn:${b.id}`]: second, [`amount:${b.id}`]: "" }); f.append("leaseIds", a.id); f.append("leaseIds", b.id); return db.$transaction(tx => lib.renewLeases(tx, customer, f, TODAY)) }
+  await assert.rejects(renew("2027-01-10"), /j2：新到期日/)
+  await assert.rejects(renew("2027-02-10", "cu"), /不可用/)
+  assert.equal((await db.lease.findUniqueOrThrow({ where: { id: a.id } })).expiresOn, "2026-12-31")
+  assert.equal(await renew("2027-02-10"), 2)
+  assert.deepEqual((await db.leaseLog.findMany({ where: { action: "续费", detail: "转账" }, orderBy: { expiresOn: "asc" } })).map(l => [l.expiresOn, l.amount]), [["2027-01-31", 9950n], ["2027-02-10", null]])
 })
