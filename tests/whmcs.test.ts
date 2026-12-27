@@ -293,3 +293,29 @@ test("同额收款各自对应自己的记录", async () => {
   const s = await suggest()
   assert.deepEqual([s.get(211)!.duplicate, s.get(212)!.matchId], ["", entry.id])
 })
+
+test("更正的支付方式和手续费不被同步覆盖", async () => {
+  await db.card.create({ data: { id: "coin", entityId: "me", type: "交易所账户", name: "交易所", currency: "USD" } })
+  mock.payment(231, 0, "600.00", { userid: "3", date: "2026-12-22 10:00:00", fees: "10.00" }); mock.payment(232, 0, "300.00", { userid: "3", date: "2026-12-22 11:00:00" })
+  await db.exchangeRate.create({ data: { date: "2026-12-22", base: "USD", quote: "HKD", rate: "8", source: "手动" } })
+  await lib.syncSite(site)
+  const wallet = await db.whmcsGateway.create({ data: { siteId: site, module: "cryptox", name: "虚拟货币", cardId: "coin" } }), choice = site + " cryptox"
+  const change = (ids: string[], to: string) => db.$transaction(tx => lib.changeMethod(tx, ids, to)), keep = (id: string, fee: string) => db.$transaction(tx => lib.keepFee(tx, id, fee))
+  let s = await suggest()
+  const one = s.get(231)!.id, two = s.get(232)!.id
+  await assert.rejects(change([], choice), /勾选/); await assert.rejects(change([one], site + " nothing"), /选择支付方式/); await assert.rejects(change([one, "gone"], choice), /刷新核对/)
+  await change([one], choice); await keep(two, "20.00")
+  for (const bad of ["-1", "300.00", "x"]) await assert.rejects(keep(two, bad))
+  // The other side changes something else about both, which must not undo what was corrected.
+  for (const id of [231, 232]) state.payments.find(p => Number(p.id) === id)!.description = "Changed"
+  await lib.syncSite(site)
+  s = await suggest()
+  assert.deepEqual([s.get(231)!.cardId, s.get(232)!.fee, s.get(232)!.doubt], ["coin", "20.00", ""])
+  assert.deepEqual((await db.whmcsPayment.findMany({ where: { id: { in: [one, two] } }, orderBy: { remoteId: "asc" } })).map(p => [p.gateway, p.gatewayAs, p.description]), [["stripe", "cryptox", "Changed"], ["stripe", "", "Changed"]])
+  await book(231, 232)
+  assert.deepEqual([(await entryOf(231)).payerId, (await entryOf(231)).ownerId, (await entryOf(232)).fee], ["me", "co", 2000n])
+  await assert.rejects(change([one], choice), /刷新核对/)
+  await db.$transaction(tx => lib.undoPayment(tx, one)); await change([one], site + " stripe"); await db.$transaction(tx => lib.undoPayment(tx, two)); await keep(two, "")
+  assert.deepEqual((await db.whmcsPayment.findMany({ where: { id: { in: [one, two] } } })).map(p => p.gatewayAs + p.feeAs), ["", ""])
+  await db.whmcsGateway.delete({ where: { id: wallet.id } })
+})

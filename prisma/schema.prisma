@@ -921,6 +921,8 @@ model WhmcsPayment {
   amountIn    String    @default("0")
   amountOut   String    @default("0")
   fee         String    @default("0")
+  gatewayAs   String    @default("")
+  feeAs       String    @default("")
   state       String    @default("待入账")
   alert       String    @default("")
   linked      Boolean   @default(false)

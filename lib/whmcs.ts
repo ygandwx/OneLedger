@@ -185,7 +185,7 @@ async function pull(site: WhmcsSite, deadline: number): Promise<Result> {
     for (const p of wantedPayments) {
       const old = paymentsHere.get(p.remoteId);
       if (!old || !differs(old, p)) continue;
-      const changes = old.state === BOOKED ? ([["日期", old.date, p.date], ["收款", old.amountIn, p.amountIn], ["退款", old.amountOut, p.amountOut], ["手续费", old.fee, byRecord.has(p.gateway) ? p.fee : old.fee], ["币种", old.currency, p.currency]] as const).filter(([, was, is]) => was !== is) : [];
+      const changes = old.state === BOOKED ? ([["日期", old.date, p.date], ["收款", old.amountIn, p.amountIn], ["退款", old.amountOut, p.amountOut], ["手续费", old.fee, byRecord.has(methodOf({ ...p, gatewayAs: old.gatewayAs })) && !old.feeAs ? p.fee : old.fee], ["币种", old.currency, p.currency]] as const).filter(([, was, is]) => was !== is) : [];
       await tx.whmcsPayment.update({ where: { id: old.id }, data: { ...p, ...(changes.length && { alert: "WHMCS 里已修改：" + changes.map(([what, was, is]) => `${what} ${was || "空"} → ${is || "空"}`).join("，") }) } });
     }
     const current = new Set(wantedPayments.map(p => p.remoteId)), there = new Set(payments.rows.map(p => Number(p.id))), missing = oldPayments.filter(p => !current.has(p.remoteId));
@@ -226,6 +226,8 @@ async function fetchItems(site: WhmcsSite, deadline: number) {
   }));
 }
 
+/** The way it was really paid: what someone corrected here goes before what WHMCS says. */
+export const methodOf = (p: Pick<WhmcsPayment, "gateway" | "gatewayAs">) => p.gatewayAs || p.gateway;
 type Pending = WhmcsPayment & { site: WhmcsSite; expense: { deleted: boolean } | null };
 export type Suggested = { cardId: string; categoryId: string; problem: string; duplicate: string; matchId: string; removed: boolean; fee: string; charged: string; doubt: string };
 /** What each client paid on top for the way of paying. `missing` while the lines of the invoice are still to be fetched. */
@@ -246,17 +248,18 @@ export async function suggestPayments(reader: Tx, payments: Pending[]): Promise<
   const spent = new Set<string>(), numbers = new Set(payments.map(p => p.transid).filter(Boolean));
   const charges = await chargedFees(reader, payments);
   for (const p of payments) {
-    const gateway = gateways.get(p.siteId + " " + p.gateway), feeFrom = gateway?.feeFrom ?? "账单", { charged, missing } = charges.get(p.id)!, mapped = gateway?.cardId ?? "", cardId = usable.has(mapped) ? mapped : "", refund = Number(p.amountOut) > 0;
-    const fee = feeFrom === "WHMCS" ? p.fee : refund ? "0" : feeFrom === "费率" ? ratedFee(gateway!, p.amountIn, p.currency) : charged;
+    const gateway = gateways.get(p.siteId + " " + methodOf(p)), feeFrom = gateway?.feeFrom ?? "账单", { charged, missing } = charges.get(p.id)!, mapped = gateway?.cardId ?? "", cardId = usable.has(mapped) ? mapped : "", refund = Number(p.amountOut) > 0;
+    const fee = p.feeAs || (feeFrom === "WHMCS" ? p.fee : refund ? "0" : feeFrom === "费率" ? ratedFee(gateway!, p.amountIn, p.currency) : charged);
     let problem = "", doubt = "";
     if (!isCurrency(p.currency)) problem = p.currency ? `暂不支持币种 ${p.currency}，请手动登记后忽略` : "WHMCS 没有给出币种，请手动登记后忽略";
     else if (refund && Number(p.amountIn) > 0) problem = "同一笔里既有收款又有退款，请手动登记后忽略";
     else if (refund && !sources.has(p.siteId + " " + p.refundOf)) problem = "找不到原来的收款，请在收支明细手动登记后忽略";
     else if (refund && sources.get(p.siteId + " " + p.refundOf)!.state === IGNORED) problem = "原来的收款已被忽略，请一并忽略，或先恢复那笔";
-    else if (!refund && missing && feeFrom === "账单") problem = "账单明细还没有取到，请再点一次「立即同步」";
+    else if (!refund && missing && feeFrom === "账单" && !p.feeAs) problem = "账单明细还没有取到，请再点一次「立即同步」";
     else if (!refund && Number(fee) < 0) doubt = "手续费是负数，请改成实际扣除的金额";
     else if (!refund && new MoneyDecimal(p.amountIn).lte(fee)) doubt = "手续费不低于收款金额，请改成实际扣除的金额";
     // WHMCS keeps some fees in the currency of the platform's account, though it says nothing of it.
+    else if (p.feeAs) doubt = "";
     else if (refund && Number(fee) < 0) doubt = `WHMCS 记录平台退回手续费 ${showAmount(String(-Number(fee)), p.currency)}，请核对`;
     else if (oddFee(fee, refund ? p.amountOut : p.amountIn)) doubt = `手续费占${refund ? "退款" : "收款"}的 ${Math.round(Number(fee) / Number(refund ? p.amountOut : p.amountIn) * 100)}%，可能是其他币种的金额，请核对`;
     let match: typeof entries[number] | undefined;
@@ -380,6 +383,26 @@ export async function ignorePayments(tx: Tx, ids: string[]) {
   const { count } = await tx.whmcsPayment.updateMany({ where: { id: { in: ids }, ...waitingPayments }, data: { state: IGNORED, expenseId: null, linked: false, alert: "" } });
   if (!count) throw new InvalidRecord("请先勾选要忽略的记录");
   return count;
+}
+/** WHMCS keeps issued invoices as they are, so a wrong payment method is put right here. The fee follows the new method. */
+export async function changeMethod(tx: Tx, ids: string[], choice: string) {
+  const [siteId, module] = choice.split(" "), gateway = await tx.whmcsGateway.findFirst({ where: { siteId, module: module ?? "" } });
+  if (!gateway) throw new InvalidRecord("请选择支付方式");
+  const rows = await tx.whmcsPayment.findMany({ where: { id: { in: ids }, ...waitingPayments } });
+  if (!rows.length || rows.length !== new Set(ids).size) throw new InvalidRecord(ids.length ? "部分记录刚刚处理过，请刷新核对" : "请先勾选要更改的记录");
+  if (rows.some(p => p.siteId !== siteId)) throw new InvalidRecord("所选记录来自不同站点，请按站点分别更改");
+  for (const p of rows) if (methodOf(p) !== module) await tx.whmcsPayment.update({ where: { id: p.id }, data: { gatewayAs: p.gateway === module ? "" : module, feeAs: "" } });
+}
+/** Kept until the payment is booked. Empty goes back to what the settings give. */
+export async function keepFee(tx: Tx, id: string, text: string) {
+  const p = await tx.whmcsPayment.findFirst({ where: { id, ...waitingPayments } });
+  if (!p) throw new InvalidRecord("记录刚刚变化，请刷新核对");
+  const refund = Number(p.amountOut) > 0;
+  if (text) {
+    try { toMinor(text, p.currency); } catch (error) { throw new InvalidRecord(error instanceof Error ? error.message : "金额无效"); }
+    if (!refund && (Number(text) < 0 || new MoneyDecimal(p.amountIn).lte(text))) throw new InvalidRecord("手续费不能是负数，也不能达到收款金额");
+  }
+  await tx.whmcsPayment.update({ where: { id }, data: { feeAs: text } });
 }
 export async function restorePayment(tx: Tx, id: string) {
   const { count } = await tx.whmcsPayment.updateMany({ where: { id, state: IGNORED }, data: { state: PENDING } });

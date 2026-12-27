@@ -86,12 +86,12 @@ test("IP 表合并单元格的公司往下填，较早的到期日不默认勾�
 })
 
 test("域名、公司和用户表", async () => {
-  const domains = workbook([["主机商", "域名", "到期时间", "续费价格", "CF账号", "登录密码"], ["新注册商", "Example.org", "2028/5/1", "2.99EUR", "cf@example.com", "secret"], ["", "example.net", "2028/6/1", "9", "", ""]])
+  const domains = workbook([["主机商", "域名", "到期时间", "续费价格", "CF账号", "登录密码"], ["新注册商", "Example.org", "2028/5/1", "3.50EUR", "cf@example.com", "secret"], ["", "example.net", "2028/6/1", "9", "", ""]])
   const first = await plan(domains, { entityId: "b" })
   assert.deepEqual(changes(first).map(c => [c[0], c[1], c[4]]), [["example.org", "Cloudflare 账号", true], ["example.org", "域名到期", false], ["example.org", "续费价格", true], ["example.net", "添加域名", true]])
   await apply(domains, first.items.flatMap(i => i.changes.filter(c => c.tick).map(c => c.id)), { entityId: "b" })
   const org = await db.domain.findUniqueOrThrow({ where: { name: "example.org" } })
-  assert.deepEqual([org.registrar, org.expiresOn, org.renewalPrice, org.renewalCurrency, org.cloudflareAccount], ["旧注册商", "2027-05-01", 299n, "EUR", "cf@example.com"])
+  assert.deepEqual([org.registrar, org.expiresOn, org.renewalPrice, org.renewalCurrency, org.cloudflareAccount], ["旧注册商", "2027-05-01", 350n, "EUR", "cf@example.com"])
   const companies = workbook([["公司名", "注册时间", "注册代理账单", "EIN", "ARIN申请人", "ARIN电话"], ["Example Cloud LLC", "02/21/2025", "01/22/2027", "00-0000000", "Someone", "555"], ["别的公司", "", "", "", "", ""]])
   const second = await plan(companies)
   assert.match(second.skipped.join(), /别的公司/)

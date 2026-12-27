@@ -6,9 +6,9 @@ import { requireUser } from "@/lib/auth";
 import { todayLocal } from "@/lib/calendar";
 import { db } from "@/lib/db";
 import { InvalidRecord } from "@/lib/invalid-record";
-import { bookPayments, type Choice, deleteSite, ignorePayments, linkClient, linkPayment, restorePayment, saveGatewayCards, saveSite, syncSite, syncText, testSite, undoPayment } from "@/lib/whmcs";
+import { bookPayments, changeMethod, type Choice, deleteSite, ignorePayments, keepFee, linkClient, linkPayment, restorePayment, saveGatewayCards, saveSite, syncSite, syncText, testSite, undoPayment } from "@/lib/whmcs";
 
-/** Every form of the WHMCS pages. Returns the problem to show beside the form, or goes back to the list named in `back`. */
+/** Every form of the WHMCS pages. Returns the problem to show beside the form, or goes back to the list named in `back` unless told to `stay`. */
 export async function submitWhmcs(_previous: string, form: FormData): Promise<string> {
   await requireUser();
   const value = (key: string) => String(form.get(key) ?? "").trim(), op = value("op"), id = value("id");
@@ -26,6 +26,8 @@ export async function submitWhmcs(_previous: string, form: FormData): Promise<st
     else if (op === "sync") { notice = "同步完成：" + syncText(await syncSite(id)); back.delete("edit"); }
     else if (op === "book") notice = `已入账 ${await bookPayments(choices)} 笔`;
     else if (op === "ignore") notice = `已忽略 ${await db.$transaction(tx => ignorePayments(tx, choices.map(c => c.id)))} 笔`;
+    else if (op === "method") await db.$transaction(tx => changeMethod(tx, choices.map(c => c.id), value("method")));
+    else if (op === "fee") await db.$transaction(tx => keepFee(tx, id, value("fee")));
     else if (op === "link") { await db.$transaction(tx => linkPayment(tx, id, value("expenseId"))); notice = "已对应到原有的收入，没有重复入账"; }
     else if (op === "restore") { await db.$transaction(tx => restorePayment(tx, id)); notice = "已恢复到待入账"; }
     else if (op === "undo") { await db.$transaction(tx => undoPayment(tx, id)); notice = "已撤销，退回待入账"; }
@@ -42,5 +44,7 @@ export async function submitWhmcs(_previous: string, form: FormData): Promise<st
     throw error;
   }
   revalidatePath("/", "layout");
+  // Going to the page anew would drop what is typed in the other rows.
+  if (value("stay")) return "";
   redirect("/whmcs?" + back);
 }
