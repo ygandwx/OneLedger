@@ -53,7 +53,7 @@ export async function recordReferences(db: Prisma.TransactionClient, tab: Record
       });
       const expenses = await db.expense.count({ where: { OR: [{ cardId: id }, { walletId: id }] } });
       return { 扣款绑定: _count.bindings, 收支: expenses, 转账: _count.transfersOut + _count.transfersIn, 周期事项: _count.recurringItems, 导入的流水: _count.imports, "WHMCS 支付方式": _count.whmcsGateways,
-        余额核对: _count.balanceChecks, 状态记录: _count.logs, 替换关系: _count.replacedCards + Number(Boolean(replacementId)), 提醒: notices };
+        余额核对: _count.balanceChecks, 状态记录: _count.logs, 关联的借记卡: _count.debitCards, 替换关系: _count.replacedCards + Number(Boolean(replacementId)), 提醒: notices };
     }
     case "bindings": {
       const binding = await db.binding.findUniqueOrThrow({ where });

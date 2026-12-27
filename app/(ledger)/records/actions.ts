@@ -186,12 +186,14 @@ async function save(tx: Tx, tab: RecordType, id: string, data: FormData) {
       throw new InvalidRecord("该支付账户已作为钱包的扣款卡使用，请另建交易所账户或链上钱包");
     }
     // 已更换 and 已销毁 come from handling the card; the form may only keep them.
+    const drawsOnId = type === "借记卡" && val("drawsOnId") || null;
+    if (drawsOnId && !await tx.card.count({where:{id:drawsOnId,type:"银行账户",bankId,entityId}})) throw new InvalidRecord("扣款账户须是同一银行、同一主体的银行账户");
     const status = choice(val("status"), old ? [...cardStatuses, old.status] : cardStatuses);
     const row = {
       network: onChain ? val("network") : "", address: onChain ? val("address") : "",
       name:required(name, "支付账户昵称"), type, entityId, bankId, issuer:bankId ? "" : val("issuer"),
       extraCurrencies:accountInput(() => storeExtraCurrencies(type, currency, data.getAll("extraCurrencies").map(String))), accountNumber,
-      currency, last4, expiresOn:date(val("expiresOn")), status,
+      drawsOnId, currency, last4, expiresOn:date(val("expiresOn")), status,
       ...details, fpsId, ...terms, notes,
     };
     if (bankId) await tx.bank.update({where:{id:bankId},data:{entities:{connect:{id:entityId}}}});

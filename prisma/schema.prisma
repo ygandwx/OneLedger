@@ -110,6 +110,10 @@ model Card {
   replacementId   String?
   replacement     Card?           @relation("Replacement", fields: [replacementId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   replacedCards   Card[]          @relation("Replacement")
+  /// The bank account a debit card takes its money from.
+  drawsOnId       String?
+  drawsOn         Card?           @relation("DrawsOn", fields: [drawsOnId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  debitCards      Card[]          @relation("DrawsOn")
   extraCurrencies String          @default("")
   accountNumber   String?
   accountHolder   String          @default("")

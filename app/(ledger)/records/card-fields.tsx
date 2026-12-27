@@ -13,6 +13,9 @@ type Props = {
   entities: {id:string; name:string; currency:string; holder:string; type:string; jurisdiction:string}[];
   banks: {id:string; name:string; region:string}[];
   initialBankId: string;
+  /** Bank accounts a debit card can take its money from. */
+  accounts: {id:string; label:string; bankId:string | null; entityId:string}[];
+  drawsOnId: string;
   details: AccountDetails;
   /** What earlier accounts at each bank say about the bank itself. */
   bankDefaults: Record<string, Partial<AccountDetails>>;
@@ -59,6 +62,8 @@ export function CardFields(props: Props) {
   const detail = (key: keyof AccountDetails) => ({ name: key, value: details[key], autoComplete: "off", onChange: (event: { target: { value: string } }) => { const { value } = event.target; setTyped(current => ({ ...current, [key]: value })); } });
   const subject = props.entities.find(e => e.id === entityId);
   const showFps = usesFps(subject, { region: bank === "new" ? newRegion : props.banks.find(b => b.id === bank)?.region ?? "", swift: details.swift, currencies: [currency, ...extras] }) || (subject?.type === "个人" && Boolean(props.details.fpsId));
+  const own = props.accounts.filter(a => a.bankId === bank && a.entityId === entityId), [drawsOn, setDrawsOn] = useState<string | null>(props.editing ? props.drawsOnId : null);
+  const source = own.some(a => a.id === drawsOn) || drawsOn === "" ? drawsOn! : own.length === 1 ? own[0].id : "";
   const unit = props.fixedTermsCurrency || currency;
   const group = cardGroups.find(g => g.types.includes(type)) ?? cardGroups[0];
   const bankCard = group.name === "银行卡";
@@ -96,6 +101,7 @@ export function CardFields(props: Props) {
         <option value="" disabled>请选择</option>
         {props.entities.map(entity => <option key={entity.id} value={entity.id}>{entity.name}</option>)}
       </select></label>
+      {type === "借记卡" && <label>扣款的银行账户<select name="drawsOnId" value={source} onChange={event => setDrawsOn(event.target.value)}><option value="">{own.length ? "未选择" : "这家银行还没有该主体的账户"}</option>{own.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}</select><small>选择后，这张卡的收支计入该账户的余额。</small></label>}
       {!holdsSeveral(type) && <label>币种<select name="currency" value={currency} onChange={event => { setCurrency(event.target.value); setCurrencyTouched(true); }}>
         {currencies.map(value => <option key={value}>{value}</option>)}
       </select></label>}
