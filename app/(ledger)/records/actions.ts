@@ -10,6 +10,7 @@ import { toMinor } from "@/lib/money";
 import { noDetails, readAccountDetails, usesFps } from "@/lib/account-details";
 import { readAccountNumber, readCardNumber, storeExtraCurrencies } from "@/lib/account-currencies";
 import { isCoinAccount, isWallet } from "@/lib/payment";
+import { saveCheck } from "@/lib/balances";
 import { closeBinding, destroyCard, finalRepayment, moveCharges, renewCard, replaceCard } from "@/lib/card-lifecycle";
 import { isBareProfile, readState } from "@/lib/jurisdictions";
 import { InvalidRecord } from "@/lib/invalid-record";
@@ -350,4 +351,16 @@ export async function handleCard(_previous: string, data: FormData): Promise<str
   } catch (e) { return explain(e); }
   revalidatePath("/", "layout");
   redirect("/records?" + params);
+}
+
+/** Notes down what an account really holds, or takes such a note back. */
+export async function saveBalance(_previous: string, data: FormData): Promise<string> {
+  await requireUser();
+  const id = field(data,"id"), op = field(data,"op"), bank = field(data,"bank");
+  try {
+    if (op === "delete") await db.balanceCheck.deleteMany({where:{id:field(data,"check"),cardId:id}});
+    else await db.$transaction(tx => saveCheck(tx,data,today()));
+  } catch (e) { return explain(e); }
+  revalidatePath("/", "layout");
+  redirect("/records?" + new URLSearchParams({tab:"cards",...(bank && {bank}),balance:id,currency:field(data,"currency"),notice:op === "delete" ? "已删除这次核对" : "已保存余额"}));
 }

@@ -2,6 +2,7 @@
 export const AUDITED: Record<string, { label: string; title: string }> = {
   User: { label: "登录用户", title: "@.username" }, Entity: { label: "主体", title: "@.name" }, CompanyProfile: { label: "公司档案", title: "@.fullName" },
   Bank: { label: "银行", title: "@.name" }, Card: { label: "卡片与账户", title: "@.name" }, CardStatusLog: { label: "卡片状态记录", title: "(SELECT name FROM Card WHERE id = @.cardId)" },
+  BalanceCheck: { label: "余额核对", title: "@.date || ' ' || (SELECT name FROM Card WHERE id = @.cardId)" },
   Website: { label: "网站", title: "@.name" }, Account: { label: "网站账号", title: "@.identifier" }, Binding: { label: "账号绑卡", title: "(SELECT identifier FROM Account WHERE id = @.accountId)" }, Category: { label: "收支分类", title: "@.name" },
   Expense: { label: "收支明细", title: "@.date || ' ' || COALESCE((SELECT name FROM Website WHERE id = @.websiteId), @.counterparty)" }, Transfer: { label: "转账记录", title: "@.date || ' ' || @.type" }, EntityLoan: { label: "公司间往来", title: "@.date || ' ' || @.type" }, ImportBatch: { label: "流水导入", title: "@.fileName" },
   RecurringItem: { label: "周期事项", title: "@.title" }, RecurringLog: { label: "周期事项历史", title: "(SELECT title FROM RecurringItem WHERE id = @.recurringId)" }, ComplianceSkip: { label: "不适用的合规事项", title: "@.key" },
@@ -25,7 +26,7 @@ export const HISTORIES = new Set(["CardStatusLog", "RecurringLog", "LeaseLog", "
 export const CURRENCY_OF: Record<string, string> = {
   "Expense.originalAmount": "@.originalCurrency", "Expense.bookedAmount": "@.bookedCurrency", "Expense.fee": "@.bookedCurrency", "Transfer.fromAmount": "@.fromCurrency", "Transfer.toAmount": "@.toCurrency", "Transfer.fee": "@.fromCurrency",
   "Card.creditLimit": "@.termsCurrency", "Card.annualFee": "@.termsCurrency", "StoredFile.taxAmount": "@.taxCurrency", "BillLine.unitPrice": "(SELECT currency FROM Bill WHERE id = @.billId)",
-  "RecurringItem.amount": "@.currency", "Lease.amount": "@.currency", "Lease.deposit": "@.currency", "Domain.renewalPrice": "@.renewalCurrency", "LeaseLog.amount": "@.currency", "Contract.amount": "@.currency", "EntityLoan.amount": "@.currency",
+  "RecurringItem.amount": "@.currency", "Lease.amount": "@.currency", "Lease.deposit": "@.currency", "Domain.renewalPrice": "@.renewalCurrency", "LeaseLog.amount": "@.currency", "Contract.amount": "@.currency", "EntityLoan.amount": "@.currency", "BalanceCheck.amount": "@.currency",
 };
 /** Fields that name another record without a foreign key. */
 export const REFERS: Record<string, string> = { "Card.replacementId": "Card", "StoredFile.currentFileId": "StoredFile", "FilePeriod.attachmentId": "StoredFile" };

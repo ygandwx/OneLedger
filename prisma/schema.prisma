@@ -135,6 +135,21 @@ model Card {
   imports         ImportBatch[]
   recurringItems  RecurringItem[]
   whmcsGateways   WhmcsGateway[]
+  balanceChecks   BalanceCheck[]
+}
+
+/// What an account really held at the end of a day.
+model BalanceCheck {
+  id        String   @id @default(cuid())
+  cardId    String
+  card      Card     @relation(fields: [cardId], references: [id], onDelete: Restrict)
+  currency  String
+  date      String
+  amount    BigInt
+  notes     String   @default("")
+  createdAt DateTime @default(now())
+
+  @@unique([cardId, currency, date])
 }
 
 model CardStatusLog {

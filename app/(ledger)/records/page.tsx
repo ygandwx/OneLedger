@@ -18,7 +18,8 @@ import { formatMoney, fromMinor } from "@/lib/money";
 import { bankGroups, cardExpired, cardGroups, closedCardStatuses, existingTermsCurrency, hasCreditTerms, recordType, recordTypes, underBank, type RecordType } from "@/lib/records";
 import { accountName } from "@/lib/payment";
 import { describeReferences, recordReferences } from "@/lib/record-references";
-import { editRecord, saveRecord } from "./actions";
+import { balancesOf, owes } from "@/lib/balances";
+import { editRecord, saveBalance, saveRecord } from "./actions";
 import { AccountFields } from "./account-fields";
 import { CardFields } from "./card-fields";
 import { CardHandling } from "./card-handling";
@@ -107,15 +108,20 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
     const shown = cards.filter(x=>visible(x) && owned(x));
     const uses = (id:string) => bindings.filter(b=>b.cardId===id && !b.endDate).length;
     type Row = typeof cards[number];
+    const held = await balancesOf(shown.map(x=>x.id),today);
+    /** Where nothing was ever checked, the sum of the records is not yet the balance. */
+    const balance = (x:Row):[string,ReactNode] => [owes(x.type) ? "未还金额" : "余额",held.get(x.id)?.length ? <Link className="balances" href={href("cards",{balance:x.id})} scroll={false}>{held.get(x.id)!.map(h=>
+      <span key={h.currency}><strong>{formatMoney(owes(x.type) ? -h.amount : h.amount,h.currency)} {h.currency}</strong> <small>{h.last ? `${h.last.date} 核对过` : "按记录累计"}{h.waiting.count > 0 && `，${h.waiting.count} 笔待确认未计入`}</small></span>)}</Link> : null];
     /** One card or account: what it is called, whose it is, and below that only what has been filled in. */
     const item = (x:Row,facts:[string,ReactNode][],empty?:string) => {
-      const expired = cardExpired(x,today), paid = uses(x.id), shownFacts = facts.filter(([,value])=>value);
+      const expired = cardExpired(x,today), paid = uses(x.id), shownFacts = facts.filter(([,value])=>value), money = balance(x);
       return <li key={x.id}>
         <div className="account-head"><div><strong>{x.name}</strong>{x.type !== "银行账户" && <span className="muted">{x.type}</span>}{x.last4 && !x.accountNumber && <span className="muted">尾号 {x.last4}</span>}
           {(x.status !== "正常" || !expired) && <Badge>{x.status}</Badge>}{expired && <Badge>已过期</Badge>}</div>
-          <span className="row-actions">{(x.expiresOn || (underBank(x.type) && x.type !== "银行账户")) && !x.archived && !closedCardStatuses.includes(x.status) && <Link href={href("cards",{handle:x.id})} scroll={false}>续期或更换</Link>}{editLink("cards",x.id)}</span></div>
+          <span className="row-actions">{(x.expiresOn || (underBank(x.type) && x.type !== "银行账户")) && !x.archived && !closedCardStatuses.includes(x.status) && <Link href={href("cards",{handle:x.id})} scroll={false}>续期或更换</Link>}<Link href={href("cards",{balance:x.id})} scroll={false}>余额</Link>{editLink("cards",x.id)}</span></div>
         <p className="muted">{[x.entity.name,accountCurrencies(x).join("、"),paid && `用于 ${paid} 个网站账号扣款`].filter(Boolean).join(" · ")}</p>
         {x.status === "已更换" && x.replacement && <p className="muted">新卡 {cardLabel(x.replacement)}</p>}
+        {money[1] && <Facts items={[money]}/>}
         {shownFacts.length ? <Facts items={shownFacts}/> : empty && <p className="muted">{empty}</p>}</li>;
     };
     const number = (x:Row) => x.accountNumber && showNumber(x.type,x.accountNumber);
@@ -213,6 +219,7 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
           <Link className="btn secondary" href={listHref} scroll={false}>取消</Link></div>
       </form>}
     </Drawer>}
+    {tab === "cards" && param("balance") && !selected && <BalanceDrawer/>}
     {handle && !remove && card && <Drawer key={"handle"+card.id} title="续期、更换或销毁" description={recordName} closeHref={listHref}>
       {["已更换","已销毁"].includes(card.status) ? <p>这张卡已标为{card.status}。<Link href={href("cards",{edit:card.id})} scroll={false}>查看记录</Link></p>
         : <CardHandling id={card.id} name={card.name} expiresOn={card.expiresOn} today={today} cancelHref={listHref} finalRepayment={finalRepayment(card,today)}
@@ -284,4 +291,27 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
       </section>}
     </Drawer>}
   </>;
+
+  async function BalanceDrawer() {
+    const x = cards.find(c=>c.id===param("balance"));
+    if (!x) return <Drawer title="找不到这个账户" closeHref={listHref}><p>它可能已被删除，请返回列表核对。</p></Drawer>;
+    const held = (await balancesOf([x.id],today)).get(x.id)!, all = [...new Set([...accountCurrencies(x),...held.map(h=>h.currency)])];
+    const currency = all.find(c=>c===param("currency")) ?? held[0]?.currency ?? x.currency, now = held.find(h=>h.currency===currency), debt = owes(x.type), word = debt ? "未还金额" : "余额";
+    const show = (n:bigint) => formatMoney(debt ? -n : n,currency), signed = (n:bigint) => (n > 0n ? "+" : "") + formatMoney(n,currency);
+    return <Drawer key={"balance"+x.id+currency+now?.history.length} wide title={`${cardLabel(x)} ${word}`} description={x.entity.name} closeHref={listHref}>
+      {alert}
+      {all.length > 1 && <Tabs label="币种" links={all.map(c=>({href:href("cards",{balance:x.id,currency:c}),text:c,active:c===currency}))}/>}
+      <section><Facts items={[[`当前${word}`,<strong key="now">{show(now?.amount ?? 0n)} {currency}</strong>],["计算方式",now?.last ? `${now.last.date} 核对的 ${show(now.last.amount)}，加上之后的收支和转账` : "还没有核对过，从 0 开始累计所有收支和转账"],
+          ["待确认",now?.waiting.count ? `${now.waiting.count} 笔，合计 ${signed(now.waiting.amount)} ${currency}，确认后才计入` : ""]]}/></section>
+      <section><h3>核对{word}</h3><p className="muted">填写银行或平台显示的实际{word}，例如月结单的期末余额。之后从这个数继续计算，并显示与记录相差多少。</p>
+        <ActionForm action={saveBalance} submitLabel="保存" inline><input type="hidden" name="id" value={x.id}/><input type="hidden" name="currency" value={currency}/>{focus && <input type="hidden" name="bank" value={focus.id}/>}
+          <div className="grid"><label><span className="required">日期（当天结束时）</span><input type="date" name="date" required max={today} defaultValue={today}/></label>
+            <label><span className="required">实际{word}（{currency}）</span><input name="amount" required inputMode="decimal" autoComplete="off" placeholder="例如 1200.00"/></label>
+            <label>备注<input name="notes" maxLength={300} placeholder="例如 11 月月结单"/></label></div></ActionForm>
+        {now && now.history.length > 0 && <div style={{marginTop:14}}><DataTable compact headers={["日期",`实际${word}`,"按记录应为","相差","备注","操作"]} numeric={[1,2,3]} rows={now.history.map(h=>[h.date,show(h.amount),h.first ? "—" : show(h.recorded),h.first ? "起点" : h.difference === 0n ? "一致" : signed(h.difference),h.notes || "—",
+          <ActionForm key="delete" action={saveBalance} submitLabel="删除" inline quiet><input type="hidden" name="op" value="delete"/><input type="hidden" name="id" value={x.id}/><input type="hidden" name="check" value={h.id}/><input type="hidden" name="currency" value={currency}/>{focus && <input type="hidden" name="bank" value={focus.id}/>}</ActionForm>])}/></div>}</section>
+      <section><h3>{now?.last ? `${now.last.date} 之后的变动` : "全部变动"}</h3>
+        <DataTable headers={["日期","内容","变动",word]} numeric={[2,3]} empty="没有收支或转账。" rows={(now?.since ?? []).map(m=>[m.date,<Link key="open" href={m.href}>{m.what}</Link>,signed(m.amount),show(m.balance)])}/></section>
+    </Drawer>;
+  }
 }
