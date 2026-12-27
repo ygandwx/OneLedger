@@ -8,16 +8,17 @@ const TYPING = 400, DATE = 700;
 
 /**
  * Filters over a list that apply as soon as they change: a choice at once, typing after a short pause.
+ * While an input method is still choosing characters, such as pinyin, nothing is applied.
  * `derived` is for forms whose other fields follow from the choice, such as the dates of a report period; they are redrawn after each choice.
  */
 export function FilterForm({ children, className, derived }: { children: ReactNode; className?: string; derived?: boolean }) {
   const pathname = usePathname(), query = useSearchParams(), router = useRouter(), form = useRef<HTMLFormElement>(null);
   const [busy, start] = useTransition(), [version, setVersion] = useState(0), [problem, setProblem] = useState("");
-  const current = filterText(query), sent = useRef(current), timer = useRef<ReturnType<typeof setTimeout>>(undefined), focus = useRef<{ name: string; value: string } | null>(null), touched = useRef(false), drawn = useRef(children);
+  const current = filterText(query), sent = useRef(current), timer = useRef<ReturnType<typeof setTimeout>>(undefined), focus = useRef<{ name: string; value: string } | null>(null), touched = useRef(false), composing = useRef(false), drawn = useRef(children);
 
   function apply(field?: Field) {
     clearTimeout(timer.current);
-    if (!form.current) return;
+    if (!form.current || composing.current) return;
     const data = [...new FormData(form.current)].filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1] !== "");
     const wrong = rangeProblem(data);
     setProblem(wrong);
@@ -32,7 +33,7 @@ export function FilterForm({ children, className, derived }: { children: ReactNo
   }
   function change(event: FormEvent<HTMLFormElement>) {
     const field = event.target as Field;
-    if (!field.name || (event.nativeEvent as InputEvent).isComposing) return;
+    if (!field.name || composing.current || (event.nativeEvent as InputEvent).isComposing) return;
     if (derived && (field.name === "start" || field.name === "end")) { const period = form.current?.elements.namedItem("period"); if (period instanceof HTMLSelectElement) period.value = "自定义"; }
     clearTimeout(timer.current);
     touched.current = true;
@@ -64,7 +65,8 @@ export function FilterForm({ children, className, derived }: { children: ReactNo
   useEffect(() => () => clearTimeout(timer.current), []);
 
   return <form ref={form} className={className} data-filter aria-busy={busy || undefined} onChange={change} onSubmit={event => { event.preventDefault(); apply(); }}
-    onCompositionEnd={event => { const field = event.target as unknown as Field; clearTimeout(timer.current); timer.current = setTimeout(() => apply(field), TYPING); }}
+    onCompositionStart={() => { composing.current = true; touched.current = true; clearTimeout(timer.current); }}
+    onCompositionEnd={event => { composing.current = false; const field = event.target as unknown as Field; clearTimeout(timer.current); timer.current = setTimeout(() => apply(field), TYPING); }}
     onKeyDown={(event: KeyboardEvent) => { if (event.key === "Enter" && event.target instanceof HTMLInputElement && event.target.type !== "checkbox" && !event.nativeEvent.isComposing) { event.preventDefault(); apply(event.target); } }}>
     <Fragment key={version}>{children}</Fragment>{problem && <p className="filter-problem" role="status">{problem}</p>}</form>;
 }
