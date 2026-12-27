@@ -1,6 +1,6 @@
 import cron from "node-cron";
 import { runDaily } from "./reminders";
-import { backupDatabase } from "./backup";
+import { nightlyBackup } from "./offsite";
 import { syncRates } from "./rates";
 import { checkDomains } from "./domains";
 import { addDays, todayLocal } from "./calendar";
@@ -16,7 +16,7 @@ export function startJobs() {
     ["检查到期", process.env.REMINDER_CRON || "0 9 * * *", () => runDaily()],
     // Before the reminders, so that a renewal that has gone through is not announced.
     ["检查域名和证书", process.env.DOMAIN_CRON || "30 8 * * *", checkDomains],
-    ["备份账本", process.env.BACKUP_CRON || "30 3 * * *", backupDatabase],
+    ["备份账本", process.env.BACKUP_CRON || "30 3 * * *", nightlyBackup],
     ["更新汇率", process.env.FX_CRON || "15 9 * * *", updateRates],
   ];
   for (const [name, expression] of jobs) {

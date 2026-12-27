@@ -8,6 +8,8 @@ import { readTemplate } from "@/lib/notify-template-store"
 import { PageHead } from "@/components/page"
 import { TotpField } from "@/components/totp-field"
 import { readNotifications } from "./actions"
+import { offsiteProblem, readOffsite } from "@/lib/offsite"
+import { OffsiteForm } from "./offsite-form"
 import { TemplateForm } from "./template-form"
 import { MailForm } from "./mail-form"
 import { TelegramPanel } from "./telegram-panel"
@@ -47,6 +49,9 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   })
   const [bots, telegramWaiting, mailWaiting, template] = await Promise.all([nameBots(telegram.bots), waiting("Telegram"), waiting("邮件"), readTemplate()])
   const mailState = state(mail)
+  const offsite = await readOffsite()
+  const offsiteFields = { kind: offsite?.kind ?? "S3", endpoint: "", region: "", bucket: "", prefix: "", keyId: "", url: "", username: "", ...(offsite ? JSON.parse(offsite.config) : {}) }
+  const offsiteStatus = offsite?.lastAt ? `上次成功：${at.format(offsite.lastAt)}，${(Number(offsite.lastSize) / 1048576).toFixed(1)} MB` : offsite ? "还没有上传过" : ""
   const days = new Map<string, typeof notices>()
   for (const n of notices) {
     const day = addDays(n.dueDate, -n.daysBefore)
@@ -66,6 +71,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       bots={bots.map(bot => ({ id: bot.id, name: bot.name, username: bot.username, chat: bot.chat, chatId: bot.chatId, ...state(bot) }))}/>
     <MailForm mail={mailFields(mail)} enabled={mail.enabled} hasSecret={Boolean(mail.secret)} problem={mailState.problem} status={[mailState.status, mailWaiting].filter(Boolean).join(" · ")}/>
     <TemplateForm initial={template}/>
+    <OffsiteForm fields={offsiteFields} enabled={offsite?.enabled ?? false} saved={Boolean(offsite)} status={offsiteStatus} problem={offsiteProblem(offsite)}/>
     <section className="panel" id="password"><h2>修改密码</h2>
       <form action={changePassword}>
         <div className="grid">

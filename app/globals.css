@@ -343,3 +343,8 @@ dl.facts dd { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .raw-table table { border-collapse: collapse; font-size: 12px; }
 .raw-table th, .raw-table td { padding: 5px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; text-align: left; }
 .hints { padding-left: 18px; display: grid; gap: 4px; }
+
+/* Change log */
+.audit-changes { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; overflow-wrap: anywhere; }
+.audit-changes details { display: inline; }
+.audit-full { display: block; white-space: pre-wrap; padding: 8px 0; }

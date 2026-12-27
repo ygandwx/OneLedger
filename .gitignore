@@ -10,6 +10,7 @@ data/
 # Ledger data, exports and backups never belong in the repository.
 *.sqlite*
 *.tar.gz
+*.olb
 *.bundle
 uploads/
 backups/

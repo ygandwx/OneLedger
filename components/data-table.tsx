@@ -4,11 +4,11 @@ import { flexRender, getCoreRowModel, getPaginationRowModel, useReactTable, type
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
 
 /** `numeric` lists the columns holding amounts, which align right. */
-export function DataTable({ headers, rows, numeric = [], empty = "暂无记录" }: { headers: string[]; rows: ReactNode[][]; numeric?: number[]; empty?: string }) {
+export function DataTable({ headers, rows, numeric = [], empty = "暂无记录", pageSize = 20 }: { headers: string[]; rows: ReactNode[][]; numeric?: number[]; empty?: string; pageSize?: number }) {
   const columns = useMemo<ColumnDef<ReactNode[]>[]>(() => headers.map((header, i) => ({
     id: String(i), header, cell: ({row}) => row.original[i],
   })), [headers]);
-  const table = useReactTable({ data: rows, columns, getCoreRowModel: getCoreRowModel(), getPaginationRowModel: getPaginationRowModel(), initialState: { pagination: {pageSize: 20} } });
+  const table = useReactTable({ data: rows, columns, getCoreRowModel: getCoreRowModel(), getPaginationRowModel: getPaginationRowModel(), initialState: { pagination: {pageSize} } });
   const align = (id: string) => numeric.includes(Number(id)) ? "num" : undefined;
   return <><Table className="stack"><TableHeader>{table.getHeaderGroups().map(group => <TableRow key={group.id}>{group.headers.map(h => <TableHead key={h.id} className={align(h.column.id)}>{flexRender(h.column.columnDef.header,h.getContext())}</TableHead>)}</TableRow>)}</TableHeader>
     <TableBody>{table.getRowModel().rows.map(row => <TableRow key={row.id}>{row.getVisibleCells().map(cell => <TableCell key={cell.id} className={align(cell.column.id)} data-label={headers[Number(cell.column.id)]}><div>{flexRender(cell.column.columnDef.cell,cell.getContext())}</div></TableCell>)}</TableRow>)}
