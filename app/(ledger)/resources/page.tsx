@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ArchiveOrDelete, BusinessForm, Facts } from "@/components/business";
+import { ConfirmBusiness } from "@/components/delete-record";
 import { DataTable } from "@/components/data-table";
 import { Drawer } from "@/components/drawer";
 import { Notes } from "@/components/notes";
@@ -75,7 +76,7 @@ export default async function Resources({ searchParams }: { searchParams: Promis
         <label><span className="required">子网大小</span><select name="prefix" required defaultValue=""><option value="" disabled>请选择</option>{sizes.map(s => <option key={s.prefix} value={s.prefix}>/{s.prefix}，可拆 {s.room > 1000000n ? "超过 100 万" : s.room.toLocaleString("en")} 个</option>)}</select></label>
         <label>数量<input name="count" type="number" min={1} max={SPLIT_LIMIT} defaultValue={1}/></label></div>
         <p className="muted">从最前面的空闲地址开始拆，一次最多 {SPLIT_LIMIT} 个。数量留空则拆完剩余地址。要指定某一段，请用「添加资源」直接填写该地址段，会自动归到这里。</p></BusinessForm></section>}
-      {net && net.parts.length > 0 && <section><h3>合并子网</h3><p className="muted">撤销拆分，恢复为整段。下面的子网都退租后才能合并。有租用历史、合同或备注的子网会归档保留，其余直接移除。</p><BusinessForm kind="resource" op="merge" id={record.id} submitLabel="合并全部子网" inline/></section>}
+      {net && net.parts.length > 0 && <section><h3>合并子网</h3><p className="muted">撤销拆分，恢复为整段。下面的子网都退租后才能合并。有租用历史、合同，或改过名称、机房、备注等资料的子网会归档保留，其余直接移除。含有其他主体的地址段时不能合并。</p><ConfirmBusiness kind="resource" op="merge" id={record.id} label="合并全部子网" question={`合并「${record.name}」下的全部子网？没有历史和资料的子网会被移除。`}/></section>}
       <section><h3>租用历史</h3><DataTable headers={["用户", "开始", "释放", "状态"]} empty="还没有租出过。" rows={record.uses.map(u => [
         <Link key="lease" href={"/leases?open=" + u.leaseId}>{u.lease.customer.name}</Link>, u.startsOn, u.releasedOn ?? "—", <Badge key="state">{u.releasedOn ? "已释放" : "租用中"}</Badge>])}/></section>
       <section><h3>相关合同</h3><DataTable headers={["合同", "对方", "状态"]} empty="没有关联合同。" rows={record.contracts.map(c => [<Link key="contract" href={"/contracts?open=" + c.id}>{c.title}</Link>, c.otherName, <Badge key="state">{c.status}</Badge>])}/></section>

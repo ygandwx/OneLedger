@@ -87,14 +87,18 @@ export async function splitResource(tx: Tx, id: string, form: FormData) {
   return parts;
 }
 
-/** Undoes a split. Parts with a history or notes are archived, the rest are removed. */
+/** Undoes a split. Only parts that are exactly as a split makes them are removed; anything a person filled in is archived. */
 export async function mergeResource(tx: Tx, id: string) {
   const active = await tx.resource.findMany({ where: { type: "IP 地址", archived: false }, include: { uses: true, contracts: true } });
-  const parts = networkTree(active).within(id);
-  if (!parts.length) throw new InvalidRecord("这个地址段没有拆分，请刷新核对");
+  const tree = networkTree(active), parts = tree.within(id), block = active.find(r => r.id === id);
+  if (!block || !parts.length) throw new InvalidRecord("这个地址段没有拆分，请刷新核对");
+  // The tree goes by address alone, so it can hold blocks recorded under another subject.
+  const foreign = parts.filter(r => r.entityId !== block.entityId);
+  if (foreign.length) throw new InvalidRecord("其中有其他主体登记的地址段，不能合并：" + foreign.slice(0, 5).map(r => r.name).join("、") + (foreign.length > 5 ? ` 等 ${foreign.length} 个` : "") + "。请先核对它们的所属主体");
   const rented = parts.filter(r => r.uses.some(u => !u.releasedOn));
   if (rented.length) throw new InvalidRecord("还有租用中的子网，退租后才能合并：" + rented.slice(0, 5).map(r => r.name).join("、") + (rented.length > 5 ? ` 等 ${rented.length} 个` : ""));
-  const kept = parts.filter(r => r.uses.length || r.contracts.length || r.notes).map(r => r.id);
+  const untouched = (r: Resource) => { const above = tree.parent.get(r.id)!; return r.name === r.address && !r.notes && !r.spec && (["asn", "location", "supplier"] as const).every(key => r[key] === above[key]); };
+  const kept = parts.filter(r => r.uses.length || r.contracts.length || !untouched(r)).map(r => r.id);
   await tx.resource.updateMany({ where: { id: { in: kept } }, data: { archived: true } });
   await tx.resource.deleteMany({ where: { id: { in: parts.map(r => r.id).filter(part => !kept.includes(part)) } } });
   return { merged: parts.length, archived: kept.length };

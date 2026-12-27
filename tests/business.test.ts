@@ -155,6 +155,18 @@ test("地址段拆成子网分别出租，退租后可合并回整段", async ()
   await assert.rejects(db.$transaction(tx => lib.saveResource(tx, "", form({ type: "IP 地址", entityId: "co", address: "2001:0db8:0::/32" }))), /已有相同/)
 })
 
+test("合并不会动其他主体的地址段，也不删除手动填写过的子网", async () => {
+  const merge = (id: string) => db.$transaction(tx => lib.mergeResource(tx, id))
+  const ip = (id: string, address: string, extra = {}) => resource(id, { type: "IP 地址", address, name: address, location: "香港", ...extra })
+  await ip("m", "10.9.0.0/24"); await ip("m1", "10.9.0.0/26"); await ip("m2", "10.9.0.64/26", { name: "客户专用" }); await ip("m3", "10.9.0.128/26", { location: "东京" })
+  await ip("theirs", "10.9.0.0/28", { entityId: "co2" })
+  await assert.rejects(merge("m"), /其他主体.*10\.9\.0\.0\/28/)
+  assert.equal(await db.resource.count({ where: { id: { in: ["m1", "m2", "m3", "theirs"] }, archived: false } }), 4)
+  await db.resource.update({ where: { id: "theirs" }, data: { address: "10.10.0.0/28" } })
+  assert.deepEqual(await merge("m"), { merged: 3, archived: 2 })
+  assert.deepEqual((await db.resource.findMany({ where: { id: { in: ["m1", "m2", "m3", "theirs"] } }, orderBy: { id: "asc" } })).map(r => [r.id, r.archived]), [["m2", true], ["m3", true], ["theirs", false]])
+})
+
 test("到期未续费先每天提醒，过了保留天数自动退租并释放资源；留空则不自动退租", async () => {
   await resource("late"); await resource("kept")
   const late = await lease({ startsOn: "2026-11-21", expiresOn: "2026-12-20", graceDays: "4" }, ["late"])
