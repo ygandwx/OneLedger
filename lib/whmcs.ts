@@ -266,7 +266,8 @@ async function fetchFees(site: WhmcsSite) {
   const gateway = await db.whmcsGateway.findFirst({ where: { siteId: site.id, feeFrom: "Stripe", cardId: { not: null } }, orderBy: { module: "asc" } }), card = gateway?.cardId ? (await receivingAccounts()).find(c => c.id === gateway.cardId) : null;
   if (!card) return;
   const months = new Map<string, FeeLine[]>();
-  for (const line of await listFees(site.stripeKey, site.startOn)) { const key = new Date(line.created * 1000).toISOString().slice(0, 7) + " " + line.currency.toUpperCase(); months.set(key, [...months.get(key) ?? [], line]); }
+  // Whole months, wherever in a month the reading of invoices begins, so that an entry always stands for the same lines.
+  for (const line of await listFees(site.stripeKey, site.startOn.slice(0, 8) + "01")) { const key = new Date(line.created * 1000).toISOString().slice(0, 7) + " " + line.currency.toUpperCase(); months.set(key, [...months.get(key) ?? [], line]); }
   const category = await db.category.findFirst({ where: { id: "cat-fees" } }) ?? await db.category.findFirstOrThrow({ where: { kind: "支出" } });
   for (const [key, unsorted] of [...months].sort(([a], [b]) => a.localeCompare(b))) {
     const [month, currency] = key.split(" "), lines = unsorted.sort((a, b) => a.created - b.created || a.id.localeCompare(b.id)), bookedCurrency = accountCurrency(card, currency), where = { siteId_month_currency: { siteId: site.id, month, currency } };

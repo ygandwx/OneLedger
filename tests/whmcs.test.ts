@@ -405,9 +405,15 @@ test("以 Stripe 实收的币种、金额和扣费入账", async () => {
     // Removed and added again, the site finds its entry, though more was charged in between.
     await db.stripeFee.deleteMany(); stripe.fee("txn_g1", "2026-12-05", 25); await lib.syncSite(site)
     assert.deepEqual((await spent()).map(e => e.originalAmount), [575n])
+    // Reading from the middle of a month changes nothing about its entry, for a site added again as well.
+    const from = (startOn: string) => db.whmcsSite.update({ where: { id: site }, data: { startOn } })
+    await from("2026-12-04"); await lib.syncSite(site); await db.stripeFee.deleteMany(); await lib.syncSite(site)
+    stripe.fee("txn_g3", "2026-12-06", 25); await lib.syncSite(site)
+    assert.deepEqual((await spent()).map(e => e.originalAmount), [600n])
+    await from("2026-12-01")
     // A note or date of one's own stays while the amount goes on.
     await db.expense.update({ where: { id: costs[0].id }, data: { notes: "自己的备注", date: "2026-12-31" } }); stripe.fee("txn_g2", "2026-12-06", 25); await lib.syncSite(site)
-    assert.deepEqual((await spent()).map(e => [e.originalAmount, e.notes, e.date]), [[600n, "自己的备注", "2026-12-31"]])
+    assert.deepEqual((await spent()).map(e => [e.originalAmount, e.notes, e.date]), [[625n, "自己的备注", "2026-12-31"]])
     // Changed or removed by hand, it stays that way.
     await db.expense.update({ where: { id: costs[0].id }, data: { originalAmount: 999n } }); stripe.fee("txn_f5", "2026-12-06", 50); await lib.syncSite(site)
     assert.deepEqual((await spent()).map(e => e.originalAmount), [999n])
