@@ -51,6 +51,7 @@ model Entity {
   leases          Lease[]
   contracts       Contract[]
   domains         Domain[]
+  bills           Bill[]
   complianceSkips ComplianceSkip[]
 }
 
@@ -435,6 +436,7 @@ model Customer {
   createdAt DateTime   @default(now())
   leases    Lease[]
   contracts Contract[]
+  bills     Bill[]
 }
 
 // A server, a block of addresses or anything else a subject lets. Whether it is free follows from its uses.
@@ -481,6 +483,7 @@ model Lease {
   createdAt    DateTime      @default(now())
   uses         ResourceUse[]
   logs         LeaseLog[]
+  bills        Bill[]
 
   @@index([status, expiresOn])
 }
@@ -544,6 +547,8 @@ model Contract {
   endedOn      String?
   endReason    String       @default("")
   notes        String       @default("")
+  body         String       @default("")
+  language     String       @default("zh")
   archived     Boolean      @default(false)
   createdAt    DateTime     @default(now())
   resources    Resource[]
@@ -622,4 +627,64 @@ model AbuseReport {
   createdAt  DateTime @default(now())
 
   @@index([resourceId, receivedOn])
+}
+
+// Sent to a customer to ask for payment. Marking one paid never records income. Both sides are kept as printed.
+model Bill {
+  id           String     @id @default(cuid())
+  number       String
+  type         String     @default("账单")
+  language     String     @default("zh")
+  entityId     String
+  entity       Entity     @relation(fields: [entityId], references: [id], onDelete: Restrict)
+  customerId   String
+  customer     Customer   @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  leaseId      String?
+  lease        Lease?     @relation(fields: [leaseId], references: [id], onDelete: Restrict)
+  issuedOn     String
+  dueOn        String?
+  currency     String
+  ourName      String
+  ourNumber    String     @default("")
+  ourAddress   String     @default("")
+  ourContact   String     @default("")
+  otherName    String
+  otherNumber  String     @default("")
+  otherAddress String     @default("")
+  otherContact String     @default("")
+  payTo        String     @default("")
+  taxName      String     @default("")
+  taxRate      String     @default("0")
+  notes        String     @default("")
+  reminderDays String     @default("3,1")
+  status       String     @default("未付")
+  closedOn     String?
+  closeNote    String     @default("")
+  createdAt    DateTime   @default(now())
+  lines        BillLine[]
+
+  @@unique([entityId, number])
+  @@index([status, dueOn])
+  @@index([leaseId])
+}
+
+// quantity is a decimal number as typed; amounts follow from it and are not stored.
+model BillLine {
+  id          String @id @default(cuid())
+  billId      String
+  bill        Bill   @relation(fields: [billId], references: [id], onDelete: Cascade)
+  position    Int
+  description String
+  quantity    String
+  unitPrice   BigInt
+
+  @@unique([billId, position])
+}
+
+model ContractTemplate {
+  id        String   @id @default(cuid())
+  name      String
+  language  String   @default("zh")
+  body      String
+  createdAt DateTime @default(now())
 }
