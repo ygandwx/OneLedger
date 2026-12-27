@@ -57,7 +57,7 @@ export async function ExpenseScreen({ id, copy, preview = "", kind: requested }:
   };
   return <><p><Link href="/expenses">返回收支明细</Link></p>
     <PageHead title={(id ? "编辑" : copy ? "复制上一条" : "记") + kind} />
-    {(!entities.length || !cards.length || (!income && !websites.length)) && <p className="notice">首次录入前，请先添加<Link href="/records?tab=entities">主体</Link>{!income && <>、<Link href="/records?tab=accounts">网站</Link></>}和<Link href="/records?tab=cards">支付账户</Link>。</p>}
+    {(!entities.length || !cards.length) && <p className="notice">首次录入前，请先添加<Link href="/records?tab=entities">主体</Link>和<Link href="/records?tab=cards">支付账户</Link>。</p>}
     <ExpenseEditor kind={kind} id={id ?? null} initial={initial} options={options} preserveCurrencies={Boolean(source)} generated={Boolean(id && source?.recurringId)} />
     {attachments}
   </>;

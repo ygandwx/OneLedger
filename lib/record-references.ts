@@ -32,7 +32,7 @@ export async function recordReferences(db: Prisma.TransactionClient, tab: Record
       });
       return { 公司档案: Number(Boolean(profile && !isBareProfile(profile, name))), 支付账户: _count.cards, 账号: _count.accounts,
         收付款记录: _count.paidExpenses, 归属记录: _count.ownedExpenses, 周期事项: _count.recurringItems, 文件: _count.files,
-        资源: _count.resources, 租用服务: _count.leases, 合同: _count.contracts, 域名: _count.domains, 账单: _count.bills };
+        资源: _count.resources, 租用服务: _count.leases, 合同: _count.contracts, 域名: _count.domains, 账单: _count.bills, 往来记录: _count.loansGiven + _count.loansTaken };
     }
     case "websites": {
       const { _count } = await db.website.findUniqueOrThrow({ where, select: { _count: true } });
@@ -52,7 +52,7 @@ export async function recordReferences(db: Prisma.TransactionClient, tab: Record
         where: { itemId: id, itemType: { in: ["信用卡还款","年费","卡片到期"] } },
       });
       const expenses = await db.expense.count({ where: { OR: [{ cardId: id }, { walletId: id }] } });
-      return { 扣款绑定: _count.bindings, 收支: expenses, 转账: _count.transfersOut + _count.transfersIn, 周期事项: _count.recurringItems,
+      return { 扣款绑定: _count.bindings, 收支: expenses, 转账: _count.transfersOut + _count.transfersIn, 周期事项: _count.recurringItems, 导入的流水: _count.imports,
         状态记录: _count.logs, 替换关系: _count.replacedCards + Number(Boolean(replacementId)), 提醒: notices };
     }
     case "bindings": {

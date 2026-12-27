@@ -43,9 +43,9 @@ async function readExpense(form: FormData) {
   }
   if (originalAmount < 0n || bookedAmount < 0n || fee < 0n) throw new Error("金额和手续费不能为负，退款请使用收支列表中的退款按钮");
   if (status === "已入账" && entryNet({ kind, bookedAmount, fee }) <= 0n) throw new Error(income ? "扣除手续费后的到账金额必须大于零" : "已入账支出的总额必须大于零");
-  if (field("counterparty").length > 200) throw new Error("付款方名称最多 200 个字符");
+  if (field("counterparty").length > 200) throw new Error((income ? "付款方" : "收款方") + "名称最多 200 个字符");
   return {
-    kind, counterparty: income ? field("counterparty") : "", date, originalCurrency, bookedCurrency, originalAmount, bookedAmount, fee, rateOverride, status, invoiceStatus,
+    kind, counterparty: field("counterparty"), date, originalCurrency, bookedCurrency, originalAmount, bookedAmount, fee, rateOverride, status, invoiceStatus,
     accountId: field("accountId") || null, websiteId: field("websiteId") || null, cardId: field("cardId") || null, walletId: field("walletId") || null,
     payerId: field("payerId"), ownerId: field("ownerId"), categoryId: field("categoryId"), recurringId: (!income && field("recurringId")) || null,
     orderNumber: field("orderNumber"), notes: field("notes"), settled: form.get("settled") === "on",
@@ -85,7 +85,7 @@ export async function saveExpense(id: string | null, _: string, form: FormData) 
       if (category?.kind !== data.kind) throw new Error("请选择" + data.kind + "分类");
       if (!payer || !owner || (payer.archived && payer.id !== current?.payerId) || (owner.archived && owner.id !== current?.ownerId)) throw new Error("请选择有效的" + (income ? "收款" : "付款") + "和归属主体");
       if (data.accountId && (!account || account.websiteId !== data.websiteId || (account.archived && account.id !== current?.accountId))) throw new Error("账号与网站不匹配或已归档");
-      if (!website && (data.websiteId || (!income && !current?.recurringId))) throw new Error("请选择网站");
+      if (!website && (data.websiteId || (!income && !current?.recurringId && !data.counterparty))) throw new Error("请选择网站，或填写收款方");
       if (data.walletId && !wallet) throw new Error("所选支付渠道不存在");
       const invalidPayment = paymentError(card, wallet, Boolean(current && !current.walletId && current.cardId === data.cardId));
       if (invalidPayment) throw new Error(invalidPayment);

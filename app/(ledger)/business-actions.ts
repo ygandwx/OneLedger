@@ -10,10 +10,11 @@ import { draftContract, saveContractBody, saveTemplate, signContract } from "@/l
 import { db } from "@/lib/db";
 import { reviewFilings } from "@/lib/compliance";
 import { checkDomain, closeDomain, saveDomain } from "@/lib/domains";
+import { saveLoan, settleAdvances, sortTransfer } from "@/lib/intercompany";
 import { InvalidRecord } from "@/lib/invalid-record";
 import { checkNetwork, saveAbuse } from "@/lib/network-check";
 
-const pages = { customer: "/customers", resource: "/resources", lease: "/leases", contract: "/contracts", domain: "/domains", abuse: "/resources", compliance: "/compliance", bill: "/bills", template: "/contracts/templates" } as const;
+const pages = { customer: "/customers", resource: "/resources", lease: "/leases", contract: "/contracts", domain: "/domains", abuse: "/resources", compliance: "/compliance", bill: "/bills", template: "/contracts/templates", loan: "/intercompany" } as const;
 type Kind = keyof typeof pages;
 
 /** Every form of the business pages. Returns the problem to show beside the form, or goes back to the list with the record open. */
@@ -35,6 +36,13 @@ export async function submitBusiness(_previous: string, form: FormData): Promise
         else if (op === "paid" || op === "void") { await setBillStatus(tx, id, op === "paid" ? "已付" : "已作废", value("on") || today, value("note").slice(0, 200), today); notice = op === "paid" ? "已标为已付。到账的钱请在「收支明细」另行登记" : "账单已作废"; }
         else if (op === "reopen") { await setBillStatus(tx, id, "未付", "", "", today); notice = "已改回未付"; }
         else if (op === "delete") { await deleteBill(tx, id); notice = "已删除这份账单"; open = ""; }
+        else throw new InvalidRecord("无效操作");
+      } else if (kind === "loan") {
+        open = value("pair");
+        if (op === "save") { await saveLoan(tx, id, form, today); notice = id ? "往来记录已更新" : "已记录往来"; }
+        else if (op === "settle") notice = `已将 ${await settleAdvances(tx, form.getAll("expenseIds").map(String))} 笔标为已结清`;
+        else if (op === "sort") { await sortTransfer(tx, id, value("purpose")); notice = "已归类"; }
+        else if (op === "delete") { await tx.entityLoan.delete({ where: { id } }); notice = "已删除这条往来记录"; }
         else throw new InvalidRecord("无效操作");
       } else if (kind === "template") {
         if (op === "save") { await saveTemplate(tx, id, form); notice = "模板已保存"; }

@@ -52,6 +52,8 @@ model Entity {
   contracts       Contract[]
   domains         Domain[]
   bills           Bill[]
+  loansGiven      EntityLoan[]        @relation("LoanFrom")
+  loansTaken      EntityLoan[]        @relation("LoanTo")
   complianceSkips ComplianceSkip[]
 }
 
@@ -117,6 +119,7 @@ model Card {
   walletExpenses  Expense[]       @relation("Wallet")
   transfersOut    Transfer[]      @relation("TransferFrom")
   transfersIn     Transfer[]      @relation("TransferTo")
+  imports         ImportBatch[]
   recurringItems  RecurringItem[]
 }
 
@@ -222,6 +225,7 @@ model Expense {
   deleted          Boolean        @default(false)
   createdAt        DateTime       @default(now())
   files            StoredFile[]
+  importRow        ImportRow?
 
   @@unique([recurringId, occurrenceDate])
   @@index([date, deleted, status])
@@ -242,6 +246,7 @@ model Transfer {
   toCurrency   String
   fee          BigInt   @default(0)
   reference    String   @default("")
+  purpose      String   @default("")
   notes        String   @default("")
   deleted      Boolean  @default(false)
   createdAt    DateTime @default(now())
@@ -687,4 +692,58 @@ model ContractTemplate {
   language  String   @default("zh")
   body      String
   createdAt DateTime @default(now())
+}
+
+// A statement under review. table holds the file's cells as JSON until every row has been dealt with.
+model ImportBatch {
+  id        String      @id @default(cuid())
+  cardId    String
+  card      Card        @relation(fields: [cardId], references: [id], onDelete: Restrict)
+  fileName  String
+  digest    String
+  table     String      @default("")
+  settings  String      @default("{}")
+  createdAt DateTime    @default(now())
+  rows      ImportRow[]
+
+  @@unique([cardId, digest])
+}
+
+model ImportRow {
+  id           String      @id @default(cuid())
+  batchId      String
+  batch        ImportBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  position     Int
+  date         String
+  kind         String
+  amount       BigInt
+  currency     String
+  counterparty String      @default("")
+  description  String      @default("")
+  orderNumber  String      @default("")
+  method       String      @default("")
+  note         String      @default("")
+  state        String      @default("待处理")
+  expenseId    String?     @unique
+  expense      Expense?    @relation(fields: [expenseId], references: [id], onDelete: SetNull)
+
+  @@unique([batchId, position])
+  @@index([batchId, state])
+}
+
+// toId owes fromId this amount. A repayment is recorded the other way round.
+model EntityLoan {
+  id        String   @id @default(cuid())
+  date      String
+  type      String
+  fromId    String
+  from      Entity   @relation("LoanFrom", fields: [fromId], references: [id], onDelete: Restrict)
+  toId      String
+  to        Entity   @relation("LoanTo", fields: [toId], references: [id], onDelete: Restrict)
+  amount    BigInt
+  currency  String
+  notes     String   @default("")
+  createdAt DateTime @default(now())
+
+  @@index([fromId, toId])
 }
