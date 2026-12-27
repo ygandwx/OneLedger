@@ -3,7 +3,7 @@ import { Prisma } from "@prisma/client";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/auth";
-import { archiveBusiness, deleteBusiness, deleteLease, endContract, endLease, renewLease, resumeLease, saveContract, saveCustomer, saveLease, saveResource } from "@/lib/business";
+import { archiveBusiness, deleteBusiness, deleteLease, endContract, endLease, mergeResource, renewLease, resumeLease, saveContract, saveCustomer, saveLease, saveResource, splitResource } from "@/lib/business";
 import { todayLocal } from "@/lib/calendar";
 import { db } from "@/lib/db";
 import { InvalidRecord } from "@/lib/invalid-record";
@@ -29,6 +29,8 @@ export async function submitBusiness(_previous: string, form: FormData): Promise
         await endLease(tx, id, value("on"), value("reason").slice(0, 200), today); notice = "已退租，资源已释放";
       } else if (op === "renew" && kind === "lease") notice = "已续费至 " + await renewLease(tx, id, form, today);
       else if (op === "resume" && kind === "lease") { await resumeLease(tx, id, form, today); notice = "已恢复租用"; }
+      else if (op === "split" && kind === "resource") { const parts = await splitResource(tx, id, form); notice = `已拆出 ${parts.length} 个子网：${parts[0]}` + (parts.length > 1 ? ` 至 ${parts.at(-1)}` : ""); }
+      else if (op === "merge" && kind === "resource") { const { merged, archived } = await mergeResource(tx, id); notice = `已合并 ${merged} 个子网` + (archived ? `，其中 ${archived} 个有历史或备注，已归档保留` : ""); }
       else if (op === "end" && kind === "contract") { await endContract(tx, id, value("on"), value("reason").slice(0, 200), today); notice = "合同已终止"; }
       else if (op === "reopen" && kind === "contract") { await tx.contract.update({ where: { id }, data: { status: "有效", endedOn: null, endReason: "" } }); notice = "合同已恢复为有效"; }
       else if ((op === "archive" || op === "restore") && kind !== "lease") {

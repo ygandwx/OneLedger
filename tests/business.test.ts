@@ -7,7 +7,7 @@ import { join } from "node:path"
 import type { PrismaClient } from "@prisma/client"
 import { leaseState, periodEnd } from "../lib/business-terms"
 import { isBareProfile, readState } from "../lib/jurisdictions"
-import { addressCount, networksOverlap, readNetwork } from "../lib/network"
+import { addressCount, blockText, countSubnets, freeBlocks, networksOverlap, networkTree, nextSubnets, readBlock, readNetwork, sizeText, totalSize } from "../lib/network"
 
 const root = mkdtempSync(join(tmpdir(), "oneledger-business-"))
 process.env.DATA_DIR = root
@@ -56,6 +56,25 @@ test("IP 地址段的格式、重叠和数量", () => {
   assert.ok(networksOverlap("2001:db8::/32", "2001:db8:1::/48"))
   assert.ok(!networksOverlap("::/0", "1.2.3.4"))
   assert.equal(addressCount("203.0.113.0/29"), 8)
+})
+
+test("IPv6 写法统一，剩余地址和下一个子网推算正确", () => {
+  assert.equal(readNetwork("2001:0DB8:0000:0000:0000:0000:0000:0001"), "2001:db8::1")
+  assert.equal(readNetwork("2001:db8:0:1:0:0:0:0/64"), "2001:db8:0:1::/64")
+  assert.equal(readNetwork("::/0"), "::/0"); assert.equal(readNetwork("1:0:2:3:4:5:6:7"), "1:0:2:3:4:5:6:7")
+  assert.equal(readNetwork("203.0.113.8/32"), "203.0.113.8")
+  const free = freeBlocks("203.0.113.0/24", ["203.0.113.0/26", "203.0.113.128/28"])
+  assert.deepEqual(free.map(blockText), ["203.0.113.64/26", "203.0.113.144/28", "203.0.113.160/27", "203.0.113.192/26"])
+  assert.equal(countSubnets(free, 26), 2n); assert.equal(countSubnets(free, 25), 0n); assert.equal(totalSize(free), 176n)
+  assert.deepEqual(nextSubnets(free, 27, 3), ["203.0.113.64/27", "203.0.113.96/27", "203.0.113.160/27"])
+  const wide = freeBlocks("2001:db8::/32", ["2001:db8::/48"])
+  assert.equal(countSubnets(wide, 48), 65535n)
+  assert.deepEqual(nextSubnets(wide, 48, 2), ["2001:db8:1::/48", "2001:db8:2::/48"])
+  assert.equal(sizeText(totalSize(wide), 6), "65,535 个 /48"); assert.equal(sizeText(totalSize([readBlock("2001:db8::/64")!]), 6), "1 个 /64")
+  assert.deepEqual(freeBlocks("203.0.113.0/31", ["203.0.113.0", "203.0.113.1"]), [])
+  const ip = (id: string, address: string) => ({ id, type: "IP 地址", address })
+  const tree = networkTree([ip("d", "10.0.0.0/26"), ip("a", "10.0.0.0/8"), ip("c", "10.0.0.0/24"), ip("e", "10.0.1.0/24"), ip("x", "::/0")])
+  assert.deepEqual([tree.parent.get("d")?.id, tree.children("a").map(r => r.id), tree.within("a").length, tree.parent.has("x")], ["c", ["c", "e"], 3, false])
 })
 
 test("租期按开始日推算，月末不漂移", () => {
@@ -109,6 +128,31 @@ test("重叠的 IP 地址段不能同时出租", async () => {
   await assert.rejects(lease({}, ["net", "part"]), /重叠/)
   await lease({}, ["part"])
   await assert.rejects(lease({}, ["net"]), /重叠/)
+})
+
+test("地址段拆成子网分别出租，退租后可合并回整段", async () => {
+  const split = (id: string, prefix: string, count = "") => db.$transaction(tx => lib.splitResource(tx, id, form({ prefix, count })))
+  const merge = (id: string) => db.$transaction(tx => lib.mergeResource(tx, id))
+  await resource("v4", { type: "IP 地址", address: "192.0.2.0/24", asn: "AS1", location: "香港" }); await resource("v6", { type: "IP 地址", address: "2001:db8::/32" })
+  assert.deepEqual(await split("v4", "26", "2"), ["192.0.2.0/26", "192.0.2.64/26"])
+  assert.deepEqual(await split("v4", "25", "1"), ["192.0.2.128/25"])
+  await assert.rejects(split("v4", "26", "1"), /没有完整/)
+  await assert.rejects(split("s1", "26", "1"), /IP 地址段/)
+  assert.equal((await split("v6", "48", "3")).at(-1), "2001:db8:2::/48")
+  await assert.rejects(split("v6", "48"), /65,533/); await assert.rejects(split("v6", "48", "257"), /256/); await assert.rejects(split("v6", "32", "1"), /子网大小/)
+  const part = await db.resource.findFirstOrThrow({ where: { address: "192.0.2.64/26" } })
+  assert.deepEqual([part.entityId, part.asn, part.location, part.name], ["co", "AS1", "香港", "192.0.2.64/26"])
+  await assert.rejects(lease({}, ["v4"]), /已拆分/)
+  const rented = await lease({}, [part.id])
+  await assert.rejects(split(part.id, "27"), /整段租用中/)
+  await assert.rejects(merge("v4"), /192.0.2.64\/26/)
+  await db.$transaction(tx => lib.endLease(tx, rented.id, TODAY, "", TODAY))
+  // A subnet can itself be split; merging takes in every level and keeps what has a history.
+  assert.equal((await split(part.id, "28")).length, 4)
+  assert.deepEqual(await merge("v4"), { merged: 7, archived: 1 })
+  assert.equal((await db.resource.findUniqueOrThrow({ where: { id: part.id } })).archived, true)
+  await lease({}, ["v4"])
+  await assert.rejects(db.$transaction(tx => lib.saveResource(tx, "", form({ type: "IP 地址", entityId: "co", address: "2001:0db8:0::/32" }))), /已有相同/)
 })
 
 test("到期未续费先每天提醒，过了保留天数自动退租并释放资源；留空则不自动退租", async () => {

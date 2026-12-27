@@ -3,7 +3,7 @@ import { CYCLES, periodEnd, RESOURCE_TYPES } from "./business-terms";
 import { addDays, validDate } from "./calendar";
 import { InvalidRecord } from "./invalid-record";
 import { isCurrency, toMinor } from "./money";
-import { networksOverlap, readNetwork } from "./network";
+import { countSubnets, freeBlocks, networksOverlap, networkTree, nextSubnets, readBlock, readNetwork, subnetPrefixes } from "./network";
 import { settleNotices } from "./notices";
 
 type Tx = Prisma.TransactionClient;
@@ -54,10 +54,50 @@ export async function saveResource(tx: Tx, id: string, form: FormData) {
     name: readField(form, "name", 100), location: readField(form, "location"), spec: network ? "" : readField(form, "spec", 500), supplier: readField(form, "supplier"), notes: readField(form, "notes", 20000) };
   if (!data.name) data.name = network ? data.address : "";
   if (!data.name) throw new InvalidRecord("请填写资源名称");
-  if (network && await tx.resource.count({ where: { type, address: data.address, archived: false, id: { not: id } } })) throw new InvalidRecord("已有相同的 IP 地址或地址段：" + data.address);
+  if (network) await checkUnique(tx, id, data.address);
   const saved = id ? await tx.resource.update({ where: { id }, data }) : await tx.resource.create({ data });
   if (id && await tx.resourceUse.count({ where: { resourceId: id, releasedOn: null } })) await checkOverlap(tx, [saved]);
   return saved;
+}
+
+async function checkUnique(tx: Tx, id: string, address: string) {
+  const others = await tx.resource.findMany({ where: { type: "IP 地址", archived: false, id: { not: id } } });
+  // Older records may spell the same address another way.
+  if (others.some(r => readBlock(r.address) && readNetwork(r.address) === readNetwork(address))) throw new InvalidRecord("已有相同的 IP 地址或地址段：" + address);
+}
+
+export const SPLIT_LIMIT = 256;
+
+/** Records parts of an address block as resources of their own, taking the first free ones of the wanted size. */
+export async function splitResource(tx: Tx, id: string, form: FormData) {
+  const block = await tx.resource.findUniqueOrThrow({ where: { id } });
+  if (block.type !== "IP 地址" || block.archived) throw new InvalidRecord("只有使用中的 IP 地址段可以拆分");
+  const rented = await tx.resource.findMany({ where: { type: "IP 地址", uses: { some: { releasedOn: null } } } }), size = readBlock(block.address)!.prefix;
+  if (rented.some(r => networksOverlap(r.address, block.address) && readBlock(r.address)!.prefix <= size)) throw new InvalidRecord("这个地址段正在整段租用中，请先办理退租再拆分");
+  const prefix = Number(readField(form, "prefix")), wanted = readField(form, "count");
+  if (!subnetPrefixes(block.address).includes(prefix)) throw new InvalidRecord("请选择子网大小");
+  if (wanted && (!/^\d{1,3}$/.test(wanted) || Number(wanted) < 1 || Number(wanted) > SPLIT_LIMIT)) throw new InvalidRecord(`一次可拆出 1 至 ${SPLIT_LIMIT} 个子网`);
+  const active = await tx.resource.findMany({ where: { type: "IP 地址", archived: false } });
+  const free = freeBlocks(block.address, networkTree(active).children(id).map(r => r.address)), room = countSubnets(free, prefix);
+  if (!room) throw new InvalidRecord(`剩余地址里已没有完整的 /${prefix}，请选择更小的子网`);
+  if (wanted ? BigInt(wanted) > room : room > SPLIT_LIMIT) throw new InvalidRecord(wanted ? `剩余地址只够拆出 ${room} 个 /${prefix}` : `剩余地址可拆出 ${room.toLocaleString("en")} 个 /${prefix}，一次最多 ${SPLIT_LIMIT} 个，请填写数量`);
+  const parts = nextSubnets(free, prefix, wanted ? Number(wanted) : Number(room));
+  const { entityId, type, asn, location, supplier } = block;
+  await tx.resource.createMany({ data: parts.map(address => ({ entityId, type, asn, location, supplier, address, name: address })) });
+  return parts;
+}
+
+/** Undoes a split. Parts with a history or notes are archived, the rest are removed. */
+export async function mergeResource(tx: Tx, id: string) {
+  const active = await tx.resource.findMany({ where: { type: "IP 地址", archived: false }, include: { uses: true, contracts: true } });
+  const parts = networkTree(active).within(id);
+  if (!parts.length) throw new InvalidRecord("这个地址段没有拆分，请刷新核对");
+  const rented = parts.filter(r => r.uses.some(u => !u.releasedOn));
+  if (rented.length) throw new InvalidRecord("还有租用中的子网，退租后才能合并：" + rented.slice(0, 5).map(r => r.name).join("、") + (rented.length > 5 ? ` 等 ${rented.length} 个` : ""));
+  const kept = parts.filter(r => r.uses.length || r.contracts.length || r.notes).map(r => r.id);
+  await tx.resource.updateMany({ where: { id: { in: kept } }, data: { archived: true } });
+  await tx.resource.deleteMany({ where: { id: { in: parts.map(r => r.id).filter(part => !kept.includes(part)) } } });
+  return { merged: parts.length, archived: kept.length };
 }
 
 /** Address blocks may be recorded whole and in parts, but the same address must not be let twice. */
@@ -78,6 +118,11 @@ async function take(tx: Tx, leaseId: string, entityId: string, ids: string[], st
   const busy = chosen.filter(r => r.uses.length);
   if (busy.length) throw new InvalidRecord("已在租用中：" + busy.map(r => r.name).join("、"));
   await checkOverlap(tx, chosen);
+  if (chosen.some(r => r.type === "IP 地址")) {
+    const tree = networkTree(await tx.resource.findMany({ where: { type: "IP 地址", archived: false } }));
+    const split = chosen.find(r => tree.children(r.id).length);
+    if (split) throw new InvalidRecord(`${split.name} 已拆分，请选择其中的子网。要整段出租，请先合并子网`);
+  }
   await tx.resourceUse.createMany({ data: ids.map(resourceId => ({ leaseId, resourceId, startsOn })) });
   return chosen.map(r => r.name).join("、");
 }
@@ -227,7 +272,7 @@ export async function archiveBusiness(tx: Tx, kind: "customer" | "resource" | "c
   } else if (kind === "resource") {
     if (archived && await tx.resourceUse.count({ where: { resourceId: id, releasedOn: null } })) throw new InvalidRecord("该资源正在租用中，请先办理退租");
     const resource = await tx.resource.update({ where: { id }, data: { archived } });
-    if (!archived && resource.type === "IP 地址" && await tx.resource.count({ where: { type: resource.type, address: resource.address, archived: false, id: { not: id } } })) throw new InvalidRecord("已有相同的 IP 地址或地址段：" + resource.address);
+    if (!archived && resource.type === "IP 地址") await checkUnique(tx, id, resource.address);
   } else {
     await tx.contract.update({ where: { id }, data: { archived } });
     if (archived) await settleNotices(tx, CONTRACT_NOTICE, id);
