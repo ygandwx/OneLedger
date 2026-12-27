@@ -99,7 +99,7 @@ export default async function Bills({ searchParams }: { searchParams: Promise<Qu
       <section>{plan ? <h3>设置</h3> : <p className="muted">到时自动生成账单并通知您。只用来催款和对账，不会记录收入，也不会给租用服务续费。</p>}{!buyers.length && <p className="notice">还没有用户，请先<Link href="/customers?edit=new">添加用户</Link>。</p>}
         {plan && <p className="muted">修改只影响之后生成的账单，已生成的不变。</p>}
         <BusinessForm kind="plan" op="save" id={plan?.id} submitLabel={plan ? "保存修改" : "保存循环账单"} cancelHref={at()}><BillFields initial={start} entities={subjects} customers={buyers} numbers={{}} fixed schedule={schedule} contracts={options} accounts={payAccounts}/></BusinessForm></section>
-      {plan && <section><h3>停止或删除</h3>{plan.status === RUNNING ? <ConfirmBusiness kind="plan" op="stop" id={plan.id} label="停止循环" question="停止后不再生成新账单，之后仍可恢复。要停止吗？"/> : <><p className="muted">{plan.status === ENDED ? "已过结束日期，或合同、用户、主体已停用。要继续时，请修改上面的结束日期或关联的合同并保存。" : "恢复后从今天之后的付款日继续，中间错过的不补。"}</p><BusinessForm kind="plan" op="resume" id={plan.id} submitLabel="恢复循环" inline/></>}<DeleteRecord kind="plan" id={plan.id} name="这份循环账单"/></section>}
+      {plan && <section><h3>停止或删除</h3>{plan.status === RUNNING ? <ConfirmBusiness kind="plan" op="stop" id={plan.id} label="停止循环" question="停止后不再生成新账单，之后仍可恢复。要停止吗？"/> : <><p className="muted">{plan.status === ENDED ? "已过结束日期，或合同、用户、主体已停用。续签时更新合同到期日，会自动继续；也可以修改上面的结束日期或关联的合同并保存。" : "恢复后从今天之后的付款日继续，中间错过的不补。"}</p>{plan.status !== ENDED && <BusinessForm kind="plan" op="resume" id={plan.id} submitLabel="恢复循环" inline/>}</>}<DeleteRecord kind="plan" id={plan.id} name="这份循环账单"/></section>}
     </Drawer>;
   }
 }

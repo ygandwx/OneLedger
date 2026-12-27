@@ -402,6 +402,12 @@ test("以 Stripe 实收的币种、金额和扣费入账", async () => {
     assert.match(costs[0].notes, /共 2 次：Radar。/)
     stripe.fee("txn_f4", "2026-12-05", 50); await lib.syncSite(site); await lib.syncSite(site); costs = await spent()
     assert.deepEqual(costs.map(e => [e.date, e.originalAmount]), [["2026-12-05", 550n]])
+    // Removed and added again, the site finds its entry, though more was charged in between.
+    await db.stripeFee.deleteMany(); stripe.fee("txn_g1", "2026-12-05", 25); await lib.syncSite(site)
+    assert.deepEqual((await spent()).map(e => e.originalAmount), [575n])
+    // A note or date of one's own stays while the amount goes on.
+    await db.expense.update({ where: { id: costs[0].id }, data: { notes: "自己的备注", date: "2026-12-31" } }); stripe.fee("txn_g2", "2026-12-06", 25); await lib.syncSite(site)
+    assert.deepEqual((await spent()).map(e => [e.originalAmount, e.notes, e.date]), [[600n, "自己的备注", "2026-12-31"]])
     // Changed or removed by hand, it stays that way.
     await db.expense.update({ where: { id: costs[0].id }, data: { originalAmount: 999n } }); stripe.fee("txn_f5", "2026-12-06", 50); await lib.syncSite(site)
     assert.deepEqual((await spent()).map(e => e.originalAmount), [999n])

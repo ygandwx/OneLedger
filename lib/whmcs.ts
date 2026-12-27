@@ -268,26 +268,32 @@ async function fetchFees(site: WhmcsSite) {
   const months = new Map<string, FeeLine[]>();
   for (const line of await listFees(site.stripeKey, site.startOn)) { const key = new Date(line.created * 1000).toISOString().slice(0, 7) + " " + line.currency.toUpperCase(); months.set(key, [...months.get(key) ?? [], line]); }
   const category = await db.category.findFirst({ where: { id: "cat-fees" } }) ?? await db.category.findFirstOrThrow({ where: { kind: "支出" } });
-  for (const [key, lines] of [...months].sort(([a], [b]) => a.localeCompare(b))) {
-    const [month, currency] = key.split(" "), sum = -lines.reduce((all, l) => all + l.amount, 0), first = lines.reduce((a, b) => b.created < a.created || (b.created === a.created && b.id < a.id) ? b : a);
-    if (sum <= 0 || !isCurrency(currency)) continue;
-    const amount = plainAmount(sum, currency), day = new Date(Math.max(...lines.map(l => l.created)) * 1000).toISOString().slice(0, 10), bookedCurrency = accountCurrency(card, currency), where = { siteId_month_currency: { siteId: site.id, month, currency } };
-    if ((await db.stripeFee.findUnique({ where }))?.amount === amount) continue;
-    const rate = (await ratesFor([{ date: day, from: currency, to: bookedCurrency }])).get(rateKey({ date: day, from: currency, to: bookedCurrency })) ?? (currency === bookedCurrency ? "1" : null);
-    if (!rate) throw new InvalidRecord(`缺少 ${day} ${currency} 兑 ${bookedCurrency} 的汇率，${month} 的 Stripe 平台费没有记录`);
-    const originalAmount = toMinor(amount, currency), sums = { date: day, originalAmount, bookedAmount: convertMinor(originalAmount, currency, bookedCurrency, rate), notes: `Stripe ${month} 另外收取的费用，共 ${lines.length} 次：${[...new Set(lines.map(l => (l.description ?? "").replace(/\s*\(.*$/, "") || "未注明"))].join("、").slice(0, 300)}。失败的交易也会收取` };
+  for (const [key, unsorted] of [...months].sort(([a], [b]) => a.localeCompare(b))) {
+    const [month, currency] = key.split(" "), lines = unsorted.sort((a, b) => a.created - b.created || a.id.localeCompare(b.id)), bookedCurrency = accountCurrency(card, currency), where = { siteId_month_currency: { siteId: site.id, month, currency } };
+    if (!isCurrency(currency)) continue;
+    const costOf = (some: FeeLine[]) => plainAmount(-some.reduce((all, l) => all + l.amount, 0), currency), amount = costOf(lines);
+    if (Number(amount) <= 0 || (await db.stripeFee.findUnique({ where }))?.amount === amount) continue;
+    /** What the entry says with these lines in it. */
+    const entryFor = async (some: FeeLine[]) => {
+      const date = new Date(some.at(-1)!.created * 1000).toISOString().slice(0, 10), wanted = { date, from: currency, to: bookedCurrency }, rate = currency === bookedCurrency ? "1" : (await ratesFor([wanted])).get(rateKey(wanted));
+      if (!rate) throw new InvalidRecord(`缺少 ${date} ${currency} 兑 ${bookedCurrency} 的汇率，${month} 的 Stripe 平台费没有记录`);
+      const originalAmount = toMinor(costOf(some), currency);
+      return { date, originalAmount, bookedAmount: convertMinor(originalAmount, currency, bookedCurrency, rate), notes: `Stripe ${month} 另外收取的费用，共 ${some.length} 次：${[...new Set(some.map(l => (l.description ?? "").replace(/\s*\(.*$/, "") || "未注明"))].join("、").slice(0, 300)}。失败的交易也会收取` };
+    };
+    const now = await entryFor(lines), known = await db.stripeFee.findUnique({ where, include: { expense: true } });
+    // A site that was removed and added again finds its entries by the first line of the month.
+    const entry = known ? known.expense : await db.expense.findFirst({ where: { orderNumber: lines[0].id, ownerId: site.entityId, kind: "支出", refundOfId: null } });
+    let changes: Partial<typeof now> | null = null;
+    if (entry && !entry.deleted && entry.originalCurrency === currency && entry.bookedCurrency === bookedCurrency) {
+      // It was written with the first so many lines. What someone has changed since stays, and an amount changed by hand is not touched at all.
+      const count = lines.findLastIndex((_, i) => toMinor(costOf(lines.slice(0, i + 1)), currency) === entry.originalAmount) + 1, before = count ? await entryFor(lines.slice(0, count)) : null;
+      if (before && before.bookedAmount === entry.bookedAmount && (!known || toMinor(known.amount, currency) === entry.originalAmount))
+        changes = { originalAmount: now.originalAmount, bookedAmount: now.bookedAmount, ...(entry.date === before.date && { date: now.date }), ...(entry.notes === before.notes && { notes: now.notes }) };
+    }
     await db.$transaction(async tx => {
-      const known = await tx.stripeFee.findUnique({ where, include: { expense: true } });
-      // A site that was removed and added again finds its entries by the first line of the month.
-      const entry = known ? known.expense : await tx.expense.findFirst({ where: { orderNumber: first.id, ownerId: site.entityId, kind: "支出", refundOfId: null } });
-      if (!known && !entry) {
-        const made = await tx.expense.create({ data: { ...sums, kind: "支出", cardId: card.id, walletId: isWallet(card.type) ? card.id : null, payerId: card.entityId, ownerId: site.entityId, categoryId: category.id, originalCurrency: currency, bookedCurrency, counterparty: "Stripe", orderNumber: first.id, status: "已入账", invoiceStatus: "未取得" } });
-        await tx.stripeFee.create({ data: { siteId: site.id, month, currency, amount, expenseId: made.id } });
-        return;
-      }
-      // Only what still stands as it was written here.
-      if (known && entry && !entry.deleted && entry.originalCurrency === currency && entry.bookedCurrency === bookedCurrency && entry.originalAmount === toMinor(known.amount, currency)) await tx.expense.update({ where: { id: entry.id }, data: sums });
-      await tx.stripeFee.upsert({ where, create: { siteId: site.id, month, currency, amount, expenseId: entry?.id ?? null }, update: { amount } });
+      const made = known || entry ? null : await tx.expense.create({ data: { ...now, kind: "支出", cardId: card.id, walletId: isWallet(card.type) ? card.id : null, payerId: card.entityId, ownerId: site.entityId, categoryId: category.id, originalCurrency: currency, bookedCurrency, counterparty: "Stripe", orderNumber: lines[0].id, status: "已入账", invoiceStatus: "未取得" } });
+      if (changes) await tx.expense.updateMany({ where: { id: entry!.id, deleted: false, originalAmount: entry!.originalAmount }, data: changes });
+      await tx.stripeFee.upsert({ where, create: { siteId: site.id, month, currency, amount, expenseId: made?.id ?? entry?.id ?? null }, update: { amount } });
     });
   }
 }

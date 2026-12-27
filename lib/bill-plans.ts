@@ -6,7 +6,7 @@ import { addDays, dateInMonth, validDate } from "./calendar";
 import { InvalidRecord } from "./invalid-record";
 
 type Tx = Prisma.TransactionClient;
-export const PLAN_NOTICE = "循环账单已生成", RUNNING = "进行中", STOPPED = "已停止", ENDED = "已结束";
+export const PLAN_NOTICE = "循环账单已生成", PLAN_END_NOTICE = "循环账单已结束", RUNNING = "进行中", STOPPED = "已停止", ENDED = "已结束";
 /** What every bill of a plan says. Prices are in the smallest unit, as text. */
 export type PlanDraft = { type: typeof BILL_TYPES[number]; language: string; currency: string; taxRate: string; taxName: string; ourName: string; ourNumber: string; ourAddress: string; ourContact: string; otherName: string; otherNumber: string; otherAddress: string; otherContact: string; payTo: string; notes: string; reminderDays: string; lines: { description: string; quantity: string; unitPrice: string }[] };
 export const readDraft = (plan: { draft: string }) => JSON.parse(plan.draft) as PlanDraft;
@@ -35,21 +35,27 @@ export async function savePlan(tx: Tx, id: string, form: FormData, today: string
   const draft = JSON.stringify({ ...said, lines: lines.map(l => ({ ...l, unitPrice: String(l.unitPrice) })) } satisfies Omit<PlanDraft, "type"> & { type: string });
   const data = { entityId, customerId, contractId, payDay, cycleMonths, nextDue, leadDays, endDate, draft, ...(old?.status === ENDED && { status: RUNNING }) };
   const plan = old ? await tx.billPlan.update({ where: { id }, data }) : await tx.billPlan.create({ data });
-  return { plan, issued: await issueBills(tx, today, plan.id) };
+  return { plan, issued: (await issueBills(tx, today, { id: plan.id })).issued };
 }
 
 type Running = BillPlan & { contract: Contract | null; customer: { archived: boolean }; entity: { archived: boolean } };
 /** The last day a payment may fall on. Without one of its own, a plan goes as far as its contract. */
 export const lastDay = (plan: { endDate: string | null; contract: { expiresOn: string | null } | null }) => plan.endDate ?? plan.contract?.expiresOn ?? null;
-const over = (plan: Running, due: string) => { const last = lastDay(plan); return plan.customer.archived || plan.entity.archived || (plan.contract !== null && plan.contract.status !== "有效") || Boolean(last && due > last); };
+const halted = (plan: Running) => plan.customer.archived || plan.entity.archived || (plan.contract !== null && plan.contract.status !== "有效");
+const over = (plan: Running, due: string) => { const last = lastDay(plan); return halted(plan) || Boolean(last && due > last); };
 
-/** Writes the bills whose time has come, those missed while the program was off included. Never touches income. */
-export async function issueBills(tx: Tx, today: string, only?: string) {
-  const plans = await tx.billPlan.findMany({ where: { status: RUNNING, ...(only && { id: only }) }, include: { contract: true, customer: { select: { archived: true } }, entity: { select: { archived: true, name: true } } }, orderBy: { nextDue: "asc" } });
-  const issued: { id: string; number: string; dueOn: string; otherName: string; entity: string }[] = [];
+/**
+ * Writes the bills whose time has come, those missed while the program was off included. Never touches income.
+ * A plan that has ended goes on by itself once its contract runs longer.
+ */
+export async function issueBills(tx: Tx, today: string, only: Prisma.BillPlanWhereInput = {}) {
+  const plans = await tx.billPlan.findMany({ where: { AND: [{ status: { in: [RUNNING, ENDED] } }, only] }, include: { contract: true, customer: { select: { archived: true } }, entity: { select: { archived: true, name: true } } }, orderBy: { nextDue: "asc" } });
+  const issued: { id: string; number: string; dueOn: string; otherName: string; entity: string }[] = [], ended: { id: string; otherName: string; entity: string }[] = [];
   for (const plan of plans) {
     const { lines, ...said } = readDraft(plan);
     let due = plan.nextDue;
+    // What falls due while the contract or customer is out of use is not billed later either.
+    if (halted(plan)) while (due < today) due = following(due, plan);
     while (!over(plan, due) && addDays(due, -plan.leadDays) <= today) {
       if (!await tx.bill.count({ where: { planId: plan.id, planDue: due } })) {
         const issuedOn = due < today ? due : today, year = issuedOn.slice(0, 4), fill = (text: string) => fillMonths(text, due, said.language);
@@ -61,9 +67,10 @@ export async function issueBills(tx: Tx, today: string, only?: string) {
       due = following(due, plan);
     }
     const status = over(plan, due) ? ENDED : RUNNING;
-    if (due !== plan.nextDue || status !== RUNNING) await tx.billPlan.update({ where: { id: plan.id }, data: { nextDue: due, status } });
+    if (status === ENDED && plan.status === RUNNING) ended.push({ id: plan.id, otherName: said.otherName, entity: plan.entity.name });
+    if (due !== plan.nextDue || status !== plan.status) await tx.billPlan.update({ where: { id: plan.id }, data: { nextDue: due, status } });
   }
-  return issued;
+  return { issued, ended };
 }
 
 export async function stopPlan(tx: Tx, id: string) {
@@ -78,5 +85,5 @@ export async function resumePlan(tx: Tx, id: string, today: string) {
   while (nextDue < today) nextDue = following(nextDue, plan);
   if (over(plan, nextDue)) throw new InvalidRecord("已过结束日期，或合同、用户、主体已停用。请先修改结束日期或关联的合同");
   await tx.billPlan.update({ where: { id }, data: { nextDue, status: RUNNING } });
-  return issueBills(tx, today, id);
+  return (await issueBills(tx, today, { id })).issued;
 }

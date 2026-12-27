@@ -127,7 +127,7 @@ test("循环账单按约定的付款日生成，不重复也不补停用期间�
   await db.customer.create({ data: { id: "big", name: "大客户" } }); await db.entity.create({ data: { id: "p", type: "公司", name: "丙" } })
   await db.contract.create({ data: { id: "k", title: "服务合同", entityId: "p", customerId: "big", ourName: "丙", otherName: "大客户", expiresOn: "2027-04-15" } })
   const fields = { type: "账单", language: "zh", entityId: "p", customerId: "big", currency: "USD", ourName: "丙", otherName: "大客户", taxRate: "0", notes: "{上月}用量", lines: JSON.stringify([{ description: "机柜 {年月}", quantity: "2", unitPrice: "10" }]), payDay: "31", cycleMonths: "1", month: "2027-01", leadDays: "10", endDate: "", contractId: "" }
-  const save = (values: Record<string, string> = {}, id = "", today = TODAY) => db.$transaction(tx => lib.savePlan(tx, id, form({ ...fields, ...values }), today)), run = (today: string) => db.$transaction(tx => lib.issueBills(tx, today))
+  const save = (values: Record<string, string> = {}, id = "", today = TODAY) => db.$transaction(tx => lib.savePlan(tx, id, form({ ...fields, ...values }), today)), run = async (today: string) => (await db.$transaction(tx => lib.issueBills(tx, today))).issued
   for (const [bad, why] of [[{ payDay: "32" }, /付款日/], [{ cycleMonths: "0" }, /周期/], [{ leadDays: "61" }, /提前/], [{ month: "2026-13" }, /月份/], [{ month: "2026-11" }, /已经过去/], [{ endDate: "2027-01-01" }, /结束日期/], [{ lines: "[]" }, /至少填写一项/], [{ entityId: "a", contractId: "k" }, /合同/]] as const) await assert.rejects(save(bad), why)
   const { plan, issued } = await save()
   assert.deepEqual([issued.length, plan.nextDue], [0, "2027-01-31"])
@@ -147,10 +147,19 @@ test("循环账单按约定的付款日生成，不重复也不补停用期间�
   assert.deepEqual((await run("2027-06-01")).map(b => b.dueOn), ["2027-03-10", "2027-04-10"])
   assert.equal((await db.billPlan.findUniqueOrThrow({ where: { id: under.id } })).status, "已结束")
   await assert.rejects(db.$transaction(tx => lib.resumePlan(tx, under.id, "2027-06-01")), /已过结束日期/)
+  // Renewed, it goes on where it left off.
+  await db.contract.update({ where: { id: "k" }, data: { expiresOn: "2027-06-15" } })
+  assert.deepEqual((await run("2027-06-01")).map(b => b.dueOn), ["2027-05-10", "2027-06-10"])
+  // What falls due while the contract is ended is not billed once it is open again.
+  await db.contract.update({ where: { id: "k" }, data: { expiresOn: "2028-04-15", status: "已终止" } }); await run("2027-08-20")
+  await db.contract.update({ where: { id: "k" }, data: { status: "有效" } }); assert.deepEqual((await run("2027-08-20")).map(b => b.dueOn), [])
+  assert.deepEqual(await db.billPlan.findUniqueOrThrow({ where: { id: under.id }, select: { status: true, nextDue: true } }), { status: "进行中", nextDue: "2027-09-10" })
+  await db.contract.update({ where: { id: "k" }, data: { expiresOn: "2027-08-31" } })
+  assert.deepEqual((await db.$transaction(tx => lib.issueBills(tx, "2027-08-20"))).ended.map(e => e.id), [under.id]); assert.deepEqual((await db.$transaction(tx => lib.issueBills(tx, "2027-08-21"))).ended, [])
   await save({ contractId: "k", payDay: "10", month: "2027-07", endDate: "2027-08-10" }, under.id, "2027-06-01")
   // With a later end it goes on by itself.
   assert.equal((await db.billPlan.findUniqueOrThrow({ where: { id: under.id } })).status, "进行中"); await db.contract.update({ where: { id: "k" }, data: { status: "已终止" } })
   assert.equal((await run("2027-07-01")).length, 0)
   assert.equal(lib.fillMonths("{年月} / {上月}", "2027-01-10", "en"), "January 2027 / December 2026")
-  await db.billPlan.delete({ where: { id: plan.id } }); assert.equal(await db.bill.count({ where: { entityId: "p" } }), 5)
+  await db.billPlan.delete({ where: { id: plan.id } }); assert.equal(await db.bill.count({ where: { entityId: "p" } }), 7)
 })

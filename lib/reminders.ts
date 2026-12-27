@@ -2,7 +2,7 @@ import type { Prisma } from "@prisma/client"
 import { db } from "@/lib/db"
 import { accountCurrency } from "@/lib/account-currencies"
 import { RELEASE_NOTICE, endUnrenewed } from "@/lib/business"
-import { issueBills, PLAN_NOTICE } from "@/lib/bill-plans"
+import { issueBills, PLAN_END_NOTICE, PLAN_NOTICE } from "@/lib/bill-plans"
 import { todayLocal } from "@/lib/calendar"
 import { siteProblem, WHMCS_NOTICE } from "@/lib/whmcs"
 import { OFFSITE_NOTICE, offsiteProblem } from "@/lib/offsite"
@@ -87,10 +87,12 @@ async function processDaily(today: string) {
   await db.$transaction(async tx => {
     const released = await endUnrenewed(tx, today)
     // First, so that a new bill is already among what is due.
-    const issued = await issueBills(tx, today)
+    const { issued, ended } = await issueBills(tx, today)
     const events = await dueEvents(today, 365, true, tx)
     for (const bill of issued) events.push({ kind: PLAN_NOTICE, id: bill.id, date: today, daysBefore: 0, entity: bill.entity, href: "/bills?open=" + bill.id,
       title: `${bill.otherName} · 账单 ${bill.number} 已生成，请发给客户，付款日 ${bill.dueOn}` })
+    for (const plan of ended) events.push({ kind: PLAN_END_NOTICE, id: plan.id, date: today, daysBefore: 0, entity: plan.entity, href: "/bills?view=plans&plan=" + plan.id,
+      title: `${plan.otherName} · 循环账单到期结束，不再生成新账单。续签时更新合同到期日，会自动继续` })
     for (const lease of released) events.push({ kind: RELEASE_NOTICE, id: lease.id, date: today, daysBefore: 0, entity: lease.entity, href: "/leases?open=" + lease.id,
       title: `${lease.title} · 到期未续费，已自动退租` })
     const problem = offsiteProblem(await tx.offsiteBackup.findUnique({ where: { id: 1 } }))

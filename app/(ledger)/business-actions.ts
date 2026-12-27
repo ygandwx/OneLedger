@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/auth";
 import { archiveBusiness, deleteBusiness, deleteLease, endContract, endLease, mergeResource, renewLease, renewLeases, resumeLease, saveContract, saveCustomer, saveLease, saveResource, splitResource } from "@/lib/business";
 import { deleteBill, saveBill, setBillStatus } from "@/lib/bills";
-import { resumePlan, savePlan, stopPlan } from "@/lib/bill-plans";
+import { issueBills, resumePlan, savePlan, stopPlan } from "@/lib/bill-plans";
 import { todayLocal } from "@/lib/calendar";
 import { draftContract, saveContractBody, saveTemplate, signContract } from "@/lib/contracts-draft";
 import { db } from "@/lib/db";
@@ -75,6 +75,8 @@ export async function submitBusiness(_previous: string, form: FormData): Promise
           : kind === "lease" ? await saveLease(tx, id, form, today) : await saveContract(tx, id, form);
         open = saved.id;
         if (!id) notice = kind === "lease" ? "已登记租用" : "已添加";
+        // A renewed contract may set its bills going again.
+        if (id && kind === "contract") { const { issued } = await issueBills(tx, today, { contractId: id }); if (issued.length) notice += `，并生成账单 ${issued.map(b => b.number).join("、")}`; }
       } else if (op === "end" && kind === "lease") {
         await endLease(tx, id, value("on"), value("reason").slice(0, 200), today); notice = "已退租，资源已释放";
       } else if (op === "renew" && kind === "lease") notice = "已续费至 " + await renewLease(tx, id, form, today);
