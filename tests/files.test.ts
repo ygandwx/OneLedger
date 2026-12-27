@@ -73,9 +73,16 @@ test("备份期间的删除会等备份完成，备份内仍有该文件", async
   const { db, backupDatabase, deleteArchivedFile } = await modules()
   const file = await upload("备份中")
   await db.storedFile.update({ where: { id: file.id }, data: { archived: true } })
-  const [archive, result] = await Promise.all([backupDatabase(), new Promise(r => setTimeout(r, 5)).then(() => deleteArchivedFile(file.id))])
+  const backups = join(root, "backups")
+  // The database copy appears once the backup holds the lock; a fixed delay loses that race on a busy machine.
+  const started = () => existsSync(backups) && readdirSync(backups).some(name => name.startsWith(".building-") && existsSync(join(backups, name, "ledger.db")))
+  let finished = false
+  const backup = backupDatabase().finally(() => { finished = true })
+  while (!started() && !finished) await new Promise(r => setImmediate(r))
+  assert.ok(!finished, "备份应仍在进行")
+  const [archive, result] = await Promise.all([backup, deleteArchivedFile(file.id)])
   assert.equal(result, "deleted")
   assert.ok(!readdirSync(join(root, "uploads")).includes(file.path))
-  const list = execFileSync("tar", ["-tzf", join(root, "backups", archive)]).toString()
+  const list = execFileSync("tar", ["-tzf", join(backups, archive)]).toString()
   assert.ok(list.includes("uploads/" + file.path))
 })
