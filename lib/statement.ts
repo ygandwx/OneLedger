@@ -85,13 +85,13 @@ function readDirection(text: string): "支出" | "收入" | "不计收支" | "" 
 }
 
 export type StatementRow = { position: number; date: string; kind: "支出" | "收入"; amount: bigint; currency: string; counterparty: string; description: string; orderNumber: string; method: string; note: string; state: "待处理" | "已忽略" };
-export type Reading = { rows: StatementRow[]; unreadable: number; unsureDates: boolean };
+export type Reading = { rows: StatementRow[]; unreadable: number; shortened: number; unsureDates: boolean };
 
 export function readStatement(table: string[][], settings: Settings): Reading {
   const { header, columns } = settings, body = table.slice(header + 1), cell = (row: string[], key: Column) => columns[key] === undefined ? "" : row[columns[key]!] ?? "";
   const dates = dateOrderOf(body.map(row => cell(row, "date"))), order = settings.dateOrder || dates.order;
   const rows: StatementRow[] = [];
-  let unreadable = 0;
+  let unreadable = 0, shortened = 0;
   body.forEach((row, index) => {
     const date = readDay(cell(row, "date"), order), named = cell(row, "currency"), currency = named ? readCurrency(named) : settings.currency, unit = currency || "USD";
     const out = readAmount(cell(row, "out"), unit), into = readAmount(cell(row, "in"), unit), single = readAmount(cell(row, "amount"), unit);
@@ -103,9 +103,12 @@ export function readStatement(table: string[][], settings: Settings): Reading {
     }
     const kind = direction === "支出" || direction === "收入" ? direction : signed < 0n ? "支出" : "收入", status = cell(row, "status"), text = [cell(row, "counterparty"), cell(row, "description"), status].join(" ");
     const note = !currency ? `币种 ${named.slice(0, 20)} 不支持` : signed === 0n ? "金额为零" : direction === "不计收支" ? "不计收支" : /关闭|失败|已撤销|退回|cancell?ed|failed|declined|reverted|pending/i.test(status) && !/退款/.test(status) ? status.slice(0, 40) : "";
+    // Such a number may stand for several payments, so it says nothing about which one this is.
+    const number = cell(row, "order"), lost = /^\d(\.\d+)?E\+\d{2,}$/i.test(number);
+    if (lost) shortened++;
     const refund = !note && (/退款|refund/i.test(text)) ? "退款" : "";
     rows.push({ position: header + 1 + index, date, kind, amount: signed < 0n ? -signed : signed, currency: unit, counterparty: cell(row, "counterparty").replace(/^[/-]+$/, "").slice(0, 200),
-      description: cell(row, "description").replace(/^[/-]+$/, ""), orderNumber: cell(row, "order").replace(/^\/$/, "").slice(0, 200), method: cell(row, "method").replace(/^\/$/, "").slice(0, 100), note: note || refund, state: note ? "已忽略" : "待处理" });
+      description: cell(row, "description").replace(/^[/-]+$/, ""), orderNumber: lost ? "" : number.replace(/^\/$/, "").slice(0, 200), method: cell(row, "method").replace(/^\/$/, "").slice(0, 100), note: note || refund, state: note ? "已忽略" : "待处理" });
   });
-  return { rows, unreadable, unsureDates: dates.unsure && !settings.dateOrder };
+  return { rows, unreadable, shortened, unsureDates: dates.unsure && !settings.dateOrder };
 }

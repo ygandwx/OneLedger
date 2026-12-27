@@ -1,6 +1,5 @@
-import { headerText } from "./statement";
+import { headerText, readDay } from "./statement";
 import { TABLE_FIELDS, TABLE_KINDS, type TableKind } from "./table-fields";
-import { EXAMPLE_ROW } from "./table-file";
 
 /** What the example row of each template shows. All of it is made up. */
 const EXAMPLES: Record<TableKind, Record<string, string>> = {
@@ -15,6 +14,20 @@ const EXAMPLES: Record<TableKind, Record<string, string>> = {
 const TITLES: Record<string, string> = { "server address": "管理 IP", "server ips": "IP", "network address": "IP 地址", "network address6": "IPv6 网段", "company arinInfo": "ARIN 申请人" };
 const STATEMENT = [["交易日期", "2026-12-01"], ["收支方向", "支出"], ["金额", "100.00"], ["币种", "HKD"], ["对方名称", "示例商户"], ["摘要", "服务器月费"], ["流水号", "T0001"]];
 
+const EXAMPLE_ROW = "模板示例";
+/** Excel writes some values its own way: 100.00 as 100, 2026-12-01 as 2026/12/1, +852… without the plus or as 8.52E+10. */
+const sameValue = (a: string, b: string) => {
+  if (a === b) return true;
+  const [x, y] = [a, b].map(t => t ? Number(t) : NaN), day = /^\d{4}-\d{2}-\d{2}$/.test(b);
+  return day ? [readDay(a, "dmy"), readDay(a, "mdy")].includes(b) : Math.abs(x - y) <= Math.abs(y) * (/e\+/i.test(a) ? 0.01 : 0);
+};
+/** The row of a template that only shows how to fill it in. Once anything in it has been changed it is someone's own. */
+export function isExampleRow(row: string[]) {
+  if (!row.some(cell => cell.startsWith(EXAMPLE_ROW))) return false;
+  const own = row.filter(cell => cell && !cell.startsWith(EXAMPLE_ROW));
+  return [STATEMENT.map(c => c[1]), ...Object.values(EXAMPLES).map(e => Object.values(e))].some(values => own.every(cell => values.some(value => sameValue(cell, value))));
+}
+
 export type TemplateKind = "statement" | TableKind;
 export const isTemplate = (kind: string): kind is TemplateKind => kind === "statement" || Object.hasOwn(TABLE_KINDS, kind);
 export const templateHref = (kind: TemplateKind) => "/api/templates/" + kind;
@@ -24,5 +37,5 @@ export function template(kind: TemplateKind) {
   const columns = kind === "statement" ? STATEMENT : TABLE_FIELDS[kind].map(f => [TITLES[kind + " " + f.key] ?? (f.names.includes(headerText(f.label)) ? f.label : f.names[0]), EXAMPLES[kind][f.key]]);
   const cell = (text: string) => /[",\r\n]/.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text, line = (cells: string[]) => cells.map(cell).join(",") + "\r\n";
   // Excel only takes the file for UTF-8 with this mark in front.
-  return { name: `OneLedger ${kind === "statement" ? "流水" : TABLE_KINDS[kind]}模板.csv`, body: "\uFEFF" + line([...columns.map(c => c[0]), "填写说明"]) + line([...columns.map(c => c[1]), EXAMPLE_ROW + "，从下一行开始填写，不用的列可以留空"]) };
+  return { name: `OneLedger ${kind === "statement" ? "流水" : TABLE_KINDS[kind]}模板.csv`, body: "\uFEFF" + line([...columns.map(c => c[0]), "填写说明"]) + line([...columns.map(c => c[1]), EXAMPLE_ROW + "，没有改动时不会导入。请从下一行开始填写，不用的列可以留空。流水号、电话、编号等较长或以 0 开头的数字，请先把整列设为文本格式"]) };
 }

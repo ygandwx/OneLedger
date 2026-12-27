@@ -12,7 +12,7 @@ import { MAX_TABLE_FILE, readTable } from "./table-file";
 
 type Tx = Prisma.TransactionClient;
 const UNREADABLE = "币种 ";
-export const readSettings = (batch: { settings: string }) => JSON.parse(batch.settings) as Settings & { unreadable?: number; unsureDates?: boolean };
+export const readSettings = (batch: { settings: string }) => JSON.parse(batch.settings) as Settings & { unreadable?: number; shortened?: number; unsureDates?: boolean };
 
 export async function createBatch(file: { name: string; bytes: Buffer }, cardId: string) {
   const card = await db.card.findFirst({ where: { id: cardId, archived: false } });
@@ -35,11 +35,11 @@ export async function applySettings(tx: Tx, id: string, settings: Settings) {
   if (!batch.table || await tx.importRow.count({ where: { batchId: id, state: "已入账" } })) throw new InvalidRecord("这份流水已有入账的记录，不能再改列设置。需要时请先撤销入账");
   const problem = columnsProblem(settings.columns);
   if (problem) throw new InvalidRecord(problem);
-  const { rows, unreadable, unsureDates } = readStatement(JSON.parse(batch.table), settings);
+  const { rows, unreadable, shortened, unsureDates } = readStatement(JSON.parse(batch.table), settings);
   if (!rows.length) throw new InvalidRecord("按这个设置没有读到任何记录，请核对标题行和各列");
   await tx.importRow.deleteMany({ where: { batchId: id } });
   await tx.importRow.createMany({ data: rows.map(row => ({ ...row, batchId: id })) });
-  await tx.importBatch.update({ where: { id }, data: { settings: JSON.stringify({ ...settings, unreadable, unsureDates }) } });
+  await tx.importBatch.update({ where: { id }, data: { settings: JSON.stringify({ ...settings, unreadable, shortened, unsureDates }) } });
 }
 export function settingsFrom(form: FormData, card: Pick<Card, "currency" | "extraCurrencies">, width: number, height: number): Settings {
   const columns: Settings["columns"] = {};

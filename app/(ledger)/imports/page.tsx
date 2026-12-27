@@ -55,6 +55,7 @@ async function Batch({ id, query }: { id: string; query: Query }) {
       <ImportButton id={id} op="delete" label="删除流水" question="删除这份流水？已入账的收支不受影响。"/></PageHead>
     {query.notice && <p className="notice" role="status">{query.notice}</p>}
     {settings.unsureDates && !arranging && !view && <p className="notice warning">日期像 03/04/2026 这样，无法判断先日还是先月，目前按「日/月/年」读取。不对时请在「<Link href={at({ columns: "1" })}>设置各列</Link>」里更改。</p>}
+    {Boolean(settings.shortened) && !arranging && <p className="notice warning">有 {settings.shortened} 行的流水号已被 Excel 改成 2.02E+19 这样的写法，不同的流水可能变成同一个号码，所以没有保存，也不用来判断重复。需要流水号时，请上传没有用 Excel 保存过的原文件，或把那一列设为文本格式后重新填写。</p>}
     {Boolean(settings.unreadable) && !arranging && <p className="notice warning">有 {settings.unreadable} 行读不出金额，没有列出，请对照原文件核对。</p>}
     {arranging ? <Columns id={id} table={table} settings={settings} cancel={unset ? "/imports" : at()} account={batch.card}/> : <>
       <Tabs label="处理状态" links={Object.entries(views).map(([key, name]) => ({ href: at(key ? { view: key } : {}), text: `${name} ${batch.rows.filter(r => r.state === name).length}`, active: key === view }))}/>

@@ -102,3 +102,18 @@ test("域名、公司和用户表", async () => {
   await apply(customers, third.items.flatMap(i => i.changes.map(c => c.id)), { kind: "customer" })
   assert.deepEqual((await db.customer.findMany({ where: { wechat: { not: "" } }, orderBy: { wechat: "asc" } })).map(c => c.name), ["甲用户", "丙"])
 })
+
+test("新增用户以「用户名称」为准，同名的按 Telegram 区分", async () => {
+  await db.customer.create({ data: { id: "same", name: "同名用户", telegram: "@first" } }); await db.customer.create({ data: { id: "tgname", name: "onlytg" } })
+  const row = (address: string, name: string, telegram: string) => [address, name, telegram, "已租", "月付", 10, later]
+  const file = workbook([["IP 地址", "用户名称", "用户 Telegram", "状态", "付款周期", "每期金额", "到期日期"], row("100.64.0.0/24", "新用户", "@newone"), row("100.64.1.0/24", "新用户", "@newone"), row("100.64.2.0/24", "同名用户", "@second"), row("100.64.3.0/24", "同名用户", "first"), row("100.64.4.0/24", "某某", "@onlytg"), row("100.64.5.0/24", "", "@nameless")])
+  const first = await plan(file, { entityId: "b" })
+  await apply(file, first.items.flatMap(i => i.changes.map(c => c.id)), { entityId: "b" })
+  const leases = await db.lease.findMany({ where: { uses: { some: { resource: { address: { startsWith: "100.64." } } } } }, include: { customer: true, uses: { include: { resource: true } } } })
+  const by = new Map(leases.map(l => [l.uses[0].resource.address, l.customer])), at = (n: number) => by.get(`100.64.${n}.0/24`)!
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map(n => [at(n).name, at(n).telegram]), [["新用户", "newone"], ["新用户", "newone"], ["同名用户", "second"], ["同名用户", "@first"], ["onlytg", ""], ["nameless", "nameless"]])
+  assert.equal(at(0).id, at(1).id); assert.deepEqual([at(3).id, at(4).id], ["same", "tgname"])
+  // Everything matches now, and another person of the same name is pointed out.
+  assert.deepEqual((await plan(file, { entityId: "b" })).items, [])
+  assert.match((await plan(workbook([["IP 地址", "用户名称", "用户 Telegram"], ["100.64.2.0/24", "同名用户", "@third"]]))).items[0].notes.join(), /同名用户（Telegram third）/)
+})

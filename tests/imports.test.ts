@@ -130,7 +130,7 @@ test("公司间往来：垫付、代收、借还款相抵，结清后不再计�
 })
 
 test("下载的模板能被直接认出，示例行不会导入", async () => {
-  const { template, isTemplate } = await import("../lib/table-templates"), { detectTable } = await import("../lib/table-import"), { readWorkbook, EXAMPLE_ROW } = await import("../lib/table-file"), { TABLE_FIELDS, TABLE_KINDS } = await import("../lib/table-fields")
+  const { template, isTemplate } = await import("../lib/table-templates"), { detectTable } = await import("../lib/table-import"), { readWorkbook } = await import("../lib/table-file"), { TABLE_FIELDS, TABLE_KINDS } = await import("../lib/table-fields")
   assert.equal(isTemplate("toString"), false)
   const statement = template("statement").body
   assert.throws(() => readTable(Buffer.from(statement)), /没有读到/)
@@ -144,8 +144,23 @@ test("下载的模板能被直接认出，示例行不会导入", async () => {
     const [sheet] = readWorkbook(Buffer.from(body + example.slice(0, -1).join(",") + "\r\n")), found = detectTable(sheet.rows)!
     assert.deepEqual([sheet.rows.length, sheet.numbers, found.kind, found.columns], [2, [1, 3], kind, [...TABLE_FIELDS[kind].map(f => f.key), ""]], kind)
   }
-  const again = readWorkbook(workbook([["日期", "金额", "填写说明"], ["2026-01-01", "1", EXAMPLE_ROW + "，说明"], ["2026-01-02", "2", ""]]))
-  assert.deepEqual(again[0].rows.map(r => r[0]), ["日期", "2026-01-02"])
+  // Excel writes the example back in its own way. A row that says anything else is no longer the example.
+  const titles = ["交易日期", "收支方向", "金额", "币种", "对方名称", "摘要", "流水号", "填写说明"], own = ["2026-12-01", "支出", "100", "HKD", "乙供应商", "服务器月费", "T0001", "模板示例，没有改动"]
+  for (const day of ["2026/12/1", "12/1/2026", "1/12/2026", 46357]) assert.equal(readWorkbook(workbook([titles, [day, "支出", 100, "HKD", "示例商户", "服务器月费", "T0001", "模板示例，不会导入"], own]))[0].rows.length, 2, String(day))
+  assert.deepEqual(readWorkbook(Buffer.from(template("customer").body.replaceAll("+85200000000", "8.52E+10") + "甲,,,,,,,\r\n"))[0].rows.map(r => r[0]), ["用户名称", "甲"])
+  assert.equal(readTable(Buffer.from([titles, own].map(r => r.join(",")).join("\n")))[1][4], "乙供应商")
+})
+
+test("被 Excel 改短的长数字不当作流水号", async () => {
+  const read = (table: string[][]) => readStatement(table, { ...detectColumns(table), currency: "HKD" })
+  const csv = read(readCsv("日期,金额,流水号\n2026-10-01,-10,2.02612E+19\n2026-10-02,-10,2.02612E+19\n2026-10-03,-10,20261200000000000001"))
+  assert.deepEqual([csv.shortened, csv.rows.map(r => r.orderNumber)], [2, ["", "", "20261200000000000001"]])
+  const { withoutSecrets } = await import("../lib/table-import"), { readWorkbook } = await import("../lib/table-file")
+  const book = workbook([["日期", "金额", "流水号"], ["2026-10-01", -10, 1234567890123450], ["2026-10-02", -10, "1234567890123450"], ["2026-10-03", -10, 85200000000]])
+  const xlsx = read(readTable(book))
+  assert.deepEqual([xlsx.shortened, xlsx.rows.map(r => r.orderNumber)], [1, ["", "1234567890123450", "85200000000"]])
+  const { sheets, dropped } = withoutSecrets(readWorkbook(Buffer.from("用户名称,电话\n甲,8.52E+10\n乙,+85200000001")))
+  assert.deepEqual(sheets[0].rows.map(r => r[1]), ["电话", "", "+85200000001"]); assert.match(dropped.join(), /1 个长数字/)
 })
 
 test("借记卡已记的收支，导入所属账户的流水时提示重复", async () => {
