@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/auth";
 import { archiveBusiness, deleteBusiness, deleteLease, endContract, endLease, mergeResource, renewLease, renewLeases, resumeLease, saveContract, saveCustomer, saveLease, saveResource, splitResource } from "@/lib/business";
 import { deleteBill, saveBill, setBillStatus } from "@/lib/bills";
+import { resumePlan, savePlan, stopPlan } from "@/lib/bill-plans";
 import { todayLocal } from "@/lib/calendar";
 import { draftContract, saveContractBody, saveTemplate, signContract } from "@/lib/contracts-draft";
 import { db } from "@/lib/db";
@@ -14,7 +15,7 @@ import { saveLoan, settleAdvances, sortTransfer } from "@/lib/intercompany";
 import { InvalidRecord } from "@/lib/invalid-record";
 import { checkNetwork, saveAbuse } from "@/lib/network-check";
 
-const pages = { customer: "/customers", resource: "/resources", lease: "/leases", contract: "/contracts", domain: "/domains", abuse: "/resources", compliance: "/compliance", bill: "/bills", template: "/contracts/templates", loan: "/intercompany" } as const;
+const pages = { customer: "/customers", resource: "/resources", lease: "/leases", contract: "/contracts", domain: "/domains", abuse: "/resources", compliance: "/compliance", bill: "/bills", plan: "/bills", template: "/contracts/templates", loan: "/intercompany" } as const;
 type Kind = keyof typeof pages;
 
 /** Every form of the business pages. Returns the problem to show beside the form, or goes back to the list with the record open. */
@@ -36,6 +37,13 @@ export async function submitBusiness(_previous: string, form: FormData): Promise
         else if (op === "paid" || op === "void") { await setBillStatus(tx, id, op === "paid" ? "已付" : "已作废", value("on") || today, value("note").slice(0, 200), today); notice = op === "paid" ? "已标为已付。到账的钱请在「收支明细」另行登记" : "账单已作废"; }
         else if (op === "reopen") { await setBillStatus(tx, id, "未付", "", "", today); notice = "已改回未付"; }
         else if (op === "delete") { await deleteBill(tx, id); notice = "已删除这份账单"; open = ""; }
+        else throw new InvalidRecord("无效操作");
+      } else if (kind === "plan") {
+        const told = (issued: { number: string }[]) => issued.length ? `，并生成账单 ${issued.map(b => b.number).join("、")}` : "";
+        if (op === "save") { const { plan, issued } = await savePlan(tx, id, form, today); open = plan.id; notice = "循环账单已保存" + told(issued); }
+        else if (op === "stop") { await stopPlan(tx, id); notice = "已停止，不再生成新账单"; }
+        else if (op === "resume") notice = "已恢复循环" + told(await resumePlan(tx, id, today));
+        else if (op === "delete") { await tx.billPlan.delete({ where: { id } }); notice = "已删除这份循环账单，已生成的账单保留"; open = ""; }
         else throw new InvalidRecord("无效操作");
       } else if (kind === "loan") {
         open = value("pair");
@@ -95,5 +103,5 @@ export async function submitBusiness(_previous: string, form: FormData): Promise
     throw error;
   }
   revalidatePath("/", "layout");
-  redirect(pages[kind] + "?" + new URLSearchParams({ ...(open && { open }), notice }));
+  redirect(pages[kind] + "?" + new URLSearchParams({ ...(kind === "plan" ? { view: "plans", ...(open && { plan: open }) } : open && { open }), notice }));
 }

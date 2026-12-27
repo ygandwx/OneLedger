@@ -147,6 +147,7 @@ export default async function Whmcs({ searchParams }: { searchParams: Promise<Qu
         {editing?.accessKey && <label className="wide"><input type="checkbox" name="dropAccessKey"/>清除已保存的访问密钥</label>}
         <label className="wide">Stripe 只读密钥（选填）<input type="password" name="stripeKey" maxLength={300} placeholder={editing?.stripeKey ? "已保存，留空则不修改" : "rk_live_…"} autoComplete="new-password"/><small>用来读取信用卡收款的实收币种、金额和扣费。请在 Stripe 后台的「API 密钥」新建受限密钥，只把 Charges（含退款）和 Balance（含余额交易）设为只读，其余都选无。不接受 sk_ 开头的完整密钥，保存后不再显示。</small></label>
         {editing?.stripeKey && <label className="wide"><input type="checkbox" name="dropStripeKey"/>清除已保存的 Stripe 密钥</label>}
+        <label className="wide"><input type="checkbox" name="stripeFees" defaultChecked={editing?.stripeFees ?? true}/>Stripe 另外收取的费用按月记为支出：例如 Radar，交易失败也会收。有支付方式以 Stripe 实收为准并选好收款账户时才记录</label>
         <label><span className="required">从哪天开始同步</span><input type="date" name="startOn" required max={today} defaultValue={editing?.startOn ?? firstDay()}/><small>更早的收付款不会入账，更早但还没付的账单仍会列出。</small></label>
         <label>自动同步<select name="everyHours" defaultValue={editing?.everyHours ?? 24}>{INTERVALS.map(([hours, name]) => <option key={hours} value={hours}>{name}</option>)}</select><small>随时可以手动同步。</small></label>
         <label><span className="required">默认收入分类</span><select name="categoryId" required defaultValue={editing?.categoryId ?? (categories.find(c => c.id === "cat-in-service") ?? categories[0])?.id}>{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>

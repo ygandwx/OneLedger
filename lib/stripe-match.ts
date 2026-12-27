@@ -4,7 +4,7 @@ import { settledOf, type Charge } from "./stripe-api";
 export type Paid = { id: string; remoteId: number; invoiceId: number; refundOf: number; date: string; transid: string; amountIn: string; amountOut: string };
 export type Actual = { actualCurrency: string; actualAmount: string; actualFee: string };
 /** Stripe counts in the smallest unit of a currency. */
-const plainAmount = (units: number, currency: string) => new MoneyDecimal(units).div(currency === "JPY" ? 1 : 100).toFixed();
+export const plainAmount = (units: number, currency: string) => new MoneyDecimal(units).div(currency === "JPY" ? 1 : 100).toFixed();
 const DAY = 864e5;
 /** The invoices a charge says it is for. */
 const invoicesOf = (c: Charge) => [c.metadata?.invoiceNumber, c.metadata?.id, /invoice\s*#?\s*(\d+)/i.exec(c.description ?? "")?.[1]].filter((n): n is string => Boolean(n));

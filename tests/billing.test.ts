@@ -17,14 +17,14 @@ process.env.TZ = "Asia/Shanghai"
 const noFont = { skip: !existsSync(process.env.PDF_FONT || "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc") && "没有安装中文字体" }
 const TODAY = "2026-12-24"
 let db: PrismaClient
-let lib: typeof import("../lib/bills") & typeof import("../lib/contracts-draft") & typeof import("../lib/due-items") & typeof import("../lib/business") & typeof import("../lib/pdf")
+let lib: typeof import("../lib/bill-plans") & typeof import("../lib/bills") & typeof import("../lib/contracts-draft") & typeof import("../lib/due-items") & typeof import("../lib/business") & typeof import("../lib/pdf")
 function form(values: Record<string, string>) { const data = new FormData(); for (const [key, value] of Object.entries(values)) data.set(key, value); return data }
 
 before(async () => {
   writeFileSync(join(root, "ledger.db"), "")
   execFileSync("npx", ["prisma", "migrate", "deploy"], { env: process.env, stdio: "pipe" })
   ;({ db } = await import("../lib/db"))
-  lib = { ...await import("../lib/bills"), ...await import("../lib/contracts-draft"), ...await import("../lib/due-items"), ...await import("../lib/business"), ...await import("../lib/pdf") }
+  lib = { ...await import("../lib/bill-plans"), ...await import("../lib/bills"), ...await import("../lib/contracts-draft"), ...await import("../lib/due-items"), ...await import("../lib/business"), ...await import("../lib/pdf") }
   await db.entity.create({ data: { id: "a", type: "公司", name: "甲", profile: { create: { fullName: "Example Ltd", registrationNumber: "00000001", registeredAddress: "1 Example Street" } } } })
   await db.entity.create({ data: { id: "b", type: "公司", name: "乙" } })
   await db.customer.create({ data: { id: "c", name: "测试用户", company: "示例{我方名称}公司", email: "user@example.com" } })
@@ -121,4 +121,36 @@ test("表单换行（\\r\\n）不会在 PDF 里多画字符", noFont, async () =
   const expected = await render("\n")
   assert.ok(expected.length > 500)
   assert.equal(await render("\r\n"), expected)
+})
+
+test("循环账单按约定的付款日生成，不重复也不补停用期间的", async () => {
+  await db.customer.create({ data: { id: "big", name: "大客户" } }); await db.entity.create({ data: { id: "p", type: "公司", name: "丙" } })
+  await db.contract.create({ data: { id: "k", title: "服务合同", entityId: "p", customerId: "big", ourName: "丙", otherName: "大客户", expiresOn: "2027-04-15" } })
+  const fields = { type: "账单", language: "zh", entityId: "p", customerId: "big", currency: "USD", ourName: "丙", otherName: "大客户", taxRate: "0", notes: "{上月}用量", lines: JSON.stringify([{ description: "机柜 {年月}", quantity: "2", unitPrice: "10" }]), payDay: "31", cycleMonths: "1", month: "2027-01", leadDays: "10", endDate: "", contractId: "" }
+  const save = (values: Record<string, string> = {}, id = "", today = TODAY) => db.$transaction(tx => lib.savePlan(tx, id, form({ ...fields, ...values }), today)), run = (today: string) => db.$transaction(tx => lib.issueBills(tx, today))
+  for (const [bad, why] of [[{ payDay: "32" }, /付款日/], [{ cycleMonths: "0" }, /周期/], [{ leadDays: "61" }, /提前/], [{ month: "2026-13" }, /月份/], [{ month: "2026-11" }, /已经过去/], [{ endDate: "2027-01-01" }, /结束日期/], [{ lines: "[]" }, /至少填写一项/], [{ entityId: "a", contractId: "k" }, /合同/]] as const) await assert.rejects(save(bad), why)
+  const { plan, issued } = await save()
+  assert.deepEqual([issued.length, plan.nextDue], [0, "2027-01-31"])
+  assert.deepEqual([(await run("2027-01-20")).length, (await run("2027-01-21")).length, (await run("2027-01-21")).length], [0, 1, 0])
+  // Two came due while the program was off. The 31st returns after a shorter month.
+  assert.deepEqual((await run("2027-03-25")).map(b => b.dueOn), ["2027-02-28", "2027-03-31"])
+  const bills = await db.bill.findMany({ where: { planId: plan.id }, include: { lines: true }, orderBy: { dueOn: "asc" } })
+  assert.deepEqual(bills.map(b => [b.number, b.issuedOn, b.dueOn, b.notes, b.lines[0].description, b.lines[0].unitPrice, b.status]), [["INV-2027-0001", "2027-01-21", "2027-01-31", "2026年12月用量", "机柜 2027年1月", 1000n, "未付"], ["INV-2027-0002", "2027-02-28", "2027-02-28", "2027年1月用量", "机柜 2027年2月", 1000n, "未付"], ["INV-2027-0003", "2027-03-25", "2027-03-31", "2027年2月用量", "机柜 2027年3月", 1000n, "未付"]])
+  assert.equal(await db.expense.count({ where: { ownerId: "p" } }), 0)
+  assert.ok((await lib.dueEvents("2027-03-28", 30)).some(e => e.href === "/bills?open=" + bills[2].id))
+  await db.$transaction(tx => lib.stopPlan(tx, plan.id)); assert.equal((await run("2027-06-30")).length, 0)
+  await db.$transaction(tx => lib.resumePlan(tx, plan.id, "2027-06-15"))
+  assert.equal((await db.billPlan.findUniqueOrThrow({ where: { id: plan.id } })).nextDue, "2027-06-30")
+  await db.$transaction(tx => lib.stopPlan(tx, plan.id))
+  // Under a contract it goes as far as the contract, and no further once that has ended.
+  const under = (await save({ contractId: "k", payDay: "10", month: "2027-03" })).plan
+  assert.deepEqual((await run("2027-06-01")).map(b => b.dueOn), ["2027-03-10", "2027-04-10"])
+  assert.equal((await db.billPlan.findUniqueOrThrow({ where: { id: under.id } })).status, "已结束")
+  await assert.rejects(db.$transaction(tx => lib.resumePlan(tx, under.id, "2027-06-01")), /已过结束日期/)
+  await save({ contractId: "k", payDay: "10", month: "2027-07", endDate: "2027-08-10" }, under.id, "2027-06-01")
+  // With a later end it goes on by itself.
+  assert.equal((await db.billPlan.findUniqueOrThrow({ where: { id: under.id } })).status, "进行中"); await db.contract.update({ where: { id: "k" }, data: { status: "已终止" } })
+  assert.equal((await run("2027-07-01")).length, 0)
+  assert.equal(lib.fillMonths("{年月} / {上月}", "2027-01-10", "en"), "January 2027 / December 2026")
+  await db.billPlan.delete({ where: { id: plan.id } }); assert.equal(await db.bill.count({ where: { entityId: "p" } }), 5)
 })

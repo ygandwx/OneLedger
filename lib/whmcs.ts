@@ -10,8 +10,8 @@ import { settleNotices } from "./notices";
 import { isWallet } from "./payment";
 import { lookupRate, syncRates } from "./rates";
 import { closedCardStatuses } from "./records";
-import { listCharges, stripeKeyProblem, testStripe } from "./stripe-api";
-import { matchCharges } from "./stripe-match";
+import { type FeeLine, listCharges, listFees, stripeKeyProblem, testStripe } from "./stripe-api";
+import { matchCharges, plainAmount } from "./stripe-match";
 import { askWhmcs, dayOf, listAll, listOf, NotWhmcs, plain, Refused, siteUrl, type Row } from "./whmcs-api";
 import { amountText, chargedFee, FEE_SOURCES, INTERVALS, oddFee, OPEN_STATES, ratedFee, readLog, showAmount } from "./whmcs-terms";
 
@@ -39,7 +39,7 @@ export async function saveSite(tx: Tx, id: string, form: FormData, today: string
     // The numbers of another installation would be taken for changes to the payments already here.
     if (new URL(old.url).host !== new URL(url).host) throw new InvalidRecord("已同步过数据，不能改成另一个网站。请另外添加一个站点");
   }
-  const data = { name: readField(form, "name", 100) || new URL(url).host.replace(/^www\./, ""), url, entityId, websiteId, categoryId, startOn, everyHours, autoBook: form.get("autoBook") === "on", feeItem: readField(form, "feeItem", 100) || "Payment Processing Fee", identifier, secret, accessKey, stripeKey };
+  const data = { name: readField(form, "name", 100) || new URL(url).host.replace(/^www\./, ""), url, entityId, websiteId, categoryId, startOn, everyHours, autoBook: form.get("autoBook") === "on", feeItem: readField(form, "feeItem", 100) || "Payment Processing Fee", identifier, secret, accessKey, stripeKey, stripeFees: form.get("stripeFees") === "on" };
   return old ? tx.whmcsSite.update({ where: { id }, data }) : tx.whmcsSite.create({ data });
 }
 
@@ -207,7 +207,7 @@ async function pull(site: WhmcsSite, deadline: number): Promise<Result> {
 
   await fetchItems(site, deadline);
   // Trouble with Stripe does not hold up the rest, and is told at the end.
-  const trouble = await fetchActuals(site).then(() => null, (error: unknown) => error);
+  const trouble = await fetchActuals(site).then(() => fetchFees(site)).then(() => null, (error: unknown) => error);
   let booked = 0;
   if (site.autoBook) booked = await bookReady(siteId);
   if (trouble) throw trouble instanceof InvalidRecord ? new InvalidRecord("WHMCS 已同步，但 " + trouble.message) : trouble;
@@ -260,6 +260,37 @@ async function fetchActuals(site: WhmcsSite) {
     }
   }, { timeout: 60000, maxWait: 20000 });
 }
+/** One entry a month for what Stripe charges on its own. It grows while the month runs, until someone changes or removes it. */
+async function fetchFees(site: WhmcsSite) {
+  if (!site.stripeKey || !site.stripeFees) return;
+  const gateway = await db.whmcsGateway.findFirst({ where: { siteId: site.id, feeFrom: "Stripe", cardId: { not: null } }, orderBy: { module: "asc" } }), card = gateway?.cardId ? (await receivingAccounts()).find(c => c.id === gateway.cardId) : null;
+  if (!card) return;
+  const months = new Map<string, FeeLine[]>();
+  for (const line of await listFees(site.stripeKey, site.startOn)) { const key = new Date(line.created * 1000).toISOString().slice(0, 7) + " " + line.currency.toUpperCase(); months.set(key, [...months.get(key) ?? [], line]); }
+  const category = await db.category.findFirst({ where: { id: "cat-fees" } }) ?? await db.category.findFirstOrThrow({ where: { kind: "支出" } });
+  for (const [key, lines] of [...months].sort(([a], [b]) => a.localeCompare(b))) {
+    const [month, currency] = key.split(" "), sum = -lines.reduce((all, l) => all + l.amount, 0), first = lines.reduce((a, b) => b.created < a.created || (b.created === a.created && b.id < a.id) ? b : a);
+    if (sum <= 0 || !isCurrency(currency)) continue;
+    const amount = plainAmount(sum, currency), day = new Date(Math.max(...lines.map(l => l.created)) * 1000).toISOString().slice(0, 10), bookedCurrency = accountCurrency(card, currency), where = { siteId_month_currency: { siteId: site.id, month, currency } };
+    if ((await db.stripeFee.findUnique({ where }))?.amount === amount) continue;
+    const rate = (await ratesFor([{ date: day, from: currency, to: bookedCurrency }])).get(rateKey({ date: day, from: currency, to: bookedCurrency })) ?? (currency === bookedCurrency ? "1" : null);
+    if (!rate) throw new InvalidRecord(`缺少 ${day} ${currency} 兑 ${bookedCurrency} 的汇率，${month} 的 Stripe 平台费没有记录`);
+    const originalAmount = toMinor(amount, currency), sums = { date: day, originalAmount, bookedAmount: convertMinor(originalAmount, currency, bookedCurrency, rate), notes: `Stripe ${month} 另外收取的费用，共 ${lines.length} 次：${[...new Set(lines.map(l => (l.description ?? "").replace(/\s*\(.*$/, "") || "未注明"))].join("、").slice(0, 300)}。失败的交易也会收取` };
+    await db.$transaction(async tx => {
+      const known = await tx.stripeFee.findUnique({ where, include: { expense: true } });
+      // A site that was removed and added again finds its entries by the first line of the month.
+      const entry = known ? known.expense : await tx.expense.findFirst({ where: { orderNumber: first.id, ownerId: site.entityId, kind: "支出", refundOfId: null } });
+      if (!known && !entry) {
+        const made = await tx.expense.create({ data: { ...sums, kind: "支出", cardId: card.id, walletId: isWallet(card.type) ? card.id : null, payerId: card.entityId, ownerId: site.entityId, categoryId: category.id, originalCurrency: currency, bookedCurrency, counterparty: "Stripe", orderNumber: first.id, status: "已入账", invoiceStatus: "未取得" } });
+        await tx.stripeFee.create({ data: { siteId: site.id, month, currency, amount, expenseId: made.id } });
+        return;
+      }
+      // Only what still stands as it was written here.
+      if (known && entry && !entry.deleted && entry.originalCurrency === currency && entry.bookedCurrency === bookedCurrency && entry.originalAmount === toMinor(known.amount, currency)) await tx.expense.update({ where: { id: entry.id }, data: sums });
+      await tx.stripeFee.upsert({ where, create: { siteId: site.id, month, currency, amount, expenseId: entry?.id ?? null }, update: { amount } });
+    });
+  }
+}
 /** Whether the entry written for a payment holds what Stripe says. One that was there before is nobody's doing here. */
 function entryFits(p: Pick<WhmcsPayment, "linked"> & { expense: Expense | null }, actual: Pick<WhmcsPayment, "actualCurrency" | "actualAmount">) {
   if (p.linked || !p.expense || p.expense.deleted) return true;
@@ -302,6 +333,7 @@ export async function suggestPayments(reader: Tx, payments: Pending[]): Promise<
     else if (refund && !sources.has(p.siteId + " " + p.refundOf)) problem = "找不到原来的收款，请在收支明细手动登记后忽略";
     else if (refund && sources.get(p.siteId + " " + p.refundOf)!.state === IGNORED) problem = "原来的收款已被忽略，请一并忽略，或先恢复那笔";
     else if (refund && feeFrom === "Stripe" && settledOtherwise(sources.get(p.siteId + " " + p.refundOf)!)) problem = "原来的收款入账后，Stripe 的实收有变动，入账时可能已经扣掉这笔退款。如已扣掉，请忽略这笔；否则请先撤销原收款，再一起重新入账";
+    else if (refund && feeFrom === "Stripe" && linkedOtherwise(sources.get(p.siteId + " " + p.refundOf)!)) problem = "原来的收款对应到您自己登记的收入，金额和 Stripe 实收不同，可能已经扣掉这笔退款。如已扣掉，请忽略这笔；否则请在收支明细给那笔收入登记退款，再忽略这笔";
     else if (!refund && missing && feeFrom === "账单" && !p.feeAs) problem = "账单明细还没有取到，请再点一次「立即同步」";
     else if (!refund && Number(fee) < 0) doubt = "手续费是负数，请改成实际扣除的金额";
     else if (!refund && new MoneyDecimal(p.amountIn).lte(fee)) doubt = "手续费不低于收款金额，请改成实际扣除的金额";
@@ -335,6 +367,12 @@ export async function suggestPayments(reader: Tx, payments: Pending[]): Promise<
 }
 /** Booked from Stripe at an amount that no longer holds, so that a share of it would be wrong. */
 const settledOtherwise = (paid: WhmcsPayment & { expense: Expense | null }) => Boolean(paid.actualAmount) && paid.expense?.originalCurrency === paid.actualCurrency && !entryFits(paid, paid);
+/** The same for income that was there before, which may hold what arrived with or without the fee. */
+function linkedOtherwise(paid: WhmcsPayment & { expense: Expense | null }) {
+  if (!paid.linked || !paid.expense || !paid.actualAmount) return false;
+  const gross = minor(paid.actualAmount, paid.actualCurrency), fee = minor(paid.actualFee, paid.actualCurrency), held = paid.expense.originalAmount, near = (amount: bigint) => held - amount <= 1n && amount - held <= 1n;
+  return paid.expense.originalCurrency !== paid.actualCurrency || gross === null || fee === null || !(near(gross) || near(gross - fee));
+}
 /** The share of an entry that a refund takes back. */
 const partOf = (amount: bigint, refunded: string, paid: string) => BigInt(new MoneyDecimal(amount.toString()).mul(new MoneyDecimal(refunded).div(paid)).toDecimalPlaces(0).toFixed());
 const minor = (amount: string, currency: string) => { try { return toMinor(amount, currency); } catch { return null; } };

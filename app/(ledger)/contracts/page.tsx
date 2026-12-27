@@ -24,7 +24,7 @@ export default async function Contracts({ searchParams }: { searchParams: Promis
   const id = query.edit && query.edit !== "new" ? query.edit : query.open;
   const [found, record, entities, customers, resources, filterable] = await Promise.all([
     db.contract.findMany({ where: search ? { OR: (["title", "number", "ourName", "otherName"] as const).map(key => ({ [key]: { contains: search } })) } : {}, include: { entity: true, customer: true, resources: true, files: { where: { archived: false } } }, orderBy: [{ expiresOn: { sort: "asc", nulls: "last" } }, { createdAt: "desc" }] }),
-    id ? db.contract.findUnique({ where: { id }, include: { entity: true, customer: true, resources: true, files: { where: { archived: false }, orderBy: { uploadedAt: "desc" } } } }) : null,
+    id ? db.contract.findUnique({ where: { id }, include: { billPlans: { select: { id: true }, orderBy: { createdAt: "asc" } }, entity: true, customer: true, resources: true, files: { where: { archived: false }, orderBy: { uploadedAt: "desc" } } } }) : null,
     query.edit ? db.entity.findMany({ include: { profile: true }, orderBy: [{ type: "asc" }, { name: "asc" }] }) : [],
     query.edit ? db.customer.findMany({ orderBy: { name: "asc" } }) : [],
     query.edit ? db.resource.findMany({ include: { entity: true }, orderBy: [{ type: "asc" }, { name: "asc" }] }) : [],
@@ -68,7 +68,7 @@ export default async function Contracts({ searchParams }: { searchParams: Promis
         ["终止日期", record.endedOn], ["终止原因", record.endReason]]}/>
         <div className="grid" style={{ marginTop: 18 }}>{([["我方", record.ourName, record.ourNumber, record.ourAddress, record.ourContact], ["对方", record.otherName, record.otherNumber, record.otherAddress, record.otherContact]]).map(([side, name, number, address, contact]) =>
           <div className="party" key={side}><small>{side}</small><strong>{name}</strong>{number && <span>编号 {number}</span>}{address && <span>{address}</span>}{contact && <span>{contact}</span>}</div>)}</div>
-        <p className="row-actions"><Link href={at({ edit: record.id })} scroll={false}>编辑合同</Link>{record.customer && <Link href={"/customers?open=" + record.customer.id}>用户资料</Link>}</p>
+        <p className="row-actions"><Link href={at({ edit: record.id })} scroll={false}>编辑合同</Link>{record.billPlans.map((p, i) => <Link key={p.id} href={"/bills?view=plans&plan=" + p.id}>循环账单{record.billPlans.length > 1 && ` ${i + 1}`}</Link>)}{record.status === "有效" && <Link href={"/bills?view=plans&plan=new&contract=" + record.id}>按合同新建循环账单</Link>}{record.customer && <Link href={"/customers?open=" + record.customer.id}>用户资料</Link>}</p>
         {record.notes && <Notes>{record.notes}</Notes>}</section>
       {record.body && <section><h3>合同正文</h3>{!record.signedOn && <p className="muted">请核对正文后下载 PDF，双方签字后在这里登记签订日期并上传扫描件。</p>}
         <div className="file-preview"><iframe src={`/api/contracts/${record.id}?preview=1`} title={record.title}/></div>

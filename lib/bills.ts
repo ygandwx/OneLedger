@@ -30,28 +30,35 @@ function readLines(text: string, currency: string) {
   });
 }
 
-export async function saveBill(tx: Tx, id: string, form: FormData) {
-  const old = id ? await tx.bill.findUniqueOrThrow({ where: { id }, include: { leases: { select: { id: true } } } }) : null;
-  if (old && old.status !== "未付") throw new InvalidRecord("已付或已作废的账单不能修改");
+/** What a bill says, apart from its number and dates. */
+export async function readBill(tx: Tx, form: FormData, old: { entityId: string; customerId: string } | null) {
   const entityId = readField(form, "entityId"), customerId = readField(form, "customerId");
-  const leaseIds = old ? old.leases.map(l => l.id) : [...new Set(form.getAll("leaseIds").map(String).filter(Boolean))];
   if (old?.entityId !== entityId && !await tx.entity.count({ where: { id: entityId, archived: false } })) throw new InvalidRecord("请选择开票主体");
   if (old?.customerId !== customerId && !await tx.customer.count({ where: { id: customerId, archived: false } })) throw new InvalidRecord("请选择用户");
-  if (leaseIds.length && await tx.lease.count({ where: { id: { in: leaseIds }, entityId, customerId } }) !== leaseIds.length) throw new InvalidRecord("账单的主体和用户须与租用一致");
   const type = readField(form, "type"), language = readField(form, "language"), currency = readField(form, "currency");
   if (!BILL_TYPES.some(t => t === type) || !LANGUAGES.some(([key]) => key === language)) throw new InvalidRecord("请选择账单类型和语言");
   const lines = readLines(readField(form, "lines", 200000), currency), taxRate = readField(form, "taxRate") || "0";
   if (!/^\d{1,2}(\.\d{1,3})?$/.test(taxRate)) throw new InvalidRecord("税率须为 0 至 99 之间的数字");
   try { billTotals(lines, taxRate); } catch { throw new InvalidRecord("金额超出范围"); }
-  const issuedOn = readField(form, "issuedOn"), dueOn = readField(form, "dueOn") || null;
-  if (!validDate(issuedOn) || (dueOn && !validDate(dueOn))) throw new InvalidRecord("请填写有效的日期");
-  if (dueOn && dueOn < issuedOn) throw new InvalidRecord("付款期限不能早于账单日期");
-  const data = { type, language, entityId, customerId, currency, issuedOn, dueOn, taxRate, taxName: readField(form, "taxName", 40), number: readField(form, "number", 60),
+  const data = { type, language, entityId, customerId, currency, taxRate, taxName: readField(form, "taxName", 40),
     ourName: readField(form, "ourName"), ourNumber: readField(form, "ourNumber", 100), ourAddress: readField(form, "ourAddress", 500), ourContact: readField(form, "ourContact"),
     otherName: readField(form, "otherName"), otherNumber: readField(form, "otherNumber", 100), otherAddress: readField(form, "otherAddress", 500), otherContact: readField(form, "otherContact"),
     payTo: readField(form, "payTo", 2000), notes: readField(form, "notes", 5000), reminderDays: readReminderDays(readField(form, "reminderDays"), "3,1") };
-  if (!data.number) throw new InvalidRecord("请填写账单编号");
   if (!data.ourName || !data.otherName) throw new InvalidRecord("请填写双方名称");
+  return { ...data, lines };
+}
+
+export async function saveBill(tx: Tx, id: string, form: FormData) {
+  const old = id ? await tx.bill.findUniqueOrThrow({ where: { id }, include: { leases: { select: { id: true } } } }) : null;
+  if (old && old.status !== "未付") throw new InvalidRecord("已付或已作废的账单不能修改");
+  const { lines, ...said } = await readBill(tx, form, old), { entityId, customerId } = said;
+  const leaseIds = old ? old.leases.map(l => l.id) : [...new Set(form.getAll("leaseIds").map(String).filter(Boolean))];
+  if (leaseIds.length && await tx.lease.count({ where: { id: { in: leaseIds }, entityId, customerId } }) !== leaseIds.length) throw new InvalidRecord("账单的主体和用户须与租用一致");
+  const issuedOn = readField(form, "issuedOn"), dueOn = readField(form, "dueOn") || null;
+  if (!validDate(issuedOn) || (dueOn && !validDate(dueOn))) throw new InvalidRecord("请填写有效的日期");
+  if (dueOn && dueOn < issuedOn) throw new InvalidRecord("付款期限不能早于账单日期");
+  const data = { ...said, issuedOn, dueOn, number: readField(form, "number", 60) };
+  if (!data.number) throw new InvalidRecord("请填写账单编号");
   if (await tx.bill.count({ where: { entityId, number: data.number, id: { not: id } } })) throw new InvalidRecord(`这个主体已有编号 ${data.number}，请换一个`);
   if (old) await tx.billLine.deleteMany({ where: { billId: id } });
   const create = lines.map((line, position) => ({ ...line, position }));

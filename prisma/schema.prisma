@@ -56,6 +56,7 @@ model Entity {
   loansTaken      EntityLoan[]     @relation("LoanTo")
   complianceSkips ComplianceSkip[]
   whmcsSites      WhmcsSite[]
+  billPlans BillPlan[]
 }
 
 model CompanyProfile {
@@ -242,6 +243,7 @@ model Expense {
   files            StoredFile[]
   importRow        ImportRow?
   whmcsPayment     WhmcsPayment?
+  stripeFees StripeFee[]
 
   @@unique([recurringId, occurrenceDate])
   @@index([date, deleted, status])
@@ -459,6 +461,7 @@ model Customer {
   contracts    Contract[]
   bills        Bill[]
   whmcsClients WhmcsClient[]
+  billPlans BillPlan[]
 }
 
 // A server, a block of addresses or anything else a subject lets. Whether it is free follows from its uses.
@@ -586,6 +589,7 @@ model Contract {
   createdAt    DateTime     @default(now())
   resources    Resource[]
   files        StoredFile[]
+  billPlans BillPlan[]
 
   @@index([status, expiresOn])
 }
@@ -698,8 +702,13 @@ model Bill {
   closeNote    String     @default("")
   createdAt    DateTime   @default(now())
   lines        BillLine[]
+  /// The plan that wrote this bill, and the payment day it is for.
+  planId String?
+  plan BillPlan? @relation(fields: [planId], references: [id], onDelete: SetNull)
+  planDue String?
 
   @@unique([entityId, number])
+  @@unique([planId, planDue])
   @@index([status, dueOn])
 }
 
@@ -847,6 +856,9 @@ model WhmcsSite {
   clients     WhmcsClient[]
   invoices    WhmcsInvoice[]
   payments    WhmcsPayment[]
+  /// Whether what Stripe charges apart from its payments is written down as spending.
+  stripeFees Boolean @default(true)
+  stripeFeeMonths StripeFee[]
 }
 
 /// Where the money of one payment method arrives.
@@ -937,4 +949,42 @@ model WhmcsPayment {
 
   @@unique([siteId, remoteId])
   @@index([state, date])
+}
+
+/// A bill that comes back on a fixed day of the month.
+model BillPlan {
+  id          String    @id @default(cuid())
+  entityId    String
+  entity      Entity    @relation(fields: [entityId], references: [id], onDelete: Restrict)
+  customerId  String
+  customer    Customer  @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  contractId  String?
+  contract    Contract? @relation(fields: [contractId], references: [id], onDelete: SetNull)
+  payDay      Int
+  cycleMonths Int       @default(1)
+  nextDue     String
+  /// How long before the payment day the bill is written.
+  leadDays    Int       @default(10)
+  endDate     String?
+  status      String    @default("进行中")
+  /// What the bills say, as JSON.
+  draft       String
+  createdAt   DateTime  @default(now())
+  bills       Bill[]
+
+  @@index([status, nextDue])
+}
+
+/// What Stripe charged in a month apart from its payments, for example for Radar.
+model StripeFee {
+  id        String    @id @default(cuid())
+  siteId    String
+  site      WhmcsSite @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  month     String
+  currency  String
+  amount    String
+  expenseId String?
+  expense   Expense?  @relation(fields: [expenseId], references: [id], onDelete: SetNull)
+
+  @@unique([siteId, month, currency])
 }

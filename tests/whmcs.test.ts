@@ -386,6 +386,27 @@ test("以 Stripe 实收的币种、金额和扣费入账", async () => {
     await mode("Stripe"); await lib.syncSite(site)
     const alertOf = async (id: number) => (await db.whmcsPayment.findFirstOrThrow({ where: { remoteId: id } })).alert
     assert.match(await alertOf(312), /900\.00 HKD.*请撤销后重新入账/); assert.deepEqual([await alertOf(304), await alertOf(308), await alertOf(301)], ["", "", ""])
+    // Income registered by hand, already without what went back, is not reduced again.
+    usd(321, "400.00", { transid: "ch_own" }); stripe.refund(stripe.charge("ch_own", "2026-12-24", 320000, 0), "re_own", 80000); await lib.syncSite(site); s = await suggest()
+    const own = await db.expense.create({ data: { kind: "收入", date: "2026-12-24", payerId: "co", ownerId: "co", cardId: "bank", categoryId: "cat-in-service", originalAmount: 240000n, originalCurrency: "HKD", bookedAmount: 240000n, bookedCurrency: "HKD", status: "已入账" } })
+    await db.$transaction(tx => lib.linkPayment(tx, s.get(321)!.id, own.id))
+    usd(322, "0.00", { amountout: "100.00", transid: "re_own", refundid: "321" }); await lib.syncSite(site); s = await suggest()
+    assert.match(s.get(322)!.problem, /自己登记的收入/)
+    // What Stripe charges on its own, one entry a month.
+    stripe.fee("txn_f1", "2026-11-30", 100); stripe.fee("txn_f2", "2026-12-02", 200); stripe.fee("txn_f3", "2026-12-03", 300)
+    await lib.syncSite(site); assert.equal(await db.stripeFee.count(), 0)
+    await save({ stripeFees: "on" }, site); await lib.syncSite(site)
+    const spent = () => db.expense.findMany({ where: { counterparty: "Stripe" }, orderBy: { date: "asc" } })
+    let costs = await spent()
+    assert.deepEqual(costs.map(e => [e.date, e.kind, e.originalAmount, e.originalCurrency, e.bookedAmount, e.categoryId, e.ownerId, e.orderNumber]), [["2026-12-03", "支出", 500n, "HKD", 500n, "cat-fees", "co", "txn_f2"]])
+    assert.match(costs[0].notes, /共 2 次：Radar。/)
+    stripe.fee("txn_f4", "2026-12-05", 50); await lib.syncSite(site); await lib.syncSite(site); costs = await spent()
+    assert.deepEqual(costs.map(e => [e.date, e.originalAmount]), [["2026-12-05", 550n]])
+    // Changed or removed by hand, it stays that way.
+    await db.expense.update({ where: { id: costs[0].id }, data: { originalAmount: 999n } }); stripe.fee("txn_f5", "2026-12-06", 50); await lib.syncSite(site)
+    assert.deepEqual((await spent()).map(e => e.originalAmount), [999n])
+    await db.expense.update({ where: { id: costs[0].id }, data: { deleted: true } }); stripe.fee("txn_f6", "2026-12-07", 50); await lib.syncSite(site)
+    assert.deepEqual((await spent()).map(e => e.deleted), [true])
     // Trouble with Stripe is told, while the payments of WHMCS still arrive.
     stripe.state.refuse = 403; usd(307, "10.00")
     await assert.rejects(lib.syncSite(site), /WHMCS 已同步，但 Stripe 密钥缺少权限/)
