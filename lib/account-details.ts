@@ -2,7 +2,6 @@
 export type AccountDetails = { accountHolder: string; bankName: string; swift: string; bankAddress: string; fpsId: string };
 export const noDetails: AccountDetails = { accountHolder: "", bankName: "", swift: "", bankAddress: "", fpsId: "" };
 export const pickDetails = ({ accountHolder, bankName, swift, bankAddress, fpsId }: AccountDetails): AccountDetails => ({ accountHolder, bankName, swift, bankAddress, fpsId });
-export const hasDetails = (account: AccountDetails) => Object.keys(noDetails).some(key => account[key as keyof AccountDetails]);
 
 export function readAccountDetails(field: (name: string) => string): AccountDetails {
   const limited = (name: keyof AccountDetails, label: string, most: number) => { const value = field(name).trim(); if (value.length > most) throw new Error(`${label}最多 ${most} 个字符`); return value; };
@@ -15,4 +14,13 @@ export function bankDefaults(accounts: (AccountDetails & { bankId: string | null
   const found: Record<string, Pick<AccountDetails, "bankName" | "swift" | "bankAddress">> = {};
   for (const { bankId, bankName, swift, bankAddress } of accounts) if (bankId && (bankName || swift || bankAddress)) found[bankId] ??= { bankName, swift, bankAddress };
   return found;
+}
+
+/**
+ * FPS is Hong Kong's own transfer system. Companies tell where they are registered.
+ * People do not, so an account in Hong Kong dollars or with a Hong Kong bank stands in for it.
+ */
+export function usesFps(subject: { type: string; jurisdiction: string } | undefined, swift: string, currencies: string[]) {
+  if (subject?.type !== "个人") return subject?.jurisdiction === "中国香港";
+  return currencies.includes("HKD") || /^\s*[A-Z0-9]{4}HK/i.test(swift);
 }

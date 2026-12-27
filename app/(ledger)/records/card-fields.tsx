@@ -2,14 +2,14 @@
 
 import { NotesField } from "@/components/notes-field";
 import { useState } from "react";
-import type { AccountDetails } from "@/lib/account-details";
+import { usesFps, type AccountDetails } from "@/lib/account-details";
 import { holdsSeveral } from "@/lib/account-currencies";
 import { bankGroups, cardGroups, cardStatuses, closedCardStatuses, currencies } from "@/lib/records";
 import { CurrencyPicker } from "@/components/currency-picker";
 
 type Props = {
   /** `holder` is the legal name, which the account is usually held in. */
-  entities: {id:string; name:string; currency:string; holder:string}[];
+  entities: {id:string; name:string; currency:string; holder:string; type:string; jurisdiction:string}[];
   banks: {id:string; name:string}[];
   initialBankId: string;
   details: AccountDetails;
@@ -55,6 +55,8 @@ export function CardFields(props: Props) {
   // Suggestions follow the chosen subject and bank until something is typed over them.
   const details: AccountDetails = { ...props.details, accountHolder: props.entities.find(e => e.id === entityId)?.holder ?? "", ...props.bankDefaults[bank], ...typed };
   const detail = (key: keyof AccountDetails) => ({ name: key, value: details[key], autoComplete: "off", onChange: (event: { target: { value: string } }) => { const { value } = event.target; setTyped(current => ({ ...current, [key]: value })); } });
+  const subject = props.entities.find(e => e.id === entityId);
+  const showFps = usesFps(subject, details.swift, [currency, ...extras]) || (subject?.type === "个人" && Boolean(props.details.fpsId));
   const unit = props.fixedTermsCurrency || currency;
   const group = cardGroups.find(g => g.types.includes(type)) ?? cardGroups[0];
   const bankCard = group.name === "银行卡";
@@ -115,7 +117,7 @@ export function CardFields(props: Props) {
       <label className="wide">户名<input maxLength={200} placeholder="银行登记的账户持有人名称" {...detail("accountHolder")}/></label>
       <label className="wide">银行名称<input maxLength={200} placeholder={props.banks.find(b => b.id === bank)?.name ?? "银行全称"} {...detail("bankName")}/><small>收款用的银行全称，例如英文名称。留空则使用所属银行的名称。</small></label>
       <label>SWIFT/BIC<input maxLength={20} placeholder="8 或 11 位" {...detail("swift")}/></label>
-      <label>FPS ID<input maxLength={100} placeholder="选填" {...detail("fpsId")}/><small>香港转数快识别码，仅香港的银行账户需要。</small></label>
+      {showFps && <label>FPS ID<input maxLength={100} placeholder="选填" {...detail("fpsId")}/><small>香港转数快识别码。</small></label>}
       <label className="wide">银行地址<textarea maxLength={500} rows={2} {...detail("bankAddress")}/></label>
     </div></section>}
     {type === "信用卡" && <section className="form-section"><h3>信用卡条款</h3><p className="muted">选填。填写还款日和年费日期后，会提前提醒。</p><div className="grid">

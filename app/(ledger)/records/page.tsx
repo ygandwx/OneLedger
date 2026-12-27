@@ -1,14 +1,14 @@
 import { NotesField } from "@/components/notes-field";
 import { Notes } from "@/components/notes";
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { ActionForm } from "@/components/action-form";
 import { DataTable, GroupedTable, type RowGroup } from "@/components/data-table";
 import { Drawer } from "@/components/drawer";
 import { Badge, PageHead, Tabs } from "@/components/page";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { bankDefaults, hasDetails, noDetails, pickDetails } from "@/lib/account-details";
+import { bankDefaults, noDetails, pickDetails } from "@/lib/account-details";
 import { Facts } from "@/components/business";
 import { accountCurrencies } from "@/lib/account-currencies";
 import { EntityFields } from "./entity-fields";
@@ -103,36 +103,41 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
       empty={showArchived ? "没有已归档的主体。" : "先添加本人和各家公司，账户和收支都会归到它们名下。"}/></section>;
   } else if (onBanks) {
     const shown = cards.filter(x=>visible(x) && owned(x));
-    const inUse = (id:string) => { const n = bindings.filter(b=>b.cardId===id && !b.endDate).length; return n ? `${n} 个账号` : "—"; };
+    const uses = (id:string) => bindings.filter(b=>b.cardId===id && !b.endDate).length;
     type Row = typeof cards[number];
-    const status = (x:Row) => <span key="status">{!(x.status === "正常" && cardExpired(x,today)) && <Badge>{x.status}</Badge>}{cardExpired(x,today) && <> <Badge>已过期</Badge></>}{x.status === "已更换" && x.replacement && <small>新卡 {cardLabel(x.replacement)}</small>}</span>;
-    const actions = (x:Row) => <span key="actions" className="row-actions">{editLink("cards",x.id)}{(x.expiresOn || (underBank(x.type) && x.type !== "银行账户")) && !x.archived && !closedCardStatuses.includes(x.status) && <Link href={href("cards",{handle:x.id})} scroll={false}>续期或更换</Link>}</span>;
-    const limit = (x:Row) => x.creditLimit === null ? "—" : formatMoney(x.creditLimit,existingTermsCurrency(x) || x.currency) + " " + (existingTermsCurrency(x) || x.currency);
+    /** One card or account: what it is called, whose it is, and below that only what has been filled in. */
+    const item = (x:Row,facts:[string,ReactNode][],empty?:string) => {
+      const expired = cardExpired(x,today), paid = uses(x.id), shownFacts = facts.filter(([,value])=>value);
+      return <li key={x.id}>
+        <div className="account-head"><div><strong>{x.name}</strong>{x.type !== "银行账户" && <span className="muted">{x.type}</span>}{x.last4 && <span className="muted">尾号 {x.last4}</span>}
+          {(x.status !== "正常" || !expired) && <Badge>{x.status}</Badge>}{expired && <Badge>已过期</Badge>}</div>
+          <span className="row-actions">{(x.expiresOn || (underBank(x.type) && x.type !== "银行账户")) && !x.archived && !closedCardStatuses.includes(x.status) && <Link href={href("cards",{handle:x.id})} scroll={false}>续期或更换</Link>}{editLink("cards",x.id)}</span></div>
+        <p className="muted">{[x.entity.name,accountCurrencies(x).join("、"),paid && `用于 ${paid} 个网站账号扣款`].filter(Boolean).join(" · ")}</p>
+        {x.status === "已更换" && x.replacement && <p className="muted">新卡 {cardLabel(x.replacement)}</p>}
+        {shownFacts.length ? <Facts items={shownFacts}/> : empty && <p className="muted">{empty}</p>}</li>;
+    };
+    const accountItem = (x:Row) => item(x,[["户名",x.accountHolder],["SWIFT/BIC",x.swift],["银行名称",x.bankName],["FPS ID",x.fpsId],["银行地址",x.bankAddress]],"还没有填写户名、SWIFT 和银行地址，点「编辑」补充。");
+    const plasticItem = (x:Row) => item(x,[["到期日期",x.expiresOn],["信用额度",x.creditLimit !== null && formatMoney(x.creditLimit,existingTermsCurrency(x) || x.currency) + " " + (existingTermsCurrency(x) || x.currency)],["账单日",x.statementDay && `每月 ${x.statementDay} 日`],["还款日",x.paymentDay && `每月 ${x.paymentDay} 日`]]);
+    const otherItem = (x:Row) => item(x,[["机构",x.issuer],["网络",x.network]]);
     const listed = banks.filter(b=>focus ? b === focus : (visible(b) && (!owner || b.entities.some(e=>e.id===owner))) || shown.some(x=>x.bankId===b.id));
-    const others: RowGroup[] = focus ? [] : [{name:"未归入银行",rows:shown.filter(x=>underBank(x.type) && !x.bankId)},
-      ...cardGroups.filter(g=>!bankGroups.includes(g.name)).map(g=>({name:g.name,rows:shown.filter(x=>g.types.includes(x.type))}))].filter(g=>g.rows.length).map(g=>({
-        id:g.name, title:<strong>{g.name}</strong>, aside:<small>{g.rows.length} 个</small>, rows:g.rows.map(x=>({id:x.id,cells:[
-          <span key="name">{x.name}{(x.issuer || x.network) && <small>{[x.issuer,x.network].filter(Boolean).join(" · ")}</small>}</span>,
-          x.type, x.last4 || "—", x.entity.name, accountCurrencies(x).join("、"), inUse(x.id), status(x), actions(x)]}))}));
+    const others = focus ? [] : [{name:"未归入银行",rows:shown.filter(x=>underBank(x.type) && !x.bankId)},
+      ...cardGroups.filter(g=>!bankGroups.includes(g.name)).map(g=>({name:g.name,rows:shown.filter(x=>g.types.includes(x.type))}))].filter(g=>g.rows.length);
     list = <>
       {focus && <p><Link href={"/records?tab=cards"+(showArchived ? "&archived=1" : "")}>返回全部银行与账户</Link></p>}
       {listed.map(b=>{
         const own = shown.filter(x=>x.bankId===b.id), held = own.filter(x=>x.type === "银行账户"), plastic = own.filter(x=>x.type !== "银行账户");
+        const idle = b.entities.filter(e=>!own.some(x=>x.entityId===e.id));
         return <section className="panel flush bank" key={b.id}>
           <div className="panel-head"><div><h2>{focus ? b.name : <Link href={"/records?"+new URLSearchParams({tab:"cards",...(showArchived && {archived:"1"}),bank:b.id})}>{b.name}</Link>}{b.archived && <> <Badge>已归档</Badge></>}</h2>
-            <p className="muted">所属主体：{b.entities.map(e=>e.name).join("、") || "未选择，请点「编辑」补选"}</p></div>
-            <span className="row-actions">{!b.archived && <><Link href={href("cards",{edit:"new",kind:"card",into:b.id})} scroll={false}>添加银行卡</Link><Link href={href("cards",{edit:"new",kind:"account",into:b.id})} scroll={false}>添加账户</Link></>}{editLink("banks",b.id)}</span></div>
+            {(idle.length > 0 || !b.entities.length) && <p className="muted">{own.length ? "还没有账户的主体：" : "所属主体："}{idle.map(e=>e.name).join("、") || "未选择，请点「编辑」补选"}</p>}</div>
+            <span className="row-actions">{!b.archived && <><Link href={href("cards",{edit:"new",kind:"account",into:b.id})} scroll={false}>添加账户</Link><Link href={href("cards",{edit:"new",kind:"card",into:b.id})} scroll={false}>添加银行卡</Link></>}<Link href={href("banks",{edit:b.id})} scroll={false}>编辑银行</Link></span></div>
           {b.notes && <Notes>{b.notes}</Notes>}
           {!own.length && <p className="muted">{showArchived ? "没有已归档的银行卡或账户。" : "还没有银行卡或账户。"}</p>}
-          {held.length > 0 && <><h3>账户 <small>{held.length} 个</small></h3><DataTable headers={["账户名称","尾号","所属主体","币种","用于扣款","状态","操作"]} rows={held.map(x=>[
-            x.name, x.last4 || "—", x.entity.name, accountCurrencies(x).join("、"), inUse(x.id), status(x), actions(x)])}
-            details={held.map(x=>hasDetails(x) ? <Facts key="facts" items={[["户名",x.accountHolder],["银行名称",x.bankName || b.name],["SWIFT/BIC",x.swift],["FPS ID",x.fpsId],["银行地址",x.bankAddress]]}/>
-              : <span key="none" className="muted">还没有填写户名、SWIFT 和银行地址，点「编辑」补充。</span>)}/></>}
-          {plastic.length > 0 && <><h3>银行卡 <small>{plastic.length} 张</small></h3><DataTable headers={["卡片名称","类型","尾号","所属主体","币种","信用额度","到期日期","用于扣款","状态","操作"]} rows={plastic.map(x=>[
-            x.name, x.type, x.last4 || "—", x.entity.name, accountCurrencies(x).join("、"), limit(x), x.expiresOn || "—", inUse(x.id), status(x), actions(x)])}/></>}
+          {held.length > 0 && <>{plastic.length > 0 && <h3>账户 <small>{held.length} 个</small></h3>}<ul className="account-items">{held.map(accountItem)}</ul></>}
+          {plastic.length > 0 && <>{held.length > 0 && <h3>银行卡 <small>{plastic.length} 张</small></h3>}<ul className="account-items">{plastic.map(plasticItem)}</ul></>}
         </section>;
       })}
-      {others.length > 0 && <section className="panel flush"><h2>其他账户</h2><GroupedTable headers={["账户名称","类型","尾号","所属主体","币种","用于扣款","状态","操作"]} groups={others}/></section>}
+      {others.length > 0 && <section className="panel flush bank"><h2>其他账户</h2>{others.map(g=><Fragment key={g.name}><h3>{g.name} <small>{g.rows.length} 个</small></h3><ul className="account-items">{g.rows.map(otherItem)}</ul></Fragment>)}</section>}
       {!listed.length && !others.length && <section className="panel flush"><div className="empty"><h2>{showArchived ? "没有已归档的银行或账户" : "还没有银行或账户"}</h2>{!showArchived && "先添加银行，再在它下面添加银行卡和不同币种的账户。微信、支付宝和虚拟货币钱包用「添加其他账户」。"}</div></section>}
     </>;
   } else if (tab === "bindings") {
@@ -179,7 +184,7 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
     {param("notice") && <p className="notice" role="status">{param("notice")}</p>}
     {!selected && alert}
     {tab !== "bindings" && <div className="toolbar">
-      <div className="chips">{tab !== "entities" && [{id:"",name:"全部主体"},...entities.filter(x=>!x.archived)].map(x=>
+      <div className="chips">{tab !== "entities" && [{id:"",name:"全部主体"},...entities.filter(x=>!x.archived && (!onBanks || x.id === owner || cards.some(c=>c.entityId===x.id) || banks.some(b=>b.entities.some(e=>e.id===x.id))))].map(x=>
         <Link key={x.id} href={"/records?"+new URLSearchParams({tab,...(x.id && {owner:x.id}),...(showArchived && {archived:"1"})})} aria-current={owner===x.id}>{x.name}</Link>)}</div>
       <Link href={"/records?"+new URLSearchParams({tab,...(owner && {owner}),...(!showArchived && {archived:"1"})})}>{showArchived ? "返回使用中" : "查看已归档"}</Link>
     </div>}
@@ -246,7 +251,7 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
             websiteId:account?.websiteId || websiteOptions.find(w=>w.id===param("site"))?.id || "", identifier:account?.identifier || "",
             entityId:account?.entityId || (!account && entityOptions.find(e=>e.id===owner)?.id) || "", cardId:boundCard?.id || "", status:account?.status || "正常", notes:account?.notes || "" }}/>}
           {tab === "cards" && <CardFields editing={Boolean(card)} scope={card ? null : scope} banks={banks.filter(x=>!x.archived || x.id === card?.bankId).map(({id,name})=>({id,name}))} initialBankId={card ? card.bankId ?? "" : into?.id ?? ""} initialEntityId={card?.entityId || newOwner?.id || ""}
-            entities={entities.filter(x=>!x.archived || x.id === card?.entityId).map(({id,name,currency,profile})=>({id,name,currency,holder:profile?.fullName || name}))} details={card ? pickDetails(card) : noDetails} bankDefaults={bankDefaults([...cards].sort((a,b)=>Number(a.archived)-Number(b.archived) || (a.id < b.id ? 1 : -1)))}
+            entities={entities.filter(x=>!x.archived || x.id === card?.entityId).map(({id,name,type,currency,profile})=>({id,name,currency,holder:profile?.fullName || name,type,jurisdiction:profile?.jurisdiction ?? ""}))} details={card ? pickDetails(card) : noDetails} bankDefaults={bankDefaults([...cards].sort((a,b)=>Number(a.archived)-Number(b.archived) || (a.id < b.id ? 1 : -1)))}
             initialType={card?.type || newType} initialCurrency={card?.currency || newOwner?.currency || "CNY"}
             name={card?.name ?? ""} issuer={card?.issuer ?? ""} last4={card?.last4 ?? ""} accountNumber={card?.accountNumber ?? ""} extraCurrencies={card ? accountCurrencies(card).slice(1) : []} expiresOn={card?.expiresOn ?? ""} status={card?.status || "正常"} notes={card?.notes ?? ""}
             fixedTermsCurrency={cardUnit ?? null} historicalTerms={card ? hasCreditTerms(card) : false}
