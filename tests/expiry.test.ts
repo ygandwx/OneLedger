@@ -60,7 +60,7 @@ test("更换新卡会转移全部扣款，旧支出仍属旧卡，未还清时�
   await db.binding.create({ data: { accountId: "acc", cardId: "old", startDate: "2026-01-01" } })
   await item("fee", { cardId: "old", nextDue: "2027-06-30" }); await item("held", { cardId: "old", status: "暂停" }); await item("gone", { cardId: "old", status: "已取消" })
   await db.expense.create({ data: { id: "spent", date: "2026-12-10", cardId: "old", accountId: "acc", websiteId: "site", payerId: "co", ownerId: "co", originalAmount: 1n, originalCurrency: "CNY", bookedAmount: 1n, bookedCurrency: "CNY", categoryId: "cat-other", status: "已入账" } })
-  const newId = await db.$transaction(tx => lib.replaceCard(tx, "old", { name: "新卡", last4: "8888", expiresOn: "2031-01-31" }, { ...closing, outstanding: true }, TODAY))
+  const newId = await db.$transaction(tx => lib.replaceCard(tx, "old", { name: "新卡", number: "8888", expiresOn: "2031-01-31" }, { ...closing, outstanding: true }, TODAY))
   const [old, fresh] = await Promise.all(["old", newId].map(id => db.card.findUniqueOrThrow({ where: { id } })))
   assert.deepEqual([old.status, old.replacementId, old.finalPaymentDue], ["已更换", newId, "2026-12-28"])
   assert.deepEqual([fresh.last4, fresh.creditLimit, fresh.paymentDay, fresh.status], ["8888", 100n, 28, "正常"])
@@ -74,7 +74,7 @@ test("更换新卡会转移全部扣款，旧支出仍属旧卡，未还清时�
 test("更换失败时不留下新卡，销毁后停止提醒", async () => {
   await card("scrap")
   const count = await db.card.count()
-  await assert.rejects(db.$transaction(tx => lib.replaceCard(tx, "scrap", { name: "新", last4: "", expiresOn: "" }, { ...closing, on: "2099-01-01" }, TODAY)), /处理日期/)
+  await assert.rejects(db.$transaction(tx => lib.replaceCard(tx, "scrap", { name: "新", number: "", expiresOn: "" }, { ...closing, on: "2099-01-01" }, TODAY)), /处理日期/)
   assert.equal(await db.card.count(), count)
   await db.$transaction(tx => lib.destroyCard(tx, "scrap", { ...closing, reason: "剪卡" }, TODAY))
   assert.deepEqual(await due("scrap", 365), [])

@@ -17,10 +17,10 @@ export function bankDefaults(accounts: (AccountDetails & { bankId: string | null
 }
 
 /**
- * FPS is Hong Kong's own transfer system. Companies tell where they are registered.
- * People do not, so an account in Hong Kong dollars or with a Hong Kong bank stands in for it.
+ * FPS is Hong Kong's own transfer system. Companies tell where they are registered, people do not.
+ * For them the place of the bank decides or, while that is not filled in, Hong Kong dollars or a Hong Kong SWIFT code.
  */
-export function usesFps(subject: { type: string; jurisdiction: string } | undefined, swift: string, currencies: string[]) {
+export function usesFps(subject: { type: string; jurisdiction: string } | undefined, { region, swift, currencies }: { region: string; swift: string; currencies: string[] }) {
   if (subject?.type !== "个人") return subject?.jurisdiction === "中国香港";
-  return currencies.includes("HKD") || /^\s*[A-Z0-9]{4}HK/i.test(swift);
+  return region ? region === "中国香港" : currencies.includes("HKD") || /^\s*[A-Z0-9]{4}HK/i.test(swift);
 }

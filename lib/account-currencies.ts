@@ -26,7 +26,17 @@ export function storeExtraCurrencies(type: string, currency: string, chosen: str
   return holdsSeveral(type) ? CURRENCIES.filter((c: Currency) => c !== currency && chosen.includes(c)).join(",") : "";
 }
 
-/** The last four digits are always derived from a full number, so lists and choices never need to show it. */
+/** A card is known by its last four digits, or by its whole number when that is wanted in the list. */
+export function readCardNumber(input: string) {
+  const digits = input.replace(/[\s-]/g, "");
+  if (/^\d{4}$/.test(digits)) return { accountNumber: null, last4: digits };
+  if (!/^\d{12,19}$/.test(digits)) throw new Error("完整卡号须为 12 至 19 位数字");
+  return { accountNumber: digits, last4: digits.slice(-4) };
+}
+/** Cards in groups of four, as printed on them. Account numbers stay as they were typed. */
+export const showNumber = (type: string, number: string) => type === "银行账户" ? number : number.replace(/(\d{4})(?=\d)/g, "$1 ");
+
+/** The last four digits are always derived from a full number, so choices never need to show it. */
 export function readAccountNumber(input: string) {
   const accountNumber = input.trim().replace(/\s+/g, " ");
   if (!/^[A-Za-z0-9][A-Za-z0-9 -]{4,39}$/.test(accountNumber)) throw new Error("完整账号须为 5 至 40 位数字或字母，可含空格和短横线");

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { accountCurrencies, accountCurrency, readAccountNumber, storeExtraCurrencies } from "../lib/account-currencies";
+import { accountCurrencies, accountCurrency, readAccountNumber, readCardNumber, showNumber, storeExtraCurrencies } from "../lib/account-currencies";
 import { bankDefaults, noDetails, readAccountDetails, usesFps } from "../lib/account-details";
 
 test("多币种账户优先沿用交易币种，否则用默认币种", () => {
@@ -44,7 +44,16 @@ test("收款资料：SWIFT 规范为大写并校验，新账户沿用同一银�
 });
 
 test("FPS ID 只用于香港公司，以及有港币或香港银行账户的个人", () => {
-  const company = (jurisdiction: string) => usesFps({ type: "公司", jurisdiction }, "ABCDHKHH", ["HKD"]), person = (swift: string, ...held: string[]) => usesFps({ type: "个人", jurisdiction: "" }, swift, held);
+  const company = (jurisdiction: string) => usesFps({ type: "公司", jurisdiction }, { region: "中国香港", swift: "ABCDHKHH", currencies: ["HKD"] }), person = (swift: string, ...held: string[]) => usesFps({ type: "个人", jurisdiction: "" }, { region: "", swift, currencies: held });
   assert.deepEqual([company("中国香港"), company("中国大陆"), company("美国"), company("")], [true, false, false, false]);
-  assert.deepEqual([person("", "CNY", "HKD"), person("abcdhkhh", "USD"), person("ABCDCNBJ", "CNY"), usesFps(undefined, "", ["HKD"])], [true, true, false, false]);
+  const at = (region: string) => usesFps({ type: "个人", jurisdiction: "" }, { region, swift: "ABCDHKHH", currencies: ["HKD"] });
+  assert.deepEqual([at("中国香港"), at("新加坡")], [true, false]);
+  assert.deepEqual([person("", "CNY", "HKD"), person("abcdhkhh", "USD"), person("ABCDCNBJ", "CNY"), usesFps(undefined, { region: "", swift: "", currencies: ["HKD"] })], [true, true, false, false]);
+});
+
+test("银行卡可填后四位或完整卡号，完整卡号按四位一组显示", () => {
+  assert.deepEqual(readCardNumber("0004"), { accountNumber: null, last4: "0004" });
+  assert.deepEqual(readCardNumber("4111 1111-1111 1111"), { accountNumber: "4111111111111111", last4: "1111" });
+  for (const bad of ["", "123", "12345678901", "4111 1111 1111 111x", "1".repeat(20)]) assert.throws(() => readCardNumber(bad), /12 至 19/);
+  assert.deepEqual([showNumber("信用卡", "4111111111111111"), showNumber("借记卡", "6200000000000000005"), showNumber("银行账户", "000-000000-001")], ["4111 1111 1111 1111", "6200 0000 0000 0000 005", "000-000000-001"]);
 });
