@@ -77,6 +77,9 @@ test("IP 表合并单元格的公司往下填，较早的到期日不默认勾�
   // One price over several rows cannot be told apart, and an address inside a known block is nothing new.
   const joint = await plan(workbook([{ name: "IP", merges: ["B2:B3"], rows: [["IP地址", "价格", "用户TG"], ["192.0.2.0/25", 90, "tester"], ["192.0.2.128/25", "", ""], ["192.0.2.9", "", ""]] }]))
   assert.deepEqual([changes(joint), joint.skipped], [[], ["第 2 行：金额 90 由几行共用（合并单元格），没有核对金额"]])
+  // The small blocks of single machines stay out when the block around them is recorded.
+  const parts = await plan(workbook([{ name: "IP-VLAN", rows: [["VLAN", "IPv4网段", "IPv6网段"], ["1", "192.0.2.8/29", "2001:db8:77::/48"]] }]))
+  assert.ok(parts.skipped.some(s => s === "192.0.2.8/29、2001:db8:77::/48在已登记的地址段内，没有单独登记"), parts.skipped.join())
   const early = structuredClone(sheet.rows); early[1][5] = soon.replaceAll("-", "/")
   const again = await plan(workbook([{ ...sheet, rows: early }]))
   assert.deepEqual(changes(again), [["tester", "到期日", later, soon, false]])

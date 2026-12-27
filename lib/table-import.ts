@@ -6,7 +6,7 @@ import { addDays, dateInMonth, todayLocal, validDate } from "./calendar";
 import { hostName, saveDomain } from "./domains";
 import { InvalidRecord } from "./invalid-record";
 import { formatMoney, fromMinor, isCurrency, toMinor } from "./money";
-import { networksOverlap, networkTree, readBlock, readNetwork } from "./network";
+import { networkTree, readBlock, readNetwork } from "./network";
 import { daysBetween } from "./recurrence-dates";
 import { dateOrderOf, headerText, readCurrency, readDay } from "./statement";
 import { TABLE_FIELDS, TABLE_KEYS, TABLE_KINDS, type TableKind } from "./table-fields";
@@ -128,8 +128,15 @@ type Facts = Partial<Record<keyof typeof RESOURCE_LABELS, string>>;
 async function planResources(tx: Tx, kind: "server" | "network", rows: Row[], { entityId, currency, today, mdy }: Settings): Promise<Plan> {
   const type = kind === "server" ? "服务器" : "IP 地址", items: Item[] = [], skipped: string[] = [];
   const [all, customers, entities] = await Promise.all([tx.resource.findMany({ where: { archived: false }, include: withLease }), tx.customer.findMany({ where: { archived: false } }), tx.entity.findMany({ where: { archived: false }, include: { profile: true } })]);
-  /** A single address inside a block that is already recorded needs no record of its own. */
-  const within = (address: string) => { const b = readBlock(address); return Boolean(b && b.first === b.last && [...blocks.values()].some(r => networksOverlap(r.address, address))); };
+  /** Single addresses and the small blocks of one machine (below /24, or /48 and below) are not recorded apart from the recorded block they lie in. */
+  const small = new Set<string>();
+  const within = (address: string) => {
+    const b = readBlock(address); if (!b || blocks.has(address)) return false;
+    const host = b.first === b.last, prefix = Number(address.split("/")[1]);
+    if (!host && prefix < (address.includes(":") ? 48 : 25) || ![...blocks.values()].some(r => { const a = readBlock(r.address)!; return a.version === b.version && a.first <= b.first && b.last <= a.last; })) return false;
+    if (!host) small.add(address);
+    return true;
+  };
   const own = all.filter(r => r.type === type), tree = networkTree(all.filter(r => r.type === "IP 地址")), blocks = new Map(all.filter(r => r.type === "IP 地址" && readBlock(r.address)).map(r => [readNetwork(r.address), r]));
   const order = mdy ? "mdy" : dateOrderOf(rows.map(r => r.get("expiresOn"))).order, seen = new Set<string>(), wanted = new Map<string, { lease: Held; rows: Wanted[] }>();
   let unchanged = 0;
@@ -153,7 +160,7 @@ async function planResources(tx: Tx, kind: "server" | "network", rows: Row[], { 
     if (targets.length > target.length) skipped.push(`${where}：与前面的行重复`);
     const purpose = /自用/.test(state) ? "自用" : /预留/.test(state) ? "预留" : "", expiresOn = readDay(row.get("expiresOn"), order);
     if (row.get("expiresOn") && !expiresOn) skipped.push(`${where}：看不懂到期日「${row.get("expiresOn").slice(0, 20)}」`);
-    const asked: Wanted = { row, expiresOn, cycle: cycleOf(row.get("cycle")), amount: row.joint("amount") ? "" : row.get("amount"), deposit: row.joint("deposit") ? "" : row.get("deposit"), contract: contractOf(row.get("contractState")), ips: kind === "server" ? addressesOf(row.get("ips")) : [] };
+    const asked: Wanted = { row, expiresOn, cycle: cycleOf(row.get("cycle")), amount: row.joint("amount") ? "" : row.get("amount"), deposit: row.joint("deposit") ? "" : row.get("deposit"), contract: contractOf(row.get("contractState")), ips: kind === "server" ? addressesOf(row.get("ips")).filter(ip => !within(ip)) : [] };
     if (row.joint("amount") && row.get("amount") && !rows.some(r => r.number === row.number - 1 && r.joint("amount") && r.get("amount") === row.get("amount"))) skipped.push(`${where}：金额 ${row.get("amount")} 由几行共用（合并单元格），没有核对金额`);
     const email = row.get("email"), telegram = row.get("telegram").replace(/^@/, ""), named = row.get("customer"), who = telegram || named || email;
     const customer = customers.find(c => email && c.email.toLowerCase() === email.toLowerCase()) ?? customers.find(c => telegram && c.telegram.replace(/^@/, "").toLowerCase() === telegram.toLowerCase()) ?? customers.find(c => who && same(c.name, who));
@@ -201,6 +208,7 @@ async function planResources(tx: Tx, kind: "server" | "network", rows: Row[], { 
     const item = leaseItem(lease, found, theirs(lease.customerId), lease.uses.every(u => u.resource.type === type ? seen.has(u.resourceId) : kind === "server" && u.resource.type === "IP 地址"), today);
     if (item) items.push(item); else unchanged++;
   }
+  if (small.size) skipped.push(`${[...small].slice(0, 2).join("、")}${small.size > 2 ? ` 等 ${small.size} 个小段` : ""}在已登记的地址段内，没有单独登记`);
   return { items, same: unchanged, skipped, missing: kind === "server" ? own.filter(r => !seen.has(r.id)).map(r => r.name) : [] };
 }
 const plainAmount = (text: string, currency: string) => { const amount = amountOf(text, currency); return amount === null ? "" : fromMinor(amount, currency); };
