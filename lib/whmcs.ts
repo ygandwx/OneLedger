@@ -10,8 +10,8 @@ import { settleNotices } from "./notices";
 import { isWallet } from "./payment";
 import { lookupRate, syncRates } from "./rates";
 import { closedCardStatuses } from "./records";
-import { askWhmcs, dayOf, listAll, listOf, plain, siteUrl, type Row } from "./whmcs-api";
-import { amountText, INTERVALS, OPEN_STATES } from "./whmcs-terms";
+import { askWhmcs, dayOf, listAll, listOf, NotWhmcs, plain, Refused, siteUrl, type Row } from "./whmcs-api";
+import { amountText, INTERVALS, OPEN_STATES, readLog } from "./whmcs-terms";
 
 type Tx = Prisma.TransactionClient;
 export const WHMCS_NOTICE = "WHMCS 同步";
@@ -38,8 +38,42 @@ export async function saveSite(tx: Tx, id: string, form: FormData, today: string
   return old ? tx.whmcsSite.update({ where: { id }, data }) : tx.whmcsSite.create({ data });
 }
 
+/** Finds the folder WHMCS is in when the address points below it, for example at the folder of its admin pages. */
+async function locate(site: WhmcsSite): Promise<WhmcsSite> {
+  let first: unknown;
+  for (let url = site.url; ; url = url.slice(0, url.lastIndexOf("/"))) {
+    let problem: Error | undefined;
+    try { await askWhmcs({ ...site, url }, "GetPaymentMethods"); } catch (error) { problem = error as Error; }
+    if (url === site.url) { if (!problem) return site; if (!(problem instanceof NotWhmcs)) throw problem; }
+    // Further up only an answer from WHMCS itself counts, though it may be a refusal.
+    else if (!problem || problem instanceof Refused) {
+      if (await db.whmcsSite.count({ where: { url, id: { not: site.id } } })) throw new InvalidRecord(`WHMCS 的地址是 ${url}，这个网站已经添加过`);
+      const found = await db.whmcsSite.update({ where: { id: site.id }, data: { url } });
+      if (problem) throw new InvalidRecord(`地址已自动改为 ${url}。${problem.message}`);
+      return found;
+    }
+    first ??= problem;
+    if (new URL(url).origin === url) throw first;
+  }
+}
+const LOGGED = 30;
+async function note(id: string, what: string, ok: boolean, text: string) {
+  await db.$transaction(async tx => {
+    const site = await tx.whmcsSite.findUnique({ where: { id }, select: { log: true } });
+    if (site) await tx.whmcsSite.update({ where: { id }, data: { lastError: ok ? "" : text, log: JSON.stringify([{ at: new Date().toISOString(), what, ok, text }, ...readLog(site.log)].slice(0, LOGGED)) } });
+    if (site && ok && what !== TEST) await settleNotices(tx, WHMCS_NOTICE, id);
+  });
+}
+const TEST = "测试连接";
+const reasonOf = (error: unknown) => error instanceof InvalidRecord ? error.message : "同步时出错，请稍后重试";
+
 /** Asks for everything a sync needs, so that a missing permission shows up at once. */
-export async function testSite(site: WhmcsSite) {
+export async function testSite(given: WhmcsSite) {
+  try { const text = await tryOut(given); await note(given.id, TEST, true, text); return text; }
+  catch (error) { await note(given.id, TEST, false, reasonOf(error)); throw error; }
+}
+async function tryOut(given: WhmcsSite) {
+  const site = await locate(given);
   const methods = await askWhmcs(site, "GetPaymentMethods");
   await askWhmcs(site, "GetCurrencies");
   const [clients, invoices] = [await askWhmcs(site, "GetClients", { limitnum: 1 }), await askWhmcs(site, "GetInvoices", { limitnum: 1, orderby: "id", order: "desc" })];
@@ -49,7 +83,7 @@ export async function testSite(site: WhmcsSite) {
   if (client) await askWhmcs(site, "GetClientsDetails", { clientid: Number(client.id) });
   await askWhmcs(site, "GetTransactions", { transid: "oneledger-test" });
   await saveGateways(db, site.id, methods, []);
-  return `共 ${Number(invoices.totalresults ?? 0)} 份账单、${Number(clients.totalresults ?? 0)} 个客户`;
+  return `${site.url === given.url ? "" : `地址已自动改为 ${site.url}，`}共 ${Number(invoices.totalresults ?? 0)} 份账单、${Number(clients.totalresults ?? 0)} 个客户`;
 }
 async function saveGateways(tx: Tx, siteId: string, answer: Row, used: string[]) {
   const known = new Map((await tx.whmcsGateway.findMany({ where: { siteId } })).map(g => [g.module, g]));
@@ -76,20 +110,22 @@ export const receivingAccounts = (reader: Tx = db) => reader.card.findMany({ whe
 const stampOf = (row: Row, keys: string[]) => createHash("sha256").update(JSON.stringify(keys.map(k => row[k] ?? ""))).digest("hex").slice(0, 24);
 const INVOICE_KEYS = ["date", "duedate", "datepaid", "subtotal", "credit", "tax", "tax2", "total", "status", "paymentmethod", "updated_at"];
 type Result = { invoices: number; payments: number; booked: number; waiting: number };
+export const syncText = (r: Result) => `新增 ${r.invoices} 份账单、${r.payments} 笔收付款` + (r.booked ? `，自动入账 ${r.booked} 笔` : "") + `，待入账 ${r.waiting} 笔`;
 const running = new Map<string, Promise<Result>>();
 /** Pressing the button while the hourly run is busy waits for that run. */
-export function syncSite(id: string, budget = 45000) {
+export function syncSite(id: string, budget = 45000, what = "手动同步") {
   const busy = running.get(id);
   if (busy) return busy;
   const run = (async () => {
     const site = await db.whmcsSite.findUniqueOrThrow({ where: { id } });
     await db.whmcsSite.update({ where: { id }, data: { lastTriedAt: new Date() } });
     try {
-      const result = await pull(site, Date.now() + budget);
-      await db.$transaction(async tx => { await tx.whmcsSite.update({ where: { id }, data: { lastSyncAt: new Date(), lastError: "" } }); await settleNotices(tx, WHMCS_NOTICE, id); });
+      const result = await pull(site.lastSyncAt ? site : await locate(site), Date.now() + budget);
+      await db.whmcsSite.update({ where: { id }, data: { lastSyncAt: new Date() } });
+      await note(id, what, true, syncText(result));
       return result;
     } catch (error) {
-      await db.whmcsSite.updateMany({ where: { id }, data: { lastError: error instanceof InvalidRecord ? error.message : "同步时出错，请稍后重试" } });
+      await note(id, what, false, reasonOf(error));
       throw error;
     }
   })().finally(() => running.delete(id));
@@ -357,7 +393,7 @@ export async function deleteSite(tx: Tx, id: string) {
 export async function syncDue(now = Date.now()) {
   for (const site of await db.whmcsSite.findMany({ where: { everyHours: { gt: 0 } } })) {
     if (site.lastTriedAt && now - site.lastTriedAt.getTime() < site.everyHours * 3600000 - 600000) continue;
-    try { await syncSite(site.id, 600000); } catch (error) { console.error("WHMCS 同步失败", error instanceof Error ? error.message : "未知错误"); }
+    try { await syncSite(site.id, 600000, "自动同步"); } catch (error) { console.error("WHMCS 同步失败", error instanceof Error ? error.message : "未知错误"); }
   }
 }
 /** What the daily reminder says about sites that are meant to sync by themselves. */

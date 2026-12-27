@@ -5,6 +5,10 @@ export const INVOICE_STATES: Record<string, string> = { Draft: "草稿", Unpaid:
 /** WHMCS calls an invoice overdue only by its date. */
 export const OPEN_STATES = ["Unpaid", "Payment Pending", "Collections"];
 export const invoiceState = (i: { status: string; dueOn: string | null }, today: string) => i.status === "Unpaid" && i.dueOn && i.dueOn < today ? "已逾期" : INVOICE_STATES[i.status] ?? i.status;
+/** One line of a site's log. */
+export type LogEntry = { at: string; what: string; ok: boolean; text: string };
+export function readLog(text: string): LogEntry[] { try { const list = JSON.parse(text); return Array.isArray(list) ? list : []; } catch { return []; } }
+
 export const INTERVALS = [[0, "不自动同步"], [1, "每小时"], [6, "每 6 小时"], [24, "每天"]] as const;
 
 type Money = { total: string; received: string };

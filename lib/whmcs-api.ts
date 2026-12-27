@@ -1,13 +1,18 @@
 import { request, type RequestOptions } from "node:https";
 import { isIP } from "node:net";
 import { InvalidRecord } from "./invalid-record";
-import { netProblem, publicLookup } from "./public-net";
+import { isCloudflare, netProblem, publicLookup } from "./public-net";
 
 export type Access = { url: string; identifier: string; secret: string; accessKey: string };
 export type Row = Record<string, unknown>;
 /** Everything this program ever asks of WHMCS. None of it changes anything there. */
 export const ACTIONS = ["GetPaymentMethods", "GetCurrencies", "GetClients", "GetClientsDetails", "GetInvoices", "GetInvoice", "GetTransactions"] as const;
 type Action = typeof ACTIONS[number];
+
+/** Something answered, but it was not the interface of WHMCS. */
+export class NotWhmcs extends InvalidRecord {}
+/** WHMCS itself said no. */
+export class Refused extends InvalidRecord {}
 
 /** Only public addresses with a valid certificate. Tests put their own server here. */
 export const transport: { options: RequestOptions } = { options: { lookup: publicLookup } };
@@ -39,6 +44,7 @@ function post(target: URL, body: string): Promise<{ status: number; location: st
 
 function refusal(message: string, action: string) {
   const address = /invalid ip:?\s*([0-9a-f.:]+)/i.exec(message)?.[1];
+  if (address && isCloudflare(address)) return `WHMCS 看到的是 Cloudflare 的 IP ${address}，不是这台服务器的。请不要把它加入白名单，否则经过 Cloudflare 的访问都能通过。请先在 WHMCS 后台的常规设置 → 安全里设置可信代理，让它识别真实 IP`;
   if (address) return `WHMCS 拒绝了这台服务器的 IP ${address}。请在 WHMCS 后台的常规设置 → 安全 → API IP 访问限制里加入它，或填写访问密钥`;
   if (/authentication failed|invalid (username|identifier|credentials)/i.test(message)) return "接口标识或密钥不正确";
   if (/permission|not allowed|not authori[sz]ed|access denied/i.test(message)) return `这个接口凭证没有 ${action} 权限，请在 WHMCS 的 API 角色里勾选`;
@@ -56,14 +62,14 @@ export async function askWhmcs(access: Access, action: Action, values: Record<st
   // Sending the credentials on to wherever a redirect points is not worth the convenience.
   if (answer.status >= 300 && answer.status < 400) {
     let to = ""; try { const url = new URL(answer.location, access.url); to = url.origin + url.pathname.replace(/\/includes\/api\.php$/, ""); } catch { /* Said without the address. */ }
-    throw new InvalidRecord("这个地址会跳转" + (to ? `到 ${to}` : "") + "，请改填跳转后的 WHMCS 地址");
+    throw new NotWhmcs("这个地址会跳转" + (to ? `到 ${to}` : "") + "，请改填跳转后的 WHMCS 地址");
   }
   let data: unknown;
   try { data = JSON.parse(answer.text.replace(/^\uFEFF/, "").trim()); } catch { data = null; }
-  if (!data || typeof data !== "object" || Array.isArray(data)) throw new InvalidRecord(answer.status === 404 ? "这个地址下没有 WHMCS 接口，请核对地址，注意是否装在子目录里"
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw new NotWhmcs(answer.status === 404 ? "这个地址下没有 WHMCS 接口，请核对地址，注意是否装在子目录里"
     : `没有收到 WHMCS 的数据（HTTP ${answer.status}）。可能被网站防火墙拦截，例如 Cloudflare，请放行 /includes/api.php`);
   const row = data as Row;
-  if (row.result !== "success") throw new InvalidRecord(refusal(String(row.message ?? ""), action));
+  if (row.result !== "success") throw new Refused(refusal(String(row.message ?? ""), action));
   return row;
 }
 

@@ -15,10 +15,10 @@ import { listWindow } from "@/lib/list-window";
 import { accountName, isWallet } from "@/lib/payment";
 import { bookedPayments, firstDay, receivingAccounts, suggestPayments, waitingPayments } from "@/lib/whmcs";
 import { ACTIONS } from "@/lib/whmcs-api";
-import { INTERVALS, invoiceState, left, OPEN_STATES, showAmount, sumAmounts, unexplained } from "@/lib/whmcs-terms";
+import { INTERVALS, invoiceState, left, OPEN_STATES, readLog, showAmount, sumAmounts, unexplained } from "@/lib/whmcs-terms";
 import { PaymentReview, WhmcsButton, WhmcsForm } from "./forms";
 
-type Query = { view?: string; source?: string; gateway?: string; q?: string; page?: string; open?: string; edit?: string; notice?: string; problem?: string };
+type Query = { view?: string; source?: string; gateway?: string; q?: string; page?: string; open?: string; edit?: string; log?: string; notice?: string; problem?: string };
 const invoiceViews = { "": "待支付", paid: "已支付", closed: "其他账单" } as const, paymentViews = { book: "待入账", booked: "已入账", ignored: "已忽略" } as const;
 const nowrap = { whiteSpace: "nowrap" } as const;
 const label = (c: Awaited<ReturnType<typeof receivingAccounts>>[number]) => [accountName(c), c.last4 && "尾号 " + c.last4, isWallet(c.type) ? "" : currencyNote(c), c.entity.name].filter(Boolean).join(" · ");
@@ -46,9 +46,9 @@ export default async function Whmcs({ searchParams }: { searchParams: Promise<Qu
     Promise.all([...Object.values(states).map(state => db.whmcsInvoice.count({ where: { AND: [invoiceWhere, state] } })), ...Object.values(kinds).map(kind => db.whmcsPayment.count({ where: { AND: [paymentWhere, kind] } }))]),
     db.whmcsInvoice.findMany({ where: { AND: [invoiceWhere, states[""]] }, select: { total: true, received: true, currency: true } }), db.whmcsPayment.count({ where: { ...bookedPayments, alert: { not: "" } } }),
   ]);
-  const editing = query.edit === "new" ? null : sites.find(s => s.id === query.edit), adding = query.edit === "new", owed = sumAmounts(open.map(i => ({ amount: left(i), currency: i.currency })));
+  const editing = query.edit === "new" ? null : sites.find(s => s.id === query.edit), adding = query.edit === "new", logged = sites.find(s => s.id === query.log), owed = sumAmounts(open.map(i => ({ amount: left(i), currency: i.currency })));
   const tab = (name: string, text: string, i: number) => ({ href: "/whmcs?" + new URLSearchParams({ ...keep, view: name }), text: `${text} ${counts[i]}`, active: name === view });
-  const time = new Intl.DateTimeFormat("zh-CN", { timeZone: process.env.TZ || "Asia/Shanghai", dateStyle: "medium", timeStyle: "short" }), total = counts[[...Object.keys(invoiceViews), ...Object.keys(paymentViews)].indexOf(view)];
+  const zone = { timeZone: process.env.TZ || "Asia/Shanghai" }, time = new Intl.DateTimeFormat("zh-CN", { ...zone, dateStyle: "medium", timeStyle: "short" }), exact = new Intl.DateTimeFormat("zh-CN", { ...zone, dateStyle: "medium", timeStyle: "medium" }), total = counts[[...Object.keys(invoiceViews), ...Object.keys(paymentViews)].indexOf(view)];
 
   return <><PageHead title="WHMCS 账单" description="从 WHMCS 读取待支付和已支付的账单，核对后把收款记入收支。不会改动 WHMCS 里的内容。"><Link className="btn" href={at({ edit: "new" })} scroll={false}>添加站点</Link></PageHead>
     {query.notice && <p className="notice" role="status">{query.notice}</p>}
@@ -57,7 +57,7 @@ export default async function Whmcs({ searchParams }: { searchParams: Promise<Qu
       <section className="panel flush"><DataTable compact headers={["站点", "归属主体", "自动同步", "上次同步", "操作"]} rows={sites.map(s => { const unset = s.gateways.filter(g => !g.cardId).length; return [
         <span key="name"><strong>{s.name}</strong><small>{s.url.replace("https://", "")}</small></span>, s.entity.name, <span key="auto">{INTERVALS.find(([hours]) => hours === s.everyHours)?.[1]}<small>{s.autoBook ? "收款自动入账" : "收款核对后入账"}</small></span>,
         <span key="last">{s.lastSyncAt ? time.format(s.lastSyncAt) : "还没有同步"}{s.lastError && <small className="bad-text">{s.lastError}</small>}{unset > 0 && <small>{unset} 种支付方式未选收款账户</small>}</span>,
-        <span key="actions" className="row-actions"><WhmcsButton op="sync" id={s.id} back={back} label="立即同步" busy="同步中…" className="secondary"/><Link href={at({ edit: s.id })} scroll={false}>设置</Link></span>]; })}/></section>
+        <span key="actions" className="row-actions"><WhmcsButton op="sync" id={s.id} back={back} label="立即同步" busy="同步中…" className="secondary"/><Link href={at({ edit: s.id })} scroll={false}>设置</Link><Link href={at({ log: s.id })} scroll={false}>日志</Link></span>]; })}/></section>
       <Tabs label="账单和收付款" links={[...Object.entries(invoiceViews), ...Object.entries(paymentViews)].map(([name, text], i) => tab(name, text, i))}/>
       <div className="toolbar"><FilterForm className="actions">{view && <input type="hidden" name="view" value={view}/>}
         {several && <select name="source" aria-label="站点" defaultValue={source} style={{ width: 170 }}><option value="">全部站点</option>{sites.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select>}
@@ -66,7 +66,8 @@ export default async function Whmcs({ searchParams }: { searchParams: Promise<Qu
         {view === "" && owed.length > 0 && <span className="muted">待收 {owed.join("，")}</span>}</div>
       {view in invoiceViews ? <Invoices/> : view === "book" ? <Review/> : <Payments/>}</>}
     {(adding || editing) && <SiteDrawer/>}
-    {query.open && !adding && !editing && <InvoiceDrawer id={query.open}/>}
+    {logged && !adding && !editing && <LogDrawer site={logged}/>}
+    {query.open && !adding && !editing && !logged && <InvoiceDrawer id={query.open}/>}
   </>;
 
   async function clientNames(rows: { siteId: string; clientId: number }[]) {
@@ -119,14 +120,21 @@ export default async function Whmcs({ searchParams }: { searchParams: Promise<Qu
         <WhmcsForm op="client" id={client.id} back={here} submitLabel="保存" inline><label>对应「用户管理」里的用户<select name="customerId" defaultValue={client.customerId ?? ""}><option value="">不关联</option>{!client.customerId && <option value="new">按 WHMCS 资料新建用户</option>}{customers.filter(c => !c.archived || c.id === client.customerId).map(c => <option key={c.id} value={c.id}>{c.name}{c.company && `（${c.company}）`}</option>)}</select></label></WhmcsForm></section>}
     </Drawer>;
   }
+  function LogDrawer({ site }: { site: typeof sites[number] }) {
+    return <Drawer key={"log" + site.id} wide title="同步日志" description={site.name} closeHref={at()}>
+      <p className="muted">最近 30 次测试连接和同步的结果，最新的在最前面。</p>
+      <DataTable headers={["时间", "操作", "结果"]} empty="还没有测试或同步过。" rows={readLog(site.log).map(l => [<span key="at" style={nowrap}>{exact.format(new Date(l.at))}</span>, <span key="what" style={nowrap}>{l.what}</span>,
+        <span key="text"><Badge>{l.ok ? "成功" : "失败"}</Badge><small className={l.ok ? undefined : "bad-text"}>{l.text}</small></span>])}/>
+    </Drawer>;
+  }
   async function SiteDrawer() {
     const [entities, websites, categories, accounts] = await Promise.all([db.entity.findMany({ where: { OR: [{ archived: false }, { id: editing?.entityId ?? "" }] }, orderBy: [{ type: "desc" }, { name: "asc" }] }), db.website.findMany({ where: { OR: [{ archived: false }, { id: editing?.websiteId ?? "" }] }, orderBy: { name: "asc" } }), db.category.findMany({ where: { kind: "收入" }, orderBy: { name: "asc" } }), receivingAccounts()]);
-    return <Drawer key={"edit" + (editing?.id ?? "new")} wide title={editing ? "WHMCS 站点设置" : "添加 WHMCS 站点"} description={editing?.name} closeHref={at()}>
+    return <Drawer key={"edit" + (editing ? editing.id + editing.url : "new")} wide title={editing ? "WHMCS 站点设置" : "添加 WHMCS 站点"} description={editing?.name} closeHref={at()}>
       {query.problem && <p className="notice error" role="alert">{query.problem}</p>}{query.notice && editing && <p className="notice" role="status">{query.notice}</p>}
       {editing && editing.gateways.length > 0 && <section><h3>支付方式对应的收款账户</h3><p className="muted">收款按这里的选择入账。账户属于个人时，自动记为个人代收，出现在「公司间往来」。</p><ul className="hints muted"><li>Stripe、Antom、Cryptomus 等先到平台、再提现的，请在<Link href="/records?tab=cards">银行与账户</Link>用「添加其他账户」各建一个（类型选「其他」），不要直接选银行账户。提现到银行时记一笔转账，否则导入银行流水时会重复计收入。</li><li>对私收款建议在 WHMCS 里单独设一种支付方式，才能对应到个人账户。</li></ul>
         <WhmcsForm op="cards" id={editing.id} back={back} submitLabel="保存收款账户" inline><div className="grid">{editing.gateways.map(g => <label key={g.id}>{g.name}<select name={"card:" + g.id} defaultValue={g.cardId ?? ""}><option value="">未选择，核对时再选</option>{accounts.map(c => <option key={c.id} value={c.id}>{label(c)}</option>)}</select></label>)}</div></WhmcsForm></section>}
       <section>{editing && <h3>连接和同步</h3>}<WhmcsForm op="save" id={editing?.id} back={back} submitLabel="保存并测试连接" cancelHref={at()}><div className="grid">
-        <label className="wide"><span className="required">WHMCS 地址</span><input name="url" required maxLength={300} defaultValue={editing?.url} placeholder="https://example.com/billing" autoComplete="off"/><small>客户登录 WHMCS 的网址，装在子目录里时请带上目录。</small></label>
+        <label className="wide"><span className="required">WHMCS 地址</span><input name="url" required maxLength={300} defaultValue={editing?.url} placeholder="https://example.com/billing" autoComplete="off"/><small>客户登录 WHMCS 的网址，不是后台登录地址。装在子目录里时请带上目录。</small></label>
         <label><span className="required">归属主体</span><select name="entityId" required defaultValue={editing?.entityId ?? ""}><option value="" disabled>请选择</option>{entities.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}</select><small>这个站点的收入都归它。</small></label>
         <label>站点名称<input name="name" maxLength={100} defaultValue={editing?.name} placeholder="留空则用域名"/></label>
         <label><span className="required">接口标识（Identifier）</span><input name="identifier" required maxLength={200} defaultValue={editing?.identifier} autoComplete="off"/></label>

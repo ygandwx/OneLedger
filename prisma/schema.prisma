@@ -837,6 +837,8 @@ model WhmcsSite {
   lastTriedAt DateTime?
   lastSyncAt  DateTime?
   lastError   String         @default("")
+  /// The latest tests and syncs with their outcome, newest first, as JSON.
+  log         String         @default("[]")
   gateways    WhmcsGateway[]
   clients     WhmcsClient[]
   invoices    WhmcsInvoice[]

@@ -8,7 +8,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { PrismaClient } from "@prisma/client"
 import { ACTIONS, dayOf, listOf, plain, siteUrl, transport } from "../lib/whmcs-api"
-import { amountText, invoiceState, left, sumAmounts, unexplained } from "../lib/whmcs-terms"
+import { amountText, invoiceState, left, readLog, sumAmounts, unexplained } from "../lib/whmcs-terms"
 import { balances } from "../lib/intercompany"
 import { mockWhmcs } from "./whmcs-mock"
 
@@ -76,6 +76,24 @@ test("保存站点，并说明连接失败的原因", async () => {
   assert.match(await lib.testSite(await db.whmcsSite.findUniqueOrThrow({ where: { id: site } })), /7 份账单、3 个客户/)
   const options = transport.options; transport.options = { ...options, ca: undefined }
   assert.match(await reason(""), /证书无效/); transport.options = options
+})
+
+test("填成后台地址时找到正确的地址，每次测试都记入日志", async () => {
+  const row = () => db.whmcsSite.findUniqueOrThrow({ where: { id: site } }), put = async (url: string) => { await db.whmcsSite.update({ where: { id: site }, data: { url } }); return row() }, good = "https://my.example.com/billing"
+  assert.match(await lib.testSite(await put(good + "/admin/x")), /地址已自动改为 https:\/\/my\.example\.com\/billing，共/)
+  assert.equal((await row()).url, good)
+  // The right place is kept even when WHMCS refuses for another reason.
+  state.refuse = "Invalid IP 172.68.1.1"
+  await assert.rejects(lib.testSite(await put(good + "/admin")), /地址已自动改为 .*Cloudflare 的 IP 172\.68\.1\.1.*不要把它加入白名单/)
+  state.refuse = ""
+  assert.equal((await row()).url, good)
+  // Nothing above answers as WHMCS, so the address stays as it was typed.
+  await assert.rejects(lib.testSite(await put("https://my.example.com/elsewhere/a")), /没有 WHMCS 接口/)
+  assert.equal((await row()).url, "https://my.example.com/elsewhere/a")
+  const log = readLog((await row()).log)
+  assert.deepEqual([log.slice(0, 3).map(l => l.ok), log[0].what, log.length <= 30, /没有 WHMCS 接口/.test((await row()).lastError)], [[false, false, true], "测试连接", true, true])
+  await lib.testSite(await put(good))
+  assert.equal((await row()).lastError, "")
 })
 
 test("同步待支付和已支付账单、收付款与客户，多页也能取全", async () => {
@@ -172,6 +190,7 @@ test("取不全时不更新，失败会记下原因，每天提醒，成功后�
   state.refuse = "Invalid IP 203.0.113.9"
   await assert.rejects(lib.syncSite(site), /203\.0\.113\.9/)
   assert.match(lib.siteProblem(await db.whmcsSite.findUniqueOrThrow({ where: { id: site } })), /同步失败/)
+  assert.deepEqual(readLog((await db.whmcsSite.findUniqueOrThrow({ where: { id: site } })).log).slice(0, 1).map(l => [l.what, l.ok]), [["手动同步", false]])
   const { runDaily } = await import("../lib/reminders")
   await runDaily()
   assert.equal(await db.notification.count({ where: { itemType: lib.WHMCS_NOTICE, channel: "站内", read: false } }), 1)
@@ -181,6 +200,7 @@ test("取不全时不更新，失败会记下原因，每天提醒，成功后�
   state.refuse = ""
   await lib.syncDue(Date.now() + 24 * 3600000)
   assert.ok(state.seen.length > asked)
+  assert.deepEqual(readLog((await db.whmcsSite.findUniqueOrThrow({ where: { id: site } })).log).slice(0, 1).map(l => [l.what, l.ok]), [["自动同步", true]])
   assert.deepEqual([(await db.whmcsSite.findUniqueOrThrow({ where: { id: site } })).lastError, await db.notification.count({ where: { itemType: lib.WHMCS_NOTICE, read: false, channel: "站内" } }), await db.whmcsInvoice.count({ where: { gone: true } })], ["", 0, before])
 })
 

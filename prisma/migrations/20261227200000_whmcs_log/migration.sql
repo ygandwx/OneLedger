@@ -1,0 +1,1 @@
+ALTER TABLE "WhmcsSite" ADD COLUMN "log" TEXT NOT NULL DEFAULT '[]';
