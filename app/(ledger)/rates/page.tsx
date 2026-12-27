@@ -50,7 +50,7 @@ export default async function Rates({ searchParams }: { searchParams: Promise<Qu
     </section>
     <section className="panel flush" id="records"><h2>报价记录 · 1 {from} 兑 {to}</h2>
       {series.some(point => point.source === "折算") && <p className="muted note">来源为「折算」的，由当天其他币种的报价换算得出。</p>}
-      <DataTable headers={["报价日期", "汇率", "较上一条", "来源"]} numeric={[1, 2]} rows={rows} pageSize={10} unit="条"/>
+      <DataTable headers={["报价日期", "汇率", "较上一条", "来源"]} numeric={[1, 2]} rows={rows} unit="条"/>
     </section>
     <RateForms key={base + currency} today={today} base={base} quote={currency}/></>;
 }

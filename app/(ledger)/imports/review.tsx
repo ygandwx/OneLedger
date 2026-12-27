@@ -5,13 +5,12 @@ import { submitImport } from "./actions";
 
 type Option = { id: string; name: string };
 export type ReviewRow = { id: string; date: string; kind: string; amount: string; counterparty: string; description: string; method: string; note: string; duplicate: string; website: string; categoryId: string; ownerId: string; source: string };
-const PAGE = 50;
 
 /** Rows wait here until someone confirms them. Anything that looks recorded already, or cannot be placed, starts unticked. */
 export function ImportReview({ id, rows, categories, owners, sources }: { id: string; rows: ReviewRow[]; categories: Record<string, Option[]>; owners: Option[]; sources: Option[] | null }) {
   const [draft, setDraft] = useState(rows), [ticked, setTicked] = useState(() => new Set(rows.filter(r => !r.duplicate && !r.note && r.source).map(r => r.id)));
   const [error, submit, pending] = useActionState(submitImport, "");
-  const { start, end, foot, top } = usePaged(draft.length, { fallback: PAGE, unit: "笔" }), shown = draft.slice(start, end), chosen = draft.filter(r => ticked.has(r.id));
+  const { start, end, foot, top } = usePaged(draft.length, { unit: "笔" }), shown = draft.slice(start, end), chosen = draft.filter(r => ticked.has(r.id));
   const change = (ids: Set<string>, changes: Partial<ReviewRow>, kind?: string) => setDraft(old => old.map(r => ids.has(r.id) && (!kind || r.kind === kind) ? { ...r, ...changes } : r));
   const tick = (ids: string[], on: boolean) => setTicked(old => { const next = new Set(old); for (const x of ids) if (on) next.add(x); else next.delete(x); return next; });
   const send = (op: string) => { const form = new FormData(); form.set("id", id); form.set("op", op); form.set("choices", JSON.stringify(chosen.map(({ id, categoryId, ownerId, source }) => ({ id, categoryId, ownerId, source })))); startTransition(() => submit(form)); };

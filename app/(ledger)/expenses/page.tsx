@@ -10,6 +10,7 @@ import { ENTRY_KINDS, ENTRY_STATUSES, entryNet, type Option } from "@/lib/expens
 import { accountName, describePayment, FUNDING_FILTERS, fundingFilter, isWallet, walletFilter } from "@/lib/payment";
 import { DataTable } from "@/components/data-table";
 import { PageFoot } from "@/components/paging";
+import { FilterForm } from "@/components/filter-form";
 import { Badge, PageHead } from "@/components/page";
 import { Drawer } from "@/components/drawer";
 import { EntryFiles, EntryUpload } from "../files/entry-files";
@@ -67,7 +68,7 @@ export default async function Expenses({ searchParams }: { searchParams: Promise
       <details className="menu"><summary className="btn secondary">复制上一条</summary><div><Link href="/expenses/new?copy=last">上一条支出</Link><Link href="/expenses/new?copy=last&kind=收入">上一条收入</Link></div></details>
       <Link className="btn secondary" href="/expenses/new?kind=收入">记收入</Link><Link className="btn" href="/expenses/new">记支出</Link></PageHead>
     {field("notice") && <p className="notice" role="status">{field("notice")}</p>}
-    <form className="panel"><div className="grid">
+    <FilterForm className="panel"><div className="grid">
         <label>起始日期<input type="date" name="start" defaultValue={start} /></label><label>截止日期<input type="date" name="end" defaultValue={end} /></label>
         {filter("kind", "收支类型", ENTRY_KINDS.map(kind => ({ id: kind, name: kind })))}
         {filter("entity", "主体", entities)}</div>
@@ -78,7 +79,7 @@ export default async function Expenses({ searchParams }: { searchParams: Promise
         {filter("funding", "钱包资金来源", Object.entries(FUNDING_FILTERS).map(([id, name]) => ({ id, name })))}{filter("category", "分类", categories)}
         {filter("status", "状态", [...new Set([...ENTRY_STATUSES.支出, ...ENTRY_STATUSES.收入, "已退款"])].map(s => ({ id:s, name:s })))}
       </div></details>
-      <div className="actions" style={{ marginTop: 14 }}><button>筛选</button>{filtered && <Link className="btn secondary" href="/expenses">清空条件</Link>}</div></form>
+      {filtered && <div className="actions" style={{ marginTop: 14 }}><Link className="btn secondary" href="/expenses">清空条件</Link></div>}</FilterForm>
     <section className="panel flush"><h2>{filtered ? "筛选结果" : "全部记录"} <small>{count} 笔</small></h2>
       <DataTable whole headers={["日期", "项目", "主体", "收付款账户", "分类", "状态", "金额", "操作"]} numeric={[6]} empty={filtered ? "没有符合条件的记录" : "还没有收支记录"} rows={expenses.map(e => { const payment = describePayment(e.card, e.wallet); const income = e.kind === "收入"; return [
         <span key="date" style={{ whiteSpace: "nowrap" }}>{e.date}</span>,

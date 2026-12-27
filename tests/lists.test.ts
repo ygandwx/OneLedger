@@ -1,13 +1,31 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { contractStatus, sortCustomers } from "../lib/business-terms";
-import { listKey, pageWindow, readSizes, writeSizes } from "../lib/page-size";
+import { filterText, rangeProblem } from "../lib/filters";
+import { DEFAULT_SIZE, listKey, pageWindow, readSizes, writeSizes } from "../lib/page-size";
 
 test("每页条数按页面记住，无效内容忽略", () => {
   assert.deepEqual(readSizes("leases.50~contracts.templates.0~home.7~bad~x.10x~__proto__.20"), { leases: 50, "contracts.templates": 0 });
   assert.deepEqual(readSizes(writeSizes({ expenses: 500, home: 0 })), { expenses: 500, home: 0 });
   assert.deepEqual([listKey("/"), listKey("/contracts/templates")], ["home", "contracts.templates"]);
 });
+
+test("筛选条件的比较：忽略页码、空值、顺序和打开的面板", () => {
+  const text = (query: string) => filterText(new URLSearchParams(query));
+  assert.equal(text("q=a&owner=e1&page=3&open=x&use="), text("owner=e1&q=a"));
+  assert.notEqual(text("owner=e1"), text("owner=e2"));
+  assert.notEqual(text("subject=a"), text("subject=a&subject=b"));
+  assert.notEqual(text("kind=收入"), text(""));
+  assert.equal(text("tab=cards&edit=new&kind=card"), text("tab=cards"));
+});
+
+test("起止日期颠倒时不更新", () => {
+  assert.equal(rangeProblem([["start", "2026-01-01"], ["end", "2026-01-01"]]), "");
+  assert.equal(rangeProblem([["start", "2026-01-02"]]), "");
+  assert.match(rangeProblem([["start", "2026-01-02"], ["end", "2026-01-01"]]), /截止日期/);
+});
+
+test("每页默认 10 条", () => assert.equal(DEFAULT_SIZE, 10));
 
 test("分页范围：最后一页、超出的页码和全部", () => {
   assert.deepEqual(pageWindow(36, 20, 2), { page: 2, pages: 2, start: 20, end: 36 });

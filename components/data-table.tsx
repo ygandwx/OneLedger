@@ -6,11 +6,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from ".
 
 /** `numeric` lists the columns holding amounts, which align right, and `fit` those that stay on one line. Dates always do.
  *  `compact` leaves out the count below a short summary, and `whole` is for rows the server has already cut to one page. */
-export function DataTable({ headers, rows, numeric = [], fit = [], empty = "暂无记录", pageSize, unit, compact, whole }: { headers: string[]; rows: ReactNode[][]; numeric?: number[]; fit?: number[]; empty?: string; pageSize?: number; unit?: string; compact?: boolean; whole?: boolean }) {
+export function DataTable({ headers, rows, numeric = [], fit = [], empty = "暂无记录", unit, compact, whole }: { headers: string[]; rows: ReactNode[][]; numeric?: number[]; fit?: number[]; empty?: string; unit?: string; compact?: boolean; whole?: boolean }) {
   const columns = useMemo<ColumnDef<ReactNode[]>[]>(() => headers.map((header, i) => ({
     id: String(i), header, cell: ({row}) => row.original[i],
   })), [headers]);
-  const paged = usePaged(rows.length, { fallback: pageSize, unit, compact }), start = whole ? 0 : paged.start, end = whole ? rows.length : paged.end;
+  const paged = usePaged(rows.length, { unit, compact }), start = whole ? 0 : paged.start, end = whole ? rows.length : paged.end;
   const data = useMemo(() => rows.slice(start, end), [rows, start, end]);
   const table = useReactTable({ data, columns, getCoreRowModel: getCoreRowModel(), autoResetPageIndex: false });
   const align = (id: string, value?: ReactNode) => numeric.includes(Number(id)) ? "num" : fit.includes(Number(id)) || (typeof value === "string" && /^\d{4}-\d\d-\d\d$/.test(value)) ? "fit" : undefined;
