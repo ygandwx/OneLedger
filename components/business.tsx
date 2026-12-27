@@ -3,7 +3,7 @@ import { submitBusiness } from "@/app/(ledger)/business-actions";
 import { ActionForm } from "./action-form";
 import { DeleteRecord } from "./delete-record";
 
-type Kind = "customer" | "resource" | "lease" | "contract";
+type Kind = "customer" | "resource" | "lease" | "contract" | "domain" | "abuse" | "compliance";
 
 /** A form about one business record. `op` says what to do with it. */
 export function BusinessForm({ kind, op, id = "", submitLabel, cancelHref, inline, children }: {
@@ -14,7 +14,7 @@ export function BusinessForm({ kind, op, id = "", submitLabel, cancelHref, inlin
   </ActionForm>;
 }
 
-export function ArchiveOrDelete({ kind, id, name, archived, note }: { kind: Exclude<Kind, "lease">; id: string; name: string; archived: boolean; note: string }) {
+export function ArchiveOrDelete({ kind, id, name, archived, note }: { kind: "customer" | "resource" | "contract" | "domain"; id: string; name: string; archived: boolean; note: string }) {
   return <section><h3>归档或删除</h3><p className="muted">{note}</p>
     <div className="actions" style={{ alignItems: "flex-start" }}><BusinessForm kind={kind} op={archived ? "restore" : "archive"} id={id} submitLabel={archived ? "恢复使用" : "归档"} inline/>
       <DeleteRecord kind={kind} id={id} name={name}/></div></section>;

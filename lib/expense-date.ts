@@ -4,10 +4,12 @@ export function isLedgerDate(value: string): boolean {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
-export function ledgerToday(): string {
+export const ledgerToday = () => ledgerDate(new Date());
+/** The day a moment falls on in the ledger's time zone. */
+export function ledgerDate(at: Date): string {
   const parts = new Intl.DateTimeFormat("en", {
     timeZone: process.env.TZ || "Asia/Shanghai",
     year: "numeric", month: "2-digit", day: "2-digit",
-  }).formatToParts(new Date());
+  }).formatToParts(at);
   return ["year", "month", "day"].map(key => parts.find(p => p.type === key)?.value).join("-");
 }

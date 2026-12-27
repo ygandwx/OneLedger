@@ -7,3 +7,9 @@ data/
 *.db
 *.db-*
 *.tsbuildinfo
+# Ledger data, exports and backups never belong in the repository.
+*.sqlite*
+*.tar.gz
+*.bundle
+uploads/
+backups/

@@ -50,6 +50,8 @@ model Entity {
   resources       Resource[]
   leases          Lease[]
   contracts       Contract[]
+  domains         Domain[]
+  complianceSkips ComplianceSkip[]
 }
 
 model CompanyProfile {
@@ -268,6 +270,7 @@ model RecurringItem {
   autoGenerate   Boolean        @default(false)
   status         String         @default("有效")
   notes          String         @default("")
+  complianceKey  String         @default("")
   expenses       Expense[]
   files          StoredFile[]
   logs           RecurringLog[]
@@ -303,6 +306,8 @@ model StoredFile {
   recurring     RecurringItem? @relation(fields: [recurringId], references: [id], onDelete: Restrict)
   contractId    String?
   contract      Contract?      @relation(fields: [contractId], references: [id], onDelete: Restrict)
+  resourceId    String?
+  resource      Resource?      @relation(fields: [resourceId], references: [id], onDelete: Restrict)
   path          String         @unique
   originalName  String
   size          Int
@@ -328,6 +333,7 @@ model StoredFile {
 
   @@index([renewalOfId])
   @@index([contractId])
+  @@index([resourceId])
 }
 
 // The earlier periods of a renewed document. The current one stays on the document itself, so lists and reminders need nothing else.
@@ -447,6 +453,9 @@ model Resource {
   archived  Boolean       @default(false)
   uses      ResourceUse[]
   contracts Contract[]
+  files     StoredFile[]
+  check     NetworkCheck?
+  abuse     AbuseReport[]
 
   @@index([entityId])
 }
@@ -541,4 +550,76 @@ model Contract {
   files        StoredFile[]
 
   @@index([status, expiresOn])
+}
+
+// A suggested filing a company does not need, so that it is not suggested again.
+model ComplianceSkip {
+  entityId String
+  entity   Entity @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  key      String
+
+  @@id([entityId, key])
+}
+
+// expiresOn comes from the registry when it answers, otherwise from what was typed in.
+model Domain {
+  id           String        @id @default(cuid())
+  entityId     String
+  entity       Entity        @relation(fields: [entityId], references: [id], onDelete: Restrict)
+  name         String        @unique
+  registrar    String        @default("")
+  expiresOn    String?
+  reminderDays String        @default("30,7,1")
+  notes        String        @default("")
+  checkedAt    DateTime?
+  problem      String        @default("")
+  archived     Boolean       @default(false)
+  certificates Certificate[]
+
+  @@index([entityId])
+}
+
+model Certificate {
+  id        String    @id @default(cuid())
+  domainId  String
+  domain    Domain    @relation(fields: [domainId], references: [id], onDelete: Cascade)
+  host      String
+  port      Int       @default(443)
+  issuer    String    @default("")
+  expiresOn String?
+  checkedAt DateTime?
+  problem   String    @default("")
+
+  @@unique([domainId, host, port])
+}
+
+// Public information about an address block, as last looked up. origins is a JSON list of {asn, holder, rpki}.
+model NetworkCheck {
+  resourceId   String   @id
+  resource     Resource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+  address      String
+  checkedAt    DateTime
+  registry     String   @default("")
+  prefix       String   @default("")
+  origins      String   @default("[]")
+  abuseContact String   @default("")
+  reverseDns   String   @default("")
+  problem      String   @default("")
+}
+
+// Who was renting the address at the time follows from its uses.
+model AbuseReport {
+  id         String   @id @default(cuid())
+  resourceId String
+  resource   Resource @relation(fields: [resourceId], references: [id], onDelete: Restrict)
+  receivedOn String
+  address    String   @default("")
+  type       String
+  reporter   String   @default("")
+  detail     String   @default("")
+  handledOn  String?
+  result     String   @default("")
+  createdAt  DateTime @default(now())
+
+  @@index([resourceId, receivedOn])
 }
