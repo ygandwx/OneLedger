@@ -11,6 +11,16 @@ export function readLog(text: string): LogEntry[] { try { const list = JSON.pars
 
 export const INTERVALS = [[0, "不自动同步"], [1, "每小时"], [6, "每 6 小时"], [24, "每天"]] as const;
 
+export const FEE_SOURCES = [["账单", "按账单里的手续费项目"], ["费率", "按平台实际费率"], ["WHMCS", "按 WHMCS 记录的平台扣费"]] as const;
+/** What the client paid for the way of paying, as far as this payment covers the invoice. */
+export function chargedFee(items: string, feeItem: string, paid: string, total: string) {
+  let lines: { text: string; amount: string }[]; try { lines = JSON.parse(items || "[]"); } catch { return "0"; }
+  const sum = lines.filter(l => l.text.toLowerCase().includes(feeItem.toLowerCase())).reduce((all, l) => all.plus(l.amount), new MoneyDecimal(0));
+  return (new MoneyDecimal(total).gt(paid) ? sum.mul(paid).div(total).toDecimalPlaces(2) : sum).toFixed();
+}
+/** What the platform keeps at its own price. */
+export const ratedFee = (g: { feeRate: string; feeFixed: string }, paid: string, currency: string) => new MoneyDecimal(paid).mul(g.feeRate || 0).div(100).plus(g.feeFixed || 0).toDecimalPlaces(currency === "JPY" ? 0 : 2).toFixed();
+
 type Money = { total: string; received: string };
 export const left = (i: Money) => { const rest = new MoneyDecimal(i.total).minus(i.received); return rest.isNegative() ? "0" : rest.toFixed(); };
 /** Marked as paid in WHMCS without a payment that says how. Nothing would be booked for the missing part. */

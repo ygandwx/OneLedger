@@ -385,6 +385,12 @@ dl.facts dd { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .import-rows .sum .fee { display: block; }
 .import-rows .fill select[aria-label=收款账户] { width: 300px; }
 .table-wrap .row-actions:has(button.secondary) { align-items: center; }
+.import-rows .fill .cost { flex-direction: row; align-items: center; gap: 6px; margin: 0; white-space: nowrap; color: var(--muted); }
+.import-rows .fill .cost input { width: 90px; }
+.gateway { border: 0; border-top: 1px solid var(--line); margin: 0; padding: 12px 0; display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr); gap: 0 14px; }
+.gateway legend { float: left; grid-column: 1 / -1; padding: 0; margin-bottom: 8px; font-weight: 600; }
+.gateway .rate { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+@media (max-width: 700px) { .gateway { grid-template-columns: minmax(0, 1fr); gap: 10px; } .gateway legend { margin-bottom: 0; } }
 .import-rows .what form { display: inline-block; margin-left: 8px; }
 .bad-text { color: var(--bad); }
 .raw-table { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; }

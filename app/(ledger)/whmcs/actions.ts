@@ -14,7 +14,7 @@ export async function submitWhmcs(_previous: string, form: FormData): Promise<st
   const value = (key: string) => String(form.get(key) ?? "").trim(), op = value("op"), id = value("id");
   const back = new URLSearchParams(value("back"));
   try {
-    const choices = (() => { try { const list = JSON.parse(value("choices") || "[]"); return (Array.isArray(list) ? list : []).slice(0, 20000).map((c): Choice => ({ id: String(c.id), cardId: String(c.cardId), categoryId: String(c.categoryId) })); } catch { return []; } })();
+    const choices = (() => { try { const list = JSON.parse(value("choices") || "[]"); return (Array.isArray(list) ? list : []).slice(0, 20000).map((c): Choice => ({ id: String(c.id), cardId: String(c.cardId), categoryId: String(c.categoryId), ...(typeof c.fee === "string" && { fee: c.fee.slice(0, 40) }) })); } catch { return []; } })();
     let notice = "";
     if (op === "save") {
       const site = await db.$transaction(tx => saveSite(tx, id, form, todayLocal()));
@@ -22,7 +22,7 @@ export async function submitWhmcs(_previous: string, form: FormData): Promise<st
       // Saved either way, so that nothing has to be typed again after a problem at the other end.
       try { notice = `连接正常，${await testSite(site)}。请在下面为每种支付方式选择收款账户，再点「立即同步」`; }
       catch (error) { if (!(error instanceof InvalidRecord)) throw error; back.set("problem", "设置已保存，但连接没有成功。" + error.message); }
-    } else if (op === "cards") { await db.$transaction(tx => saveGatewayCards(tx, id, form)); notice = "收款账户已保存"; back.delete("edit"); }
+    } else if (op === "cards") { await db.$transaction(tx => saveGatewayCards(tx, id, form)); notice = "收款账户和手续费已保存"; back.delete("edit"); }
     else if (op === "sync") { notice = "同步完成：" + syncText(await syncSite(id)); back.delete("edit"); }
     else if (op === "book") notice = `已入账 ${await bookPayments(choices)} 笔`;
     else if (op === "ignore") notice = `已忽略 ${await db.$transaction(tx => ignorePayments(tx, choices.map(c => c.id)))} 笔`;

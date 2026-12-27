@@ -8,7 +8,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { PrismaClient } from "@prisma/client"
 import { ACTIONS, dayOf, listOf, plain, siteUrl, transport } from "../lib/whmcs-api"
-import { amountText, invoiceState, left, readLog, sumAmounts, unexplained } from "../lib/whmcs-terms"
+import { amountText, chargedFee, invoiceState, left, ratedFee, readLog, sumAmounts, unexplained } from "../lib/whmcs-terms"
 import { balances } from "../lib/intercompany"
 import { mockWhmcs } from "./whmcs-mock"
 
@@ -41,7 +41,7 @@ before(async () => {
   await db.card.createMany({ data: [{ id: "bank", entityId: "co", type: "银行账户", name: "对公户", currency: "HKD", extraCurrencies: "USD" }, { id: "ali", entityId: "me", type: "支付宝", name: "支付宝", currency: "CNY" }, { id: "credit", entityId: "co", type: "信用卡", name: "信用卡", currency: "HKD" }] })
   await db.customer.create({ data: { id: "u1", name: "用户一", email: "one@example.com" } })
   await db.exchangeRate.create({ data: { date: "2026-12-01", base: "USD", quote: "CNY", rate: "7", source: "手动" } })
-  mock.invoice(11, 1, "Unpaid", "50.00"); mock.invoice(12, 1, "Paid", "100.00", { datepaid: "2026-12-05 10:00:00", invoicenum: "INV-12" }); mock.invoice(13, 2, "Paid", "30.00", { paymentmethod: "alipayme" })
+  mock.invoice(11, 1, "Unpaid", "50.00"); mock.invoice(12, 1, "Paid", "100.00", { datepaid: "2026-12-05 10:00:00", invoicenum: "INV-12", surcharge: "4.00" }); mock.invoice(13, 2, "Paid", "30.00", { paymentmethod: "alipayme" })
   mock.invoice(14, 1, "Paid", "80.00"); mock.invoice(9, 1, "Unpaid", "20.00", { date: "2025-06-01", duedate: "2025-06-08" }); mock.invoice(8, 1, "Paid", "20.00", { date: "2025-06-01", datepaid: "2025-06-02 00:00:00" }); mock.invoice(15, 1, "Draft", "1.00")
   mock.payment(101, 12, "100.00", { fees: "3.20" }); mock.payment(102, 13, "30.00", { userid: "2", gateway: "alipayme", date: "2026-12-06 09:00:00" }); mock.payment(103, 0, "500.00", { userid: "3" }); mock.payment(90, 8, "20.00", { date: "2025-06-02 00:00:00" }); mock.payment(104, 0, "0.00")
 })
@@ -52,6 +52,8 @@ test("只使用读取类接口，并整理地址、文字、日期和金额", ()
   assert.deepEqual([siteUrl("my.example.com/billing/"), siteUrl("https://my.example.com/billing/includes/api.php"), siteUrl("https://my.example.com/index.php/login?x=1")], ["https://my.example.com/billing", "https://my.example.com/billing", "https://my.example.com"])
   for (const bad of ["http://my.example.com", "https://10.0.0.1", "https://a:b@my.example.com", "https://localhost"]) assert.throws(() => siteUrl(bad), bad)
   assert.deepEqual([plain("A &amp; B&#039;s<br />x &unknown;"), dayOf("0000-00-00 00:00:00"), dayOf("2026-12-01 01:02:03")], ["A & B's\nx &unknown;", null, "2026-12-01"])
+  const lines = JSON.stringify([{ text: "Server", amount: "100" }, { text: "Payment Processing Fee (Alipay)", amount: "2.36" }, { text: "Late Fee", amount: "5" }, { text: "payment processing fee", amount: "1" }])
+  assert.deepEqual([chargedFee(lines, "Payment Processing Fee", "108.36", "108.36"), chargedFee(lines, "Payment Processing Fee", "54.18", "108.36"), chargedFee("", "x", "1", "1"), ratedFee({ feeRate: "2.9", feeFixed: "0.3" }, "200", "USD")], ["3.36", "1.68", "0", "6.1"])
   assert.deepEqual([amountText("1,234.50"), amountText(null), amountText(15.95)], ["1234.5", "0", "15.95"])
   assert.throws(() => amountText("12abc"), /无法识别/)
   assert.deepEqual([listOf({ a: "" }, "a", "b"), listOf({ a: { b: { id: 1 } } }, "a", "b"), listOf({ a: { b: { 0: { id: 1 }, 1: { id: 2 } } } }, "a", "b").length], [[], [{ id: 1 }], 2])
@@ -103,7 +105,7 @@ test("同步待支付和已支付账单、收付款与客户，多页也能取�
   assert.equal(first, same)
   assert.deepEqual(first, { invoices: 5, payments: 3, booked: 0, waiting: 3 })
   assert.deepEqual((await db.whmcsInvoice.findMany({ orderBy: { remoteId: "asc" } })).map(i => [i.remoteId, i.status, i.total, i.received, i.paidOn]), [[9, "Unpaid", "20", "0", null], [11, "Unpaid", "50", "0", null], [12, "Paid", "100", "100", "2026-12-05"], [13, "Paid", "30", "30", null], [14, "Paid", "80", "0", null]])
-  assert.deepEqual(JSON.parse((await db.whmcsInvoice.findFirstOrThrow({ where: { remoteId: 12 } })).items), [{ text: "Server #12\nMonthly", amount: "100" }])
+  assert.deepEqual(JSON.parse((await db.whmcsInvoice.findFirstOrThrow({ where: { remoteId: 12 } })).items), [{ text: "Server #12\nMonthly", amount: "100" }, { text: "Payment Processing Fee (Credit Card)", amount: "4" }])
   assert.deepEqual((await db.whmcsClient.findMany({ orderBy: { remoteId: "asc" } })).map(c => [c.company || c.name, c.customerId]), [["Example & Sons Ltd", "u1"], ["测试 二", null], ["No Invoice", null]])
   assert.deepEqual((await pending()).map(p => [p.remoteId, p.currency, p.date]), [[101, "USD", "2026-12-05"], [102, "USD", "2026-12-06"], [103, "HKD", "2026-12-05"]])
   assert.deepEqual(await lib.syncSite(site), { invoices: 0, payments: 0, booked: 0, waiting: 3 })
@@ -114,7 +116,28 @@ test("按支付方式入账，手续费单列，个人账户记为代收", async
   const gateways = await db.whmcsGateway.findMany(), gateway = (module: string) => "card:" + gateways.find(g => g.module === module)!.id
   await assert.rejects(book(101), /选择收款账户/)
   await assert.rejects(db.$transaction(tx => lib.saveGatewayCards(tx, site, form({ [gateway("stripe")]: "credit" }))), /有效的收款账户/)
-  await db.$transaction(tx => lib.saveGatewayCards(tx, site, form({ [gateway("stripe")]: "bank", [gateway("alipayme")]: "ali" })))
+  const set = (values: Record<string, string>) => db.$transaction(tx => lib.saveGatewayCards(tx, site, form({ [gateway("stripe")]: "bank", [gateway("alipayme")]: "ali", ...values }))), field = (name: string) => gateway("stripe").replace("card:", name + ":")
+  // The invoice says what the client was charged. What the platform keeps is taken to be the same until its own rate is known.
+  await set({})
+  const fees = async () => { const { fee, charged, doubt } = (await suggest()).get(101)!; return [fee, charged, doubt] }
+  assert.deepEqual(await fees(), ["4", "4", ""])
+  await assert.rejects(set({ [field("from")]: "费率" }), /请填写.*费率/)
+  await assert.rejects(set({ [field("from")]: "费率", [field("rate")]: "80" }), /请填写.*费率/)
+  await set({ [field("from")]: "费率", [field("rate")]: "3.4", [field("fixed")]: "0.3" })
+  assert.deepEqual(await fees(), ["3.7", "4", ""])
+  await set({ [field("from")]: "费率", [field("rate")]: "25" })
+  assert.match((await fees())[2], /占收款的 25%/)
+  await assert.rejects(lib.bookPayments([{ id: (await suggest()).get(101)!.id, cardId: "bank", categoryId: "cat-in-service", fee: "100" }]), /没有到账金额/)
+  await assert.rejects(lib.bookPayments([{ id: (await suggest()).get(101)!.id, cardId: "bank", categoryId: "cat-in-service", fee: "-1" }]), /不能是负数/)
+  // Typed over by hand, and taken back.
+  await lib.bookPayments([{ id: (await suggest()).get(101)!.id, cardId: "bank", categoryId: "cat-in-service", fee: "3.51" }])
+  assert.deepEqual([(await entryOf(101)).fee, /向客户收取手续费 4\.00 USD/.test((await entryOf(101)).notes)], [351n, true])
+  await db.$transaction(async tx => lib.undoPayment(tx, (await tx.whmcsPayment.findFirstOrThrow({ where: { remoteId: 101 } })).id))
+  await db.whmcsInvoice.updateMany({ where: { remoteId: 12 }, data: { itemStamp: "old" } })
+  await set({ [field("from")]: "账单" })
+  assert.match((await suggest()).get(101)!.problem, /明细还没有取到/)
+  await lib.syncSite(site)
+  await set({ [field("from")]: "WHMCS" })
   assert.equal(await book(101, 102), 2)
   const [card, private_] = [await entryOf(101), await entryOf(102)]
   assert.deepEqual([card.kind, card.date, card.bookedAmount, card.fee, card.bookedCurrency, card.counterparty, card.orderNumber, card.ownerId, card.payerId, card.status], ["收入", "2026-12-05", 10000n, 320n, "USD", "Example & Sons Ltd", "tx_101", "co", "co", "已入账"])
@@ -123,7 +146,7 @@ test("按支付方式入账，手续费单列，个人账户记为代收", async
   // The person now owes the company what arrived on the private account.
   assert.deepEqual(balances((await lib.movements(db)).list), [{ creditorId: "co", debtorId: "me", currency: "CNY", amount: 21000n }])
   assert.equal(await lib.syncSite(site).then(r => r.waiting), 1)
-  assert.equal(await db.expense.count(), 2)
+  assert.equal(await db.expense.count({ where: { deleted: false } }), 2)
   await assert.rejects(lib.bookPayments([{ id: (await db.whmcsPayment.findFirstOrThrow({ where: { remoteId: 101 } })).id, cardId: "bank", categoryId: "cat-in-service" }]), /刚刚处理过/)
 })
 
@@ -165,7 +188,7 @@ test("自动入账只处理没有疑问的，移除过的不会再次入账", as
   const result = await lib.syncSite(site)
   assert.equal(result.booked, 1)
   assert.equal((await db.whmcsInvoice.findFirstOrThrow({ where: { remoteId: 11 } })).status, "Paid")
-  assert.deepEqual([(await suggest()).get(110)!.cardId, /负数/.test((await suggest()).get(111)!.problem)], ["", true])
+  assert.deepEqual([(await suggest()).get(110)!.cardId, /负数/.test((await suggest()).get(111)!.doubt)], ["", true])
   await db.expense.update({ where: { id: (await entryOf(109)).id }, data: { deleted: true } })
   assert.equal((await lib.syncSite(site)).booked, 0)
   assert.equal((await suggest()).get(109)!.removed, true)

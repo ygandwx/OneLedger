@@ -29,7 +29,7 @@ export function mockWhmcs() {
         case "GetClients": return list("clients", "client", state.clients)
         case "GetClientsDetails": return send({ result: "success", client: { id: Number(form.get("clientid")), currency_code: "HKD" } })
         case "GetInvoices": return list("invoices", "invoice", [...state.invoices].sort((a, b) => Number(b.id) - Number(a.id)))
-        case "GetInvoice": { const found = state.invoices.find(i => i.id === Number(form.get("invoiceid"))); return found ? send({ result: "success", invoiceid: found.id, items: { item: [{ id: 1, type: "Hosting", description: `Server &#35;${found.id}\nMonthly`, amount: found.total }] }, transactions: "" }) : fail("Invoice ID Not Found") }
+        case "GetInvoice": { const found = state.invoices.find(i => i.id === Number(form.get("invoiceid"))); return found ? send({ result: "success", invoiceid: found.id, items: { item: [{ id: 1, type: "Hosting", description: `Server &#35;${found.id}\nMonthly`, amount: found.total }, ...(found.surcharge ? [{ id: 2, type: "Fee", description: "Payment Processing Fee (Credit Card)", amount: found.surcharge }] : [])] }, transactions: "" }) : fail("Invoice ID Not Found") }
         // The real one takes no page for transactions.
         case "GetTransactions": return list("transactions", "transaction", form.get("transid") ? state.payments.filter(p => p.transid === form.get("transid")) : state.payments, false)
         default: return fail("Action not found")

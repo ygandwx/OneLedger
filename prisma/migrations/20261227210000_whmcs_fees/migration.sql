@@ -1,0 +1,4 @@
+ALTER TABLE "WhmcsSite" ADD COLUMN "feeItem" TEXT NOT NULL DEFAULT 'Payment Processing Fee';
+ALTER TABLE "WhmcsGateway" ADD COLUMN "feeFrom" TEXT NOT NULL DEFAULT '账单';
+ALTER TABLE "WhmcsGateway" ADD COLUMN "feeRate" TEXT NOT NULL DEFAULT '';
+ALTER TABLE "WhmcsGateway" ADD COLUMN "feeFixed" TEXT NOT NULL DEFAULT '';

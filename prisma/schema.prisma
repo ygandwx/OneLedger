@@ -833,6 +833,8 @@ model WhmcsSite {
   startOn     String
   everyHours  Int            @default(24)
   autoBook    Boolean        @default(false)
+  /// The invoice line that passes the cost of paying on to the client.
+  feeItem     String         @default("Payment Processing Fee")
   createdAt   DateTime       @default(now())
   lastTriedAt DateTime?
   lastSyncAt  DateTime?
@@ -854,6 +856,10 @@ model WhmcsGateway {
   name   String
   cardId String?
   card   Card?     @relation(fields: [cardId], references: [id], onDelete: Restrict)
+  /// What the platform keeps: 账单 as charged on the invoice, 费率 from feeRate (percent) and feeFixed, WHMCS as recorded there.
+  feeFrom  String  @default("账单")
+  feeRate  String  @default("")
+  feeFixed String  @default("")
 
   @@unique([siteId, module])
 }
