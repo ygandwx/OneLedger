@@ -29,6 +29,8 @@ function render(title: string, footer: string, draw: (doc: Doc, width: number) =
     } catch (error) { fail(error); }
   });
 }
+/** Forms send line breaks as \r\n, and the font would draw the \r as a box. */
+const plain = <T extends object>(record: T): T => Object.fromEntries(Object.entries(record).map(([key, value]) => [key, typeof value === "string" ? value.replace(/\r\n?/g, "\n") : value])) as T;
 const rule = (doc: Doc, width: number, y: number) => doc.moveTo(MARGIN, y).lineTo(MARGIN + width, y).lineWidth(0.7).strokeColor(line).stroke();
 const roomFor = (doc: Doc, height: number) => { if (doc.y + height > doc.page.height - MARGIN) doc.addPage(); };
 
@@ -37,9 +39,10 @@ const words = {
   en: { 账单: "Invoice", 形式发票: "Proforma Invoice", number: "No.", issued: "Date", due: "Due date", from: "From", to: "Bill to", id: "Registration No.", item: "Description", quantity: "Qty", price: "Unit price", amount: "Amount", subtotal: "Subtotal", tax: "Tax", total: "Total due", pay: "Payment details", notes: "Notes", paid: "Paid", void: "Void", proforma: "This proforma invoice is for payment only and is not a tax invoice." },
 };
 
-export function billPdf(bill: Bill & { lines: BillLine[] }) {
+export function billPdf(saved: Bill & { lines: BillLine[] }) {
+  const bill = plain(saved);
   const t = words[bill.language === "en" ? "en" : "zh"], money = (value: bigint) => formatMoney(value, bill.currency), kind = t[bill.type as "账单" | "形式发票"];
-  const lines = [...bill.lines].sort((a, b) => a.position - b.position), sum = billTotals(lines, bill.taxRate);
+  const lines = bill.lines.map(plain).sort((a, b) => a.position - b.position), sum = billTotals(lines, bill.taxRate);
   return render(`${kind} ${bill.number}`, `${bill.ourName} · ${bill.number}`, (doc, width) => {
     const top = doc.y;
     doc.fontSize(22).text(kind, MARGIN, top, { width: width * 0.55 });
@@ -85,7 +88,8 @@ export function billPdf(bill: Bill & { lines: BillLine[] }) {
   });
 }
 
-export function contractPdf(contract: Contract) {
+export function contractPdf(saved: Contract) {
+  const contract = plain(saved);
   const en = contract.language === "en";
   return render(contract.title, [contract.title, contract.number].filter(Boolean).join(" · "), (doc, width) => {
     for (const { kind, text } of contractParagraphs(contract.body)) {
