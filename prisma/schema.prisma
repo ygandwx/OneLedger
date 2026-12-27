@@ -830,6 +830,8 @@ model WhmcsSite {
   identifier  String
   secret      String
   accessKey   String         @default("")
+  /// A restricted key that can only read charges.
+  stripeKey   String         @default("")
   startOn     String
   everyHours  Int            @default(24)
   autoBook    Boolean        @default(false)
@@ -923,6 +925,10 @@ model WhmcsPayment {
   fee         String    @default("0")
   gatewayAs   String    @default("")
   feeAs       String    @default("")
+  /// What the platform says arrived, where its records count instead of the amounts in WHMCS.
+  actualCurrency String @default("")
+  actualAmount   String @default("")
+  actualFee      String @default("")
   state       String    @default("待入账")
   alert       String    @default("")
   linked      Boolean   @default(false)

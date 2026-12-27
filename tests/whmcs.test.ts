@@ -10,7 +10,7 @@ import type { PrismaClient } from "@prisma/client"
 import { ACTIONS, dayOf, listOf, plain, siteUrl, transport } from "../lib/whmcs-api"
 import { amountText, chargedFee, invoiceState, left, oddFee, ratedFee, readLog, sumAmounts, unexplained } from "../lib/whmcs-terms"
 import { balances } from "../lib/intercompany"
-import { mockWhmcs } from "./whmcs-mock"
+import { mockStripe, mockWhmcs } from "./whmcs-mock"
 
 const root = mkdtempSync(join(tmpdir(), "oneledger-whmcs-"))
 process.env.DATA_DIR = root
@@ -318,4 +318,54 @@ test("更正的支付方式和手续费不被同步覆盖", async () => {
   await db.$transaction(tx => lib.undoPayment(tx, one)); await change([one], site + " stripe"); await db.$transaction(tx => lib.undoPayment(tx, two)); await keep(two, "")
   assert.deepEqual((await db.whmcsPayment.findMany({ where: { id: { in: [one, two] } } })).map(p => p.gatewayAs + p.feeAs), ["", ""])
   await db.whmcsGateway.delete({ where: { id: wallet.id } })
+})
+
+test("以 Stripe 实收的币种、金额和扣费入账", async () => {
+  const { stripeTransport } = await import("../lib/stripe-api"), stripe = mockStripe()
+  const other = createServer({ key: readFileSync(join(root, "key.pem")), cert: readFileSync(join(root, "cert.pem")) }, stripe.handle)
+  await new Promise<void>(done => other.listen(0, "127.0.0.1", done))
+  // The certificate of the mock is made out to another name.
+  stripeTransport.options = { ...transport.options, port: (other.address() as AddressInfo).port, servername: "my.example.com", checkServerIdentity: () => undefined }
+  const gateway = (await db.whmcsGateway.findFirstOrThrow({ where: { siteId: site, module: "stripe" } })).id, mode = (from: string) => db.$transaction(tx => lib.saveGatewayCards(tx, site, form({ ["card:" + gateway]: "bank", ["from:" + gateway]: from })))
+  const usd = (id: number, amount: string, extra = {}) => mock.payment(id, 0, amount, { userid: "2", currency: "1", date: "2026-12-24 10:00:00", ...extra })
+  try {
+    await assert.rejects(mode("Stripe"), /先在下方填写 Stripe 密钥/)
+    await assert.rejects(save({ stripeKey: "sk_" + "live_inventedinvented" }, site), /权限完整/)
+    await assert.rejects(save({ stripeKey: "hello" }, site), /rk_live_/)
+    const row = await save({ stripeKey: "rk_test_wrongwrong" }, site)
+    await assert.rejects(lib.testSite(row), /Stripe 密钥不正确/)
+    assert.match(await lib.testSite(await save({ stripeKey: stripe.state.key }, site)), /Stripe 连接正常/)
+    // By charge number, by balance transaction, by card, and by invoice; one more that Stripe does not know.
+    usd(301, "100.00", { transid: "ch_a" }); usd(302, "200.00", { transid: "txn_ch_b" }); usd(303, "300.00", { transid: "pm_c" }); mock.payment(304, 9304, "400.00", { userid: "2", currency: "1", date: "2026-12-24 10:00:00", transid: "odd" }); usd(305, "500.00", { transid: "gone" })
+    stripe.charge("ch_a", "2026-12-24", 80000, 3000); const b = stripe.charge("ch_b", "2026-12-24", 160000, 6000); stripe.charge("ch_c", "2026-12-24", 240000, 9000, { payment_method: "pm_c" })
+    // The client's first try for this invoice was given back at once.
+    stripe.refund(stripe.charge("ch_first", "2026-12-24", 310000, 0, { description: "Example Invoice 9304" }), "re_first", 310000)
+    const d = stripe.charge("ch_d", "2026-12-24", 320000, 12000, { description: "Example Invoice 9304" }); stripe.charge("ch_no", "2026-12-24", 400000, 0, { paid: false, balance_transaction: null })
+    // A quarter goes back with a record in WHMCS, and a little of another without one.
+    usd(306, "0.00", { amountout: "50.00", transid: "re_b", refundid: "302" }); stripe.refund(b, "re_b", 40000); stripe.refund(d, "re_d", 2000)
+    await lib.syncSite(site)
+    let s = await suggest()
+    await db.$transaction(tx => lib.keepFee(tx, s.get(301)!.id, "9.00"))
+    await mode("Stripe"); s = await suggest()
+    assert.match(s.get(301)!.problem, /还没有从 Stripe/); assert.equal((await pending()).find(p => p.remoteId === 301)!.feeAs, "")
+    await assert.rejects(db.$transaction(tx => lib.keepFee(tx, s.get(301)!.id, "9.00")), /先同步/)
+    await assert.rejects(save({ dropStripeKey: "on" }, site), /请先改掉/)
+    stripe.state.page = 2; stripe.state.seen = []
+    await lib.syncSite(site); s = await suggest()
+    assert.deepEqual([...new Set(stripe.state.seen)], ["GET /v1/charges"]); assert.ok(stripe.state.seen.length > 1)
+    assert.deepEqual([301, 302, 303, 304].map(id => [s.get(id)!.problem, s.get(id)!.fee]), [["", "30"], ["", "60"], ["", "90"], ["", "120"]])
+    assert.match(s.get(305)!.problem, /核对交易号/)
+    await book(301, 302, 303, 304, 306)
+    const entries = await Promise.all([301, 302, 304, 306].map(entryOf))
+    assert.deepEqual(entries.map(e => [e.originalCurrency, e.originalAmount, e.bookedAmount, e.fee]), [["HKD", 80000n, 80000n, 3000n], ["HKD", 160000n, 160000n, 6000n], ["HKD", 318000n, 318000n, 12000n], ["HKD", -40000n, -40000n, 0n]])
+    assert.match(entries[0].notes, /WHMCS 金额 100\.00 USD/)
+    // Something given back later is pointed out, and the entry is left alone.
+    stripe.refund(d, "re_late", 8000); await lib.syncSite(site)
+    const late = await db.whmcsPayment.findFirstOrThrow({ where: { remoteId: 304 } })
+    assert.match(late.alert, /3,180\.00 HKD → 3,100\.00 HKD/); assert.equal((await entryOf(304)).bookedAmount, 318000n)
+    // Trouble with Stripe is told, while the payments of WHMCS still arrive.
+    stripe.state.refuse = 403; usd(307, "10.00")
+    await assert.rejects(lib.syncSite(site), /WHMCS 已同步，但 Stripe 密钥缺少权限/)
+    assert.ok((await pending()).some(p => p.remoteId === 307))
+  } finally { other.close(); await db.whmcsGateway.update({ where: { id: gateway }, data: { feeFrom: "账单" } }); await save({ dropStripeKey: "on" }, site) }
 })

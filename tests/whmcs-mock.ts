@@ -38,3 +38,21 @@ export function mockWhmcs() {
   }
   return { state, invoice, payment, handle }
 }
+
+type Settled = { id: string; amount: number; fee: number; currency: string }
+/** Stands in for Stripe with invented charges. Amounts are in the smallest unit. */
+export function mockStripe() {
+  const state = { key: "rk_test_invented1", refuse: 0, page: 100, seen: [] as string[], charges: [] as Record<string, unknown>[] }
+  const settled = (id: string, amount: number, fee: number, currency: string): Settled => ({ id, amount, fee, currency })
+  const charge = (id: string, date: string, amount: number, fee: number, extra: Record<string, unknown> = {}, currency = "hkd") => { const row: Record<string, unknown> & { refunds: { data: object[] } } = { id, object: "charge", amount, currency, created: Date.parse(date + "T04:00:00Z") / 1000, paid: true, captured: true, description: null, metadata: {}, payment_intent: null, payment_method: null, balance_transaction: settled("txn_" + id, amount, fee, currency), refunds: { data: [] }, ...extra }; state.charges.unshift(row); return row }
+  const refund = (of: ReturnType<typeof charge>, id: string, amount: number, fee = 0) => { of.refunds.data.push({ id, amount, status: "succeeded", balance_transaction: settled("txn_" + id, -amount, fee, "hkd") }) }
+  const handle = (request: IncomingMessage, response: ServerResponse) => {
+    const url = new URL(request.url!, "https://api.stripe.com"), send = (data: object, status = 200) => response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(data))
+    state.seen.push(`${request.method} ${url.pathname}`)
+    if (request.headers.authorization !== "Bearer " + state.key) return send({ error: { message: "Invalid API Key provided" } }, 401)
+    if (state.refuse) return send({ error: { message: "no" } }, state.refuse)
+    const since = Number(url.searchParams.get("created[gte]")), rows = state.charges.filter(c => Number(c.created) >= since), from = rows.findIndex(c => c.id === url.searchParams.get("starting_after")) + 1, size = Math.min(state.page, Number(url.searchParams.get("limit")))
+    send({ object: "list", data: rows.slice(from, from + size), has_more: rows.length > from + size })
+  }
+  return { state, charge, refund, handle }
+}

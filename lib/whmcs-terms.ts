@@ -11,7 +11,7 @@ export function readLog(text: string): LogEntry[] { try { const list = JSON.pars
 
 export const INTERVALS = [[0, "不自动同步"], [1, "每小时"], [6, "每 6 小时"], [24, "每天"]] as const;
 
-export const FEE_SOURCES = [["账单", "按账单里的手续费项目"], ["费率", "按平台实际费率"], ["WHMCS", "按 WHMCS 记录的平台扣费"]] as const;
+export const FEE_SOURCES = [["账单", "按账单里的手续费项目"], ["费率", "按平台实际费率"], ["WHMCS", "按 WHMCS 记录的平台扣费"], ["Stripe", "以 Stripe 实收的币种、金额和扣费为准"]] as const;
 const places = (currency: string) => currency === "JPY" ? 0 : 2;
 /** What the client paid for the way of paying, as far as this payment covers the invoice. */
 export function chargedFee(items: string, feeItem: string, paid: string, total: string, currency: string) {
