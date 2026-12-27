@@ -43,6 +43,8 @@ export function FilterForm({ children, className, derived }: { children: ReactNo
 
   /** Draws the fields again from what the server sent, keeping the cursor in the same one. */
   function redraw() {
+    // A field replaced halfway through composing never reports its end.
+    composing.current = false;
     const at = document.activeElement;
     focus.current = form.current?.contains(at) && (at instanceof HTMLInputElement || at instanceof HTMLSelectElement) ? { name: at.name, value: at.type === "checkbox" ? at.value : "" } : null;
     setVersion(v => v + 1);
