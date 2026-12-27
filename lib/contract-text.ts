@@ -2,7 +2,7 @@ import { cycleName } from "./business-terms";
 
 export const SIGN_HERE = "{签字栏}";
 /** What a template can refer to. The names are the same in every language. */
-export const CONTRACT_FIELDS = ["合同编号", "签订日期", "我方名称", "我方编号", "我方地址", "我方联系", "对方名称", "对方编号", "对方地址", "对方联系", "资源清单", "开始日期", "到期日期", "付款周期", "每期金额", "押金", "保留天数"] as const;
+export const CONTRACT_FIELDS = ["合同编号", "签订日期", "我方名称", "我方编号", "我方地址", "我方联系", "对方名称", "对方编号", "对方地址", "对方联系", "资源清单", "开始日期", "到期日期", "付款周期", "每期金额", "押金", "首期合计", "收款账户", "保留天数"] as const;
 const BLANK = "________";
 const englishCycles: Record<number, string> = { 1: "monthly", 3: "quarterly", 6: "every six months", 12: "annually" };
 export const cycleText = (months: number, language: string) => language === "en" ? englishCycles[months] ?? `every ${months} months` : cycleName(months);

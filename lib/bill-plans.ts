@@ -13,10 +13,10 @@ export const readDraft = (plan: { draft: string }) => JSON.parse(plan.draft) as 
 /** Counted from the agreed day each time, so that the 31st comes back after a shorter month. */
 const following = (due: string, plan: { cycleMonths: number; payDay: number }) => { const [year, month] = due.split("-").map(Number); return dateInMonth(year, month + plan.cycleMonths, plan.payDay); };
 
-/** {年月} is the month of the payment and {上月} the one before, for what is paid afterwards. */
+/** {年月} is the month of the payment, {上月} the one before, for what is paid afterwards, and {下月} the one after, for what is paid ahead. */
 export function fillMonths(text: string, due: string, language: string) {
   const name = (date: string) => { const [year, month] = date.split("-").map(Number); return language === "en" ? new Date(Date.UTC(year, month - 1)).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" }) : `${year}年${month}月`; };
-  return text.replaceAll("{年月}", name(due)).replaceAll("{上月}", name(addDays(due.slice(0, 8) + "01", -1)));
+  return text.replaceAll("{年月}", name(due)).replaceAll("{上月}", name(addDays(due.slice(0, 8) + "01", -1))).replaceAll("{下月}", name(addDays(due.slice(0, 8) + "01", 31)));
 }
 
 export async function savePlan(tx: Tx, id: string, form: FormData, today: string) {

@@ -92,12 +92,23 @@ test("合同按模板填写，签订后正文不能再改", async () => {
   assert.deepEqual(contractParagraphs("# 甲\n\n## 乙\n- **丙**\n丁\n{签字栏}").map(p => p.kind), ["title", "heading", "item", "text", "sign"])
   const lease = await db.lease.findFirstOrThrow()
   const contract = await db.$transaction(tx => lib.draftContract(tx, form({ templateId: "builtin-zh", leaseId: lease.id, number: "HT-1" })))
-  assert.ok(contract.body.includes("示例{我方名称}公司") && contract.body.includes("50.00 USD") && contract.body.includes("1 Example Street") && contract.body.includes("IP 地址，203.0.113.0/28"))
+  assert.ok(contract.body.includes("示例{我方名称}公司") && contract.body.includes("50.00 USD") && contract.body.includes("1 Example Street") && contract.body.includes("IP 地址，203.0.113.0/28，16 个 IPv4 地址"))
   assert.deepEqual([contract.signedOn, contract.amount], [null, 5000n])
   await db.$transaction(tx => lib.saveContractBody(tx, contract.id, form({ body: "# 新正文" })))
   await assert.rejects(db.$transaction(tx => lib.signContract(tx, contract.id, "2027-01-01", TODAY)), /不能晚于/)
   await db.$transaction(tx => lib.signContract(tx, contract.id, TODAY, TODAY))
   await assert.rejects(db.$transaction(tx => lib.saveContractBody(tx, contract.id, form({ body: "再改" }))), /已签订/)
+})
+
+test("合同可写入收款账户和首期合计", async () => {
+  const lease = await db.lease.findFirstOrThrow(), other = await db.entity.create({ data: { type: "公司", name: "另一家" } })
+  await db.lease.update({ where: { id: lease.id }, data: { deposit: 2500n } })
+  const card = (id: string, entityId: string) => db.card.create({ data: { id, entityId, type: "银行账户", name: "美元户", accountNumber: "000000", currency: "USD" } })
+  await card("pay", lease.entityId); await card("theirs", other.id)
+  const template = await db.$transaction(tx => lib.saveTemplate(tx, "", form({ name: "收款", language: "en", body: "{资源清单}\n{首期合计}\n{收款账户}" }))), draft = (accountId: string) => db.$transaction(tx => lib.draftContract(tx, form({ templateId: template.id, leaseId: lease.id, accountId })))
+  const { body } = await draft("pay")
+  assert.match(body, /16 IPv4 addresses/); assert.match(body, /75\.00 USD/); assert.match(body, /Account number: 000000/)
+  assert.match((await draft("")).body, /________/); await assert.rejects(draft("theirs"), /收款账户/)
 })
 
 test("PDF 含中文和分页", noFont, async () => {
@@ -160,6 +171,6 @@ test("循环账单按约定的付款日生成，不重复也不补停用期间�
   // With a later end it goes on by itself.
   assert.equal((await db.billPlan.findUniqueOrThrow({ where: { id: under.id } })).status, "进行中"); await db.contract.update({ where: { id: "k" }, data: { status: "已终止" } })
   assert.equal((await run("2027-07-01")).length, 0)
-  assert.equal(lib.fillMonths("{年月} / {上月}", "2027-01-10", "en"), "January 2027 / December 2026")
+  assert.equal(lib.fillMonths("{年月} / {上月} / {下月}", "2027-01-10", "en"), "January 2027 / December 2026 / February 2027"); assert.equal(lib.fillMonths("{下月}", "2026-12-31", "zh"), "2027年1月")
   await db.billPlan.delete({ where: { id: plan.id } }); assert.equal(await db.bill.count({ where: { entityId: "p" } }), 7)
 })
