@@ -8,7 +8,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { PrismaClient } from "@prisma/client"
 import { ACTIONS, dayOf, listOf, plain, siteUrl, transport } from "../lib/whmcs-api"
-import { amountText, chargedFee, invoiceState, left, ratedFee, readLog, sumAmounts, unexplained } from "../lib/whmcs-terms"
+import { amountText, chargedFee, invoiceState, left, oddFee, ratedFee, readLog, sumAmounts, unexplained } from "../lib/whmcs-terms"
 import { balances } from "../lib/intercompany"
 import { mockWhmcs } from "./whmcs-mock"
 
@@ -53,7 +53,10 @@ test("只使用读取类接口，并整理地址、文字、日期和金额", ()
   for (const bad of ["http://my.example.com", "https://10.0.0.1", "https://a:b@my.example.com", "https://localhost"]) assert.throws(() => siteUrl(bad), bad)
   assert.deepEqual([plain("A &amp; B&#039;s<br />x &unknown;"), dayOf("0000-00-00 00:00:00"), dayOf("2026-12-01 01:02:03")], ["A & B's\nx &unknown;", null, "2026-12-01"])
   const lines = JSON.stringify([{ text: "Server", amount: "100" }, { text: "Payment Processing Fee (Alipay)", amount: "2.36" }, { text: "Late Fee", amount: "5" }, { text: "payment processing fee", amount: "1" }])
-  assert.deepEqual([chargedFee(lines, "Payment Processing Fee", "108.36", "108.36"), chargedFee(lines, "Payment Processing Fee", "54.18", "108.36"), chargedFee("", "x", "1", "1"), ratedFee({ feeRate: "2.9", feeFixed: "0.3" }, "200", "USD")], ["3.36", "1.68", "0", "6.1"])
+  assert.deepEqual([chargedFee(lines, "Payment Processing Fee", "108.36", "108.36", "USD"), chargedFee(lines, "Payment Processing Fee", "54.18", "108.36", "USD"), chargedFee("", "x", "1", "1", "USD"), ratedFee({ feeRate: "2.9", feeFixed: "0.3" }, "200", "USD")], ["3.36", "1.68", "0", "6.1"])
+  // A part of a fee in yen has no decimals either.
+  assert.equal(chargedFee(JSON.stringify([{ text: "Payment Processing Fee", amount: "37" }]), "Payment Processing Fee", "333", "1000", "JPY"), "12")
+  assert.deepEqual([oddFee("1", "2"), oddFee("30", "60"), oddFee("200", "4000"), oddFee("1000", "4000")], [false, true, false, true])
   assert.deepEqual([amountText("1,234.50"), amountText(null), amountText(15.95)], ["1234.5", "0", "15.95"])
   assert.throws(() => amountText("12abc"), /无法识别/)
   assert.deepEqual([listOf({ a: "" }, "a", "b"), listOf({ a: { b: { id: 1 } } }, "a", "b"), listOf({ a: { b: { 0: { id: 1 }, 1: { id: 2 } } } }, "a", "b").length], [[], [{ id: 1 }], 2])
@@ -261,6 +264,26 @@ test("重新添加站点后，记过的收款和退款都不会重复入账", as
   await assert.rejects(db.$transaction(tx => lib.linkPayment(tx, s.get(202)!.id, "bankrow")), /刷新核对/)
   for (const id of [202, 203]) await db.$transaction(tx => lib.linkPayment(tx, s.get(id)!.id, s.get(id)!.matchId))
   assert.equal(await db.expense.count({ where: live }), before + 4)
+})
+
+test("退款的手续费先核对，可以修改，退回的不超过原来扣除的", async () => {
+  mock.payment(221, 0, "200.00", { userid: "3", date: "2026-12-18 10:00:00", fees: "7.10" }); mock.payment(222, 0, "0.00", { userid: "3", amountout: "52.00", refundid: "221", fees: "-30.00", date: "2026-12-19 10:00:00", transid: "re_222" })
+  mock.payment(223, 0, "0.00", { userid: "3", amountout: "20.00", refundid: "221", fees: "30.00", date: "2026-12-19 11:00:00", transid: "re_223" })
+  await save({ autoBook: "on" }, site)
+  const from = async (feeFrom: string) => { await db.whmcsGateway.updateMany({ where: { siteId: site, module: "stripe" }, data: { feeFrom } }) }
+  await from("WHMCS")
+  assert.equal((await lib.syncSite(site)).booked, 1)
+  let s = await suggest()
+  assert.match(s.get(222)!.doubt, /退回手续费 30\.00/); assert.match(s.get(223)!.doubt, /占退款的 150%/)
+  const choice = (id: number, fee?: string) => { const { id: row, cardId, categoryId } = s.get(id)!; return [{ id: row, cardId, categoryId, ...(fee !== undefined && { fee }) }] }
+  await assert.rejects(lib.bookPayments(choice(222)), /超过原来扣除/)
+  await assert.rejects(lib.bookPayments(choice(222, "x")), /手续费/)
+  await lib.bookPayments(choice(222, "-1.85"))
+  assert.deepEqual([(await entryOf(222)).fee, (await entryOf(222)).bookedAmount], [-185n, -5200n])
+  // Unless its record is what counts, the fee WHMCS keeps for a refund is left out.
+  await from("账单"); s = await suggest()
+  assert.deepEqual([s.get(223)!.fee, s.get(223)!.doubt], ["0", ""])
+  await lib.bookPayments(choice(223)); await save({ autoBook: "" }, site)
 })
 
 test("同额收款各自对应自己的记录", async () => {

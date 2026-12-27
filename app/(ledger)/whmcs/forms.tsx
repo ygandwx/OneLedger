@@ -22,9 +22,9 @@ export function PaymentReview({ rows, accounts, categories, back }: { rows: Paym
   const [draft, setDraft] = useState(rows), [ticked, setTicked] = useState(() => new Set(rows.filter(r => !r.problem && !r.duplicate && !r.doubt && !r.removed && (r.refund || r.cardId)).map(r => r.id)));
   const [error, submit, pending] = useActionState(submitWhmcs, "");
   const { start, end, foot, top } = usePaged(draft.length, { unit: "笔" }), chosen = draft.filter(r => ticked.has(r.id)), missing = chosen.filter(r => !r.refund && !r.cardId).length;
-  const change = (ids: Set<string>, changes: Partial<PaymentRow>) => setDraft(old => old.map(r => ids.has(r.id) && !r.refund ? { ...r, ...changes } : r));
+  const change = (ids: Set<string>, changes: Partial<PaymentRow>) => setDraft(old => old.map(r => ids.has(r.id) && (!r.refund || "fee" in changes) ? { ...r, ...changes } : r));
   const tick = (ids: string[], on: boolean) => setTicked(old => { const next = new Set(old); for (const x of ids) if (on) next.add(x); else next.delete(x); return next; });
-  const send = (op: string) => { const form = new FormData(); form.set("op", op); form.set("back", back); form.set("choices", JSON.stringify(chosen.map(({ id, cardId, categoryId, fee, refund }) => ({ id, cardId, categoryId, ...(!refund && { fee }) })))); startTransition(() => submit(form)); };
+  const send = (op: string) => { const form = new FormData(); form.set("op", op); form.set("back", back); form.set("choices", JSON.stringify(chosen.map(({ id, cardId, categoryId, fee }) => ({ id, cardId, categoryId, fee })))); startTransition(() => submit(form)); };
   const items = (list: Option[]) => list.map(o => <option key={o.id} value={o.id}>{o.name}</option>);
   return <div>
     <div className="toolbar"><div className="actions"><button type="button" className="secondary" onClick={() => tick(draft.map(r => r.id), ticked.size < draft.length)}>{ticked.size < draft.length ? "全部勾选" : "全部取消"}</button>
@@ -37,8 +37,8 @@ export function PaymentReview({ rows, accounts, categories, back }: { rows: Paym
         {r.problem && <span className="badge bad">{r.problem}</span>}{r.doubt && <span className="badge warn">{r.doubt}</span>}{r.removed && <span className="badge warn">入账后在收支明细里被移除，可重新入账或忽略</span>}
         {r.duplicate && <><span className="badge warn">可能重复：{r.duplicate}</span>{r.matchId && <WhmcsButton op="link" id={r.id} back={back} label="就是这笔，不再入账" values={{ expenseId: r.matchId }}/>}</>}</div>
       <strong className={"sum" + (r.refund ? "" : " amount-in")}>{r.refund ? "−" : "+"}{r.amount}{r.charged && <small className="fee">账单手续费 {r.charged}</small>}</strong>
-      <div className="fill">{r.refund ? <span className="muted">退款，记在原来的收入下</span> : <><select aria-label="收款账户" value={r.cardId} onChange={e => change(new Set([r.id]), { cardId: e.target.value })}><option value="">收款账户…</option>{items(accounts)}</select>
-        <select aria-label="分类" value={r.categoryId} onChange={e => change(new Set([r.id]), { categoryId: e.target.value })}>{items(categories)}</select><label className="cost">平台扣除<input inputMode="decimal" aria-label="平台扣除的手续费" value={r.fee} maxLength={20} onChange={e => change(new Set([r.id]), { fee: e.target.value })}/>{r.currency}</label></>}</div></li>)}</ul>
+      <div className="fill">{r.refund ? <span className="muted">退款，记在原来的收入下。平台退回手续费时填负数</span> : <><select aria-label="收款账户" value={r.cardId} onChange={e => change(new Set([r.id]), { cardId: e.target.value })}><option value="">收款账户…</option>{items(accounts)}</select>
+        <select aria-label="分类" value={r.categoryId} onChange={e => change(new Set([r.id]), { categoryId: e.target.value })}>{items(categories)}</select></>}<label className="cost">平台扣除<input inputMode="decimal" aria-label="平台扣除的手续费" value={r.fee} maxLength={20} onChange={e => change(new Set([r.id]), { fee: e.target.value })}/>{r.currency}</label></div></li>)}</ul>
     {foot}
     <div className="form-foot" style={{ flexWrap: "wrap" }}>{error && <p role="alert" style={{ width: "100%", margin: 0 }}>{error}</p>}
       <button type="button" disabled={pending || !chosen.length} onClick={() => send("book")}>{pending ? "处理中…" : `入账所选 ${chosen.length} 笔`}</button><button type="button" className="secondary" disabled={pending || !chosen.length} onClick={() => send("ignore")}>忽略所选</button></div>

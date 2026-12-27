@@ -11,7 +11,7 @@ import { isWallet } from "./payment";
 import { lookupRate, syncRates } from "./rates";
 import { closedCardStatuses } from "./records";
 import { askWhmcs, dayOf, listAll, listOf, NotWhmcs, plain, Refused, siteUrl, type Row } from "./whmcs-api";
-import { amountText, chargedFee, FEE_SOURCES, INTERVALS, OPEN_STATES, ratedFee, readLog, showAmount } from "./whmcs-terms";
+import { amountText, chargedFee, FEE_SOURCES, INTERVALS, oddFee, OPEN_STATES, ratedFee, readLog, showAmount } from "./whmcs-terms";
 
 type Tx = Prisma.TransactionClient;
 export const WHMCS_NOTICE = "WHMCS 同步";
@@ -229,10 +229,10 @@ async function fetchItems(site: WhmcsSite, deadline: number) {
 type Pending = WhmcsPayment & { site: WhmcsSite; expense: { deleted: boolean } | null };
 export type Suggested = { cardId: string; categoryId: string; problem: string; duplicate: string; matchId: string; removed: boolean; fee: string; charged: string; doubt: string };
 /** What each client paid on top for the way of paying. `missing` while the lines of the invoice are still to be fetched. */
-export async function chargedFees(reader: Tx, payments: (Pick<WhmcsPayment, "id" | "siteId" | "invoiceId" | "amountIn">)[]) {
+export async function chargedFees(reader: Tx, payments: (Pick<WhmcsPayment, "id" | "siteId" | "invoiceId" | "amountIn" | "currency">)[]) {
   const sites = new Map((await reader.whmcsSite.findMany({ where: { id: { in: [...new Set(payments.map(p => p.siteId))] } }, select: { id: true, feeItem: true } })).map(s => [s.id, s.feeItem]));
   const invoices = new Map((await reader.whmcsInvoice.findMany({ where: { siteId: { in: [...sites.keys()] }, remoteId: { in: [...new Set(payments.map(p => p.invoiceId))] } }, select: { siteId: true, remoteId: true, total: true, items: true, stamp: true, itemStamp: true, gone: true } })).map(i => [i.siteId + " " + i.remoteId, i]));
-  return new Map(payments.map(p => { const i = invoices.get(p.siteId + " " + p.invoiceId); return [p.id, { charged: i && Number(p.amountIn) ? chargedFee(i.items, sites.get(p.siteId)!, p.amountIn, i.total) : "0", missing: Boolean(i && !i.gone && i.stamp !== i.itemStamp) }]; }));
+  return new Map(payments.map(p => { const i = invoices.get(p.siteId + " " + p.invoiceId); return [p.id, { charged: i && Number(p.amountIn) ? chargedFee(i.items, sites.get(p.siteId)!, p.amountIn, i.total, p.currency) : "0", missing: Boolean(i && !i.gone && i.stamp !== i.itemStamp) }]; }));
 }
 /** Where each payment would go, and what speaks against booking it. */
 export async function suggestPayments(reader: Tx, payments: Pending[]): Promise<Map<string, Suggested>> {
@@ -247,7 +247,7 @@ export async function suggestPayments(reader: Tx, payments: Pending[]): Promise<
   const charges = await chargedFees(reader, payments);
   for (const p of payments) {
     const gateway = gateways.get(p.siteId + " " + p.gateway), feeFrom = gateway?.feeFrom ?? "账单", { charged, missing } = charges.get(p.id)!, mapped = gateway?.cardId ?? "", cardId = usable.has(mapped) ? mapped : "", refund = Number(p.amountOut) > 0;
-    const fee = refund ? p.fee : feeFrom === "WHMCS" ? p.fee : feeFrom === "费率" ? ratedFee(gateway!, p.amountIn, p.currency) : charged;
+    const fee = feeFrom === "WHMCS" ? p.fee : refund ? "0" : feeFrom === "费率" ? ratedFee(gateway!, p.amountIn, p.currency) : charged;
     let problem = "", doubt = "";
     if (!isCurrency(p.currency)) problem = p.currency ? `暂不支持币种 ${p.currency}，请手动登记后忽略` : "WHMCS 没有给出币种，请手动登记后忽略";
     else if (refund && Number(p.amountIn) > 0) problem = "同一笔里既有收款又有退款，请手动登记后忽略";
@@ -257,7 +257,8 @@ export async function suggestPayments(reader: Tx, payments: Pending[]): Promise<
     else if (!refund && Number(fee) < 0) doubt = "手续费是负数，请改成实际扣除的金额";
     else if (!refund && new MoneyDecimal(p.amountIn).lte(fee)) doubt = "手续费不低于收款金额，请改成实际扣除的金额";
     // WHMCS keeps some fees in the currency of the platform's account, though it says nothing of it.
-    else if (!refund && Number(p.amountIn) >= 100 && Number(fee) > Number(p.amountIn) / 10) doubt = `手续费占收款的 ${Math.round(Number(fee) / Number(p.amountIn) * 100)}%，可能是其他币种的金额，请核对`;
+    else if (refund && Number(fee) < 0) doubt = `WHMCS 记录平台退回手续费 ${showAmount(String(-Number(fee)), p.currency)}，请核对`;
+    else if (oddFee(fee, refund ? p.amountOut : p.amountIn)) doubt = `手续费占${refund ? "退款" : "收款"}的 ${Math.round(Number(fee) / Number(refund ? p.amountOut : p.amountIn) * 100)}%，可能是其他币种的金额，请核对`;
     let match: typeof entries[number] | undefined;
     if (!refund && !problem) {
       const amount = minor(p.amountIn, p.currency), nets = amount === null ? [] : [fee, charged, p.fee].map(f => amount - (minor(f, p.currency) ?? 0n)), distance = (e: { date: string }) => Date.parse(e.date) - Date.parse(p.date);
@@ -309,7 +310,8 @@ export async function bookPayments(choices: Choice[]) {
       const client = clients.get(p.siteId + " " + p.clientId), who = client ? client.company || client.name : "", named = `${p.date} ${who || p.transid || "#" + p.remoteId}`.slice(0, 60), pick = chosen.get(p.id)!, { problem, fee, charged } = suggested.get(p.id)!;
       if (problem) throw new InvalidRecord(`「${named}」不能入账：${problem}`);
       const invoice = invoices.get(p.siteId + " " + p.invoiceId), about = [`WHMCS ${p.site.name}`, p.invoiceId ? `账单 ${invoice?.number || "#" + p.invoiceId}` : "", p.description, Number(charged) ? `向客户收取手续费 ${showAmount(charged, p.currency)}` : ""].filter(Boolean).join("，");
-      const data = Number(p.amountOut) > 0 ? await refundEntry(tx, p, named, about) : incomeEntry(p, pick.fee === undefined ? fee : pick.fee.trim() || "0", named, who, about, cards.get(pick.cardId), pick.categoryId, categories, rates);
+      const kept = pick.fee === undefined ? fee : pick.fee.trim() || "0";
+      const data = Number(p.amountOut) > 0 ? await refundEntry(tx, p, kept, named, about) : incomeEntry(p, kept, named, who, about, cards.get(pick.cardId), pick.categoryId, categories, rates);
       await tx.expense.create({ data });
       await tx.whmcsPayment.update({ where: { id: p.id }, data: { state: BOOKED, linked: false, alert: "", expenseId: data.id } });
     }
@@ -339,16 +341,19 @@ function incomeEntry(p: Pending, feeText: string, named: string, who: string, ab
   return { id: randomUUID(), kind: "收入", date: p.date, cardId: card.id, walletId: isWallet(card.type) ? card.id : null, payerId: card.entityId, ownerId: p.site.entityId, websiteId: p.site.websiteId, categoryId,
     originalAmount, originalCurrency: p.currency, bookedAmount, bookedCurrency, fee, counterparty: who, orderNumber: p.transid, status: "已入账", invoiceStatus: "未开票", notes: about };
 }
-async function refundEntry(tx: Tx, p: Pending, named: string, about: string) {
+async function refundEntry(tx: Tx, p: Pending, feeText: string, named: string, about: string) {
   const paid = await tx.whmcsPayment.findUnique({ where: { siteId_remoteId: { siteId: p.siteId, remoteId: p.refundOf } }, include: { expense: { include: { refunds: { where: { deleted: false } } } } } }), source = paid?.expense;
   if (!source || source.deleted) throw new InvalidRecord(`「${named}」是退款，请先把原来的收款入账`);
   // At the rate of the payment, so that a full refund leaves nothing behind.
   const part = (amount: bigint) => partOf(amount, p.amountOut, paid.amountIn);
   const before = source.refunds.reduce((sum, r) => sum - r.bookedAmount, 0n), bookedAmount = part(source.bookedAmount);
   if (before + bookedAmount > source.bookedAmount) throw new InvalidRecord(`「${named}」的退款超过原收款尚未退回的金额。可能已在收支明细里退过款，核对后请忽略这笔`);
-  const fee = new MoneyDecimal(p.fee).div(paid.amountIn).mul(source.bookedAmount.toString()).toDecimalPlaces(0);
+  try { toMinor(feeText, p.currency); } catch (error) { throw new InvalidRecord(`「${named}」的手续费：${error instanceof Error ? error.message : "金额无效"}`); }
+  // Below zero when the platform gives some of its fee back, which cannot be more than it took.
+  const fee = BigInt(new MoneyDecimal(feeText).div(paid.amountIn).mul(source.bookedAmount.toString()).toDecimalPlaces(0).toFixed()), taken = source.refunds.reduce((sum, r) => r.fee < 0n ? sum + r.fee : sum, source.fee);
+  if (fee < 0n && -fee > taken) throw new InvalidRecord(`「${named}」退回的手续费超过原来扣除的金额，请改成实际金额`);
   return { id: randomUUID(), kind: source.kind, date: p.date, cardId: source.cardId, walletId: source.walletId, payerId: source.payerId, ownerId: source.ownerId, websiteId: source.websiteId, accountId: source.accountId, categoryId: source.categoryId, refundOfId: source.id,
-    originalAmount: -part(source.originalAmount), originalCurrency: source.originalCurrency, bookedAmount: -bookedAmount, bookedCurrency: source.bookedCurrency, fee: BigInt(fee.toFixed()), counterparty: source.counterparty, orderNumber: p.transid, status: "已退款", invoiceStatus: source.invoiceStatus, settled: source.settled, rateOverride: source.rateOverride, notes: "退款，" + about };
+    originalAmount: -part(source.originalAmount), originalCurrency: source.originalCurrency, bookedAmount: -bookedAmount, bookedCurrency: source.bookedCurrency, fee, counterparty: source.counterparty, orderNumber: p.transid, status: "已退款", invoiceStatus: source.invoiceStatus, settled: source.settled, rateOverride: source.rateOverride, notes: "退款，" + about };
 }
 /** Books on its own what leaves nothing to decide. One payment that cannot be booked does not hold up the rest. */
 async function bookReady(siteId: string) {
