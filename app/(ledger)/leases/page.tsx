@@ -7,7 +7,7 @@ import { Notes } from "@/components/notes";
 import { Badge, PageHead, Tabs, Words } from "@/components/page";
 import { requireUser } from "@/lib/auth";
 import { billState } from "@/lib/bill-terms";
-import { cycleName, leaseState, periodEnd, vlansOf } from "@/lib/business-terms";
+import { cycleName, leaseState, periodEnd, RESOURCE_TYPES, vlansOf } from "@/lib/business-terms";
 import { addDays, todayLocal } from "@/lib/calendar";
 import { db } from "@/lib/db";
 import { addressMatches, networkTree } from "@/lib/network";
@@ -15,13 +15,14 @@ import { formatMoney, fromMinor } from "@/lib/money";
 import { LeaseFields } from "./fields";
 import { Together } from "./together";
 
-type Query = { open?: string; edit?: string; view?: string; customer?: string; resource?: string; together?: string; q?: string; notice?: string };
+type Query = { open?: string; edit?: string; view?: string; customer?: string; resource?: string; together?: string; q?: string; type?: string; notice?: string };
 const views = { "": "全部", current: "租用中", due: "待续费与即将到期", ended: "已退租" } as const;
 
 export default async function Leases({ searchParams }: { searchParams: Promise<Query> }) {
   await requireUser();
   const query = await searchParams, today = todayLocal(), view = Object.hasOwn(views, query.view ?? "") ? query.view as keyof typeof views ?? "" : "";
   const search = typeof query.q === "string" ? query.q.trim().slice(0, 100) : "", wantedVlan = /^vlan\s*(\S+)$/i.exec(search)?.[1];
+  const type = RESOURCE_TYPES.find(t => t === query.type) ?? "", customer = typeof query.customer === "string" ? query.customer : "";
   const id = query.edit && query.edit !== "new" ? query.edit : query.open;
   const [leases, customers, available, record, blocks] = await Promise.all([
     db.lease.findMany({ include: { customer: true, entity: true, uses: { include: { resource: true } } }, orderBy: [{ status: "desc" }, { expiresOn: "asc" }] }),
@@ -33,22 +34,26 @@ export default async function Leases({ searchParams }: { searchParams: Promise<Q
   const tree = networkTree(blocks), resources = available.filter(r => !tree.children(r.id).length || record?.uses.some(u => u.resourceId === r.id && !u.releasedOn));
   const state = (lease: { status: string; expiresOn: string }) => leaseState(lease, today);
   const inView = (lease: typeof leases[number], name: string) => !name || (name === "ended" ? lease.status === "已退租" : name === "current" ? lease.status === "租用中" : ["待续费", "即将到期"].includes(state(lease)));
-  const at = (changes: Record<string, string> = {}) => "/leases?" + new URLSearchParams({ ...(view && { view }), ...(search && { q: search }), ...changes });
+  const only = leases.find(l => l.customerId === customer)?.customer, filters = { ...(type && { type }), ...(only && { customer: only.id }), ...(search && { q: search }) };
+  const at = (changes: Record<string, string> = {}) => "/leases?" + new URLSearchParams({ ...(view && { view }), ...filters, ...changes });
   const price = (amount: bigint | null, currency: string | null) => amount === null || !currency ? "—" : formatMoney(amount, currency) + " " + currency;
   /** What it covers now, or covered when it ended. */
   const held = <T extends { releasedOn: string | null; closedByLease: boolean }>(lease: { status: string; uses: T[] }) => lease.uses.filter(u => lease.status === "租用中" ? !u.releasedOn : u.closedByLease);
   const found = (lease: typeof leases[number]) => !search || held(lease).some(({ resource: r }) => wantedVlan ? vlansOf(r.vlan).includes(wantedVlan) : addressMatches(search, r.address) || [r.name, r.address, r.vlan, r.mac].some(text => text.toLowerCase().includes(search.toLowerCase())))
     || (!wantedVlan && (lease.customerIps.split("\n").some(address => address && addressMatches(search, address)) || [lease.customer.name, lease.customer.company, lease.customer.email, lease.customer.telegram, lease.entity.name, lease.customerIps].some(text => text.toLowerCase().includes(search.toLowerCase()))));
-  const listed = leases.filter(found), joint = leases.filter(l => l.customerId === query.together && l.status === "租用中"), siblings = record ? leases.filter(l => l.customerId === record.customerId && l.status === "租用中" && l.id !== record.id).length : 0;
+  const listed = leases.filter(l => (!only || l.customerId === only.id) && (!type || held(l).some(u => u.resource.type === type)) && found(l)), joint = leases.filter(l => l.customerId === query.together && l.status === "租用中"), siblings = record ? leases.filter(l => l.customerId === record.customerId && l.status === "租用中" && l.id !== record.id).length : 0;
   const editing = query.edit === "new" || (query.edit && record?.status === "租用中"), active = record?.status === "租用中";
   const next = record && periodEnd(record.startsOn, record.cycleMonths, record.expiresOn);
   const wanted = resources.find(r => r.id === query.resource);
   return <><PageHead title="租用服务" description="谁在租用哪些资源、何时到期，以及续费和退租历史。"><Link className="btn" href={at({ edit: "new" })} scroll={false}>登记租用</Link></PageHead>
     {query.notice && <p className="notice" role="status">{query.notice}</p>}
-    <Tabs label="租用状态" links={Object.entries(views).map(([key, name]) => ({ href: "/leases?" + new URLSearchParams({ ...(key && { view: key }), ...(search && { q: search }) }), text: `${name} ${listed.filter(l => inView(l, key)).length}`, active: key === view }))}/>
-    <div className="toolbar"><form className="actions">{view && <input type="hidden" name="view" value={view}/>}<input type="search" name="q" aria-label="查找租用" defaultValue={search} placeholder="用户、资源、IP 或 VLAN" style={{ width: 240 }}/><button className="secondary">查找</button></form></div>
-    <section className="panel flush"><DataTable headers={["用户", "租用资源", "出租主体", "费用", "到期日期", "状态", "操作"]} fit={[2, 3, 4]} empty={view || search ? "没有符合条件的租用。" : "还没有租用记录。先添加用户和资源，再登记租用。"} rows={listed.filter(l => inView(l, view)).map(l => [
-      <Link key="open" href={at({ open: l.id })} scroll={false}><strong><Words>{l.customer.name}</Words></strong>{l.customer.company && <small><Words>{l.customer.company}</Words></small>}</Link>,
+    <Tabs label="租用状态" links={Object.entries(views).map(([key, name]) => ({ href: "/leases?" + new URLSearchParams({ ...(key && { view: key }), ...filters }), text: `${name} ${listed.filter(l => inView(l, key)).length}`, active: key === view }))}/>
+    <div className="toolbar"><form className="actions">{view && <input type="hidden" name="view" value={view}/>}
+      <select name="type" aria-label="资源类型" defaultValue={type} style={{ width: 140 }}><option value="">全部资源类型</option>{RESOURCE_TYPES.map(t => <option key={t}>{t}</option>)}</select>
+      <select name="customer" aria-label="用户" defaultValue={only?.id ?? ""} style={{ width: 190 }}><option value="">全部用户</option>{[...new Map(leases.map(l => [l.customerId, l.customer])).values()].sort((a, b) => a.name.localeCompare(b.name, "zh")).map(c => <option key={c.id} value={c.id}>{c.name + (c.company && "（" + c.company + "）")}</option>)}</select>
+      <input type="search" name="q" aria-label="查找租用" defaultValue={search} placeholder="用户、资源、IP 或 VLAN" style={{ width: 200 }}/><button className="secondary">筛选</button></form></div>
+    <section className="panel flush"><DataTable unit="份" headers={["用户", "用户公司", "租用资源", "出租主体", "费用", "到期日期", "状态", "操作"]} fit={[3, 4, 5]} empty={view || search || type || only ? "没有符合条件的租用。" : "还没有租用记录。先添加用户和资源，再登记租用。"} rows={listed.filter(l => inView(l, view)).map(l => [
+      <Link key="open" href={at({ open: l.id })} scroll={false}><strong><Words>{l.customer.name}</Words></strong></Link>, l.customer.company ? <Words key="company">{l.customer.company}</Words> : "—",
       <span key="resources">{held(l).slice(0, 3).map(u => <span key={u.id} style={{ display: "block" }}><Words>{u.resource.name}</Words></span>)}{held(l).length > 3 && <small>共 {held(l).length} 项</small>}{l.customerIps && <small>自带 IP：{l.customerIps.split("\n").slice(0, 2).join("、")}{l.customerIps.split("\n").length > 2 && ` 等 ${l.customerIps.split("\n").length} 段`}</small>}</span>,
       l.entity.name, <span key="price">{price(l.amount, l.currency)}<small>{cycleName(l.cycleMonths)}</small></span>,
       l.status === "租用中" ? <span key="end">{l.expiresOn}{l.expiresOn < today && l.graceDays !== null && <small>{addDays(l.expiresOn, l.graceDays + 1)} 自动退租</small>}</span> : <span key="end">{l.endedOn}<small>退租</small></span>,

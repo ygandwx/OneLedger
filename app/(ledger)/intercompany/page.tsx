@@ -29,7 +29,7 @@ export default async function Intercompany({ searchParams }: { searchParams: Pro
   const from = loan?.fromId ?? query.from ?? "", to = loan?.toId ?? query.to ?? "";
   return <><PageHead title="公司间往来" description="公司之间、公司与您个人之间的垫付、代收和借款，按币种分别计算。"><Link className="btn" href={at({ edit: "new" })} scroll={false}>记往来</Link></PageHead>
     {query.notice && <p className="notice" role="status">{query.notice}</p>}
-    <section className="panel flush"><h2>谁欠谁</h2><DataTable headers={["欠款方", "应付给", "金额", "操作"]} numeric={[2]} empty="目前没有未结清的往来。" rows={sums.map(s => [
+    <section className="panel flush"><h2>谁欠谁</h2><DataTable compact headers={["欠款方", "应付给", "金额", "操作"]} numeric={[2]} empty="目前没有未结清的往来。" rows={sums.map(s => [
       <strong key="debtor">{name(s.debtorId)}</strong>, name(s.creditorId), <strong key="sum">{money(s.amount, s.currency)}</strong>, <Link key="open" href={at({ open: pairOf(s.creditorId, s.debtorId) })} scroll={false}>明细与结清</Link>])}/>
       <p className="muted" style={{ paddingTop: 12 }}>包括收支明细里付款主体与归属主体不同、尚未结清的记录，标为「借款或还款」的转账，以及在这里手动记录的往来。</p></section>
     {unsorted.length > 0 && <section className="panel flush"><h2>待归类的转账 <small>{unsorted.length} 笔</small></h2><DataTable headers={["日期", "转出", "转入", "金额", "用途"]} numeric={[3]} rows={unsorted.map(t => [

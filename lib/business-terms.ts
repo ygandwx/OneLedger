@@ -24,3 +24,20 @@ export function periodEnd(startsOn: string, cycleMonths: number, after?: string)
     if (!after || end > after) return end;
   }
 }
+
+/** What to call a contract today. A generated one waits for signatures until its signing date is filled in. */
+export function contractStatus(contract: { status: string; expiresOn: string | null; body: string; signedOn: string | null }, today: string) {
+  if (contract.status !== "有效") return contract.status;
+  return contract.body && !contract.signedOn ? "待签字" : contract.expiresOn && contract.expiresOn < today ? "已过期" : contract.expiresOn && contract.expiresOn <= addDays(today, CONTRACT_WARN_DAYS) ? "即将到期" : contract.status;
+}
+export const CONTRACT_WARN_DAYS = 30;
+
+export const CUSTOMER_SORTS = { name: "按名称", let: "有租用的在前", idle: "没有租用的在前", due: "最近到期的在前", contracts: "合同多的在前", newest: "最近添加的在前" } as const;
+export type CustomerSort = keyof typeof CUSTOMER_SORTS;
+/** Orders customers that already come by name, so equal ones stay in that order. */
+export function sortCustomers<T extends { createdAt: Date; leases: { status: string; expiresOn: string }[]; contracts: unknown[] }>(customers: T[], by: CustomerSort): T[] {
+  const running = (c: T) => c.leases.filter(l => l.status === "租用中"), due = (c: T) => running(c).map(l => l.expiresOn).sort()[0] ?? "9999";
+  const order: Record<CustomerSort, (a: T, b: T) => number> = { name: () => 0, let: (a, b) => running(b).length - running(a).length, idle: (a, b) => running(a).length - running(b).length, due: (a, b) => due(a).localeCompare(due(b)),
+    contracts: (a, b) => b.contracts.length - a.contracts.length, newest: (a, b) => b.createdAt.getTime() - a.createdAt.getTime() };
+  return [...customers].sort(order[by]);
+}

@@ -3,11 +3,13 @@ import Link from "next/link";
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
+import { listWindow } from "@/lib/list-window";
 import { isLedgerDate } from "@/lib/expense-date";
 import { formatMoney } from "@/lib/money";
 import { ENTRY_KINDS, ENTRY_STATUSES, entryNet, type Option } from "@/lib/expense-form";
 import { accountName, describePayment, FUNDING_FILTERS, fundingFilter, isWallet, walletFilter } from "@/lib/payment";
 import { DataTable } from "@/components/data-table";
+import { PageFoot } from "@/components/paging";
 import { Badge, PageHead } from "@/components/page";
 import { Drawer } from "@/components/drawer";
 import { EntryFiles, EntryUpload } from "../files/entry-files";
@@ -37,10 +39,9 @@ export default async function Expenses({ searchParams }: { searchParams: Promise
       .then(rows => rows.map(c => ({ id: c.id, type: c.type, name: accountName(c) }))),
     db.category.findMany({ orderBy: { name: "asc" } }),
   ]);
-  const pages = Math.max(1, Math.ceil(count / 20));
-  const page = Math.min(pages, Math.max(1, Number.parseInt(field("page"), 10) || 1));
+  const { page, skip, take } = await listWindow("/expenses", count, field("page"));
   const expenses = await db.expense.findMany({
-    where, orderBy: [{ date: "desc" }, { createdAt: "desc" }, { id: "desc" }], skip: (page - 1) * 20, take: 20,
+    where, orderBy: [{ date: "desc" }, { createdAt: "desc" }, { id: "desc" }], skip, take,
     include: { website: true, account: true, card: { include: { bank: true } }, wallet: { include: { bank: true } }, payer: true, owner: true, category: true,
       _count: { select: { refunds: { where: { deleted: false } }, files: { where: { archived: false } } } } },
   });
@@ -52,7 +53,6 @@ export default async function Expenses({ searchParams }: { searchParams: Promise
     if (num > 1) p.set("page", String(num));
     return p;
   };
-  const pageHref = (num: number) => "/expenses?" + listParams(num);
   const listHref = "/expenses" + (listParams(page).size ? "?" + listParams(page) : "");
   const filesHref = (id: string) => {
     const p = listParams(page);
@@ -80,7 +80,7 @@ export default async function Expenses({ searchParams }: { searchParams: Promise
       </div></details>
       <div className="actions" style={{ marginTop: 14 }}><button>筛选</button>{filtered && <Link className="btn secondary" href="/expenses">清空条件</Link>}</div></form>
     <section className="panel flush"><h2>{filtered ? "筛选结果" : "全部记录"} <small>{count} 笔</small></h2>
-      <DataTable headers={["日期", "项目", "主体", "收付款账户", "分类", "状态", "金额", "操作"]} numeric={[6]} empty={filtered ? "没有符合条件的记录" : "还没有收支记录"} rows={expenses.map(e => { const payment = describePayment(e.card, e.wallet); const income = e.kind === "收入"; return [
+      <DataTable whole headers={["日期", "项目", "主体", "收付款账户", "分类", "状态", "金额", "操作"]} numeric={[6]} empty={filtered ? "没有符合条件的记录" : "还没有收支记录"} rows={expenses.map(e => { const payment = describePayment(e.card, e.wallet); const income = e.kind === "收入"; return [
         <span key="date" style={{ whiteSpace: "nowrap" }}>{e.date}</span>,
         <span key="site">{e.website?.name || e.counterparty || noteTitle(e.notes) || "—"}<small>{[e.account?.identifier, e.website && e.counterparty !== e.website.name && e.counterparty].filter(Boolean).join(" · ")}</small></span>,
         <span key="entity">{e.owner.name}{e.payerId !== e.ownerId && <small>{e.payer.name}{income ? "代收" : "垫付"}</small>}</span>,
@@ -90,7 +90,7 @@ export default async function Expenses({ searchParams }: { searchParams: Promise
           {e.fee !== 0n && <small>{income ? "已扣手续费" : "含手续费"} {formatMoney(e.fee, e.bookedCurrency)}</small>}</span>,
         <ExpenseActions key={e.id} id={e.id} kind={e.kind} files={e._count.files} filesHref={filesHref(e.id)} editable={!e.refundOfId && !e._count.refunds} refundable={e.status === "已入账" && !e.refundOfId && !e._count.refunds} />,
       ]; })} />
-      {pages > 1 && <div className="actions pager">{page > 1 && <Link className="btn secondary" href={pageHref(page - 1)}>上一页</Link>}<span>{page} / {pages}</span>{page < pages && <Link className="btn secondary" href={pageHref(page + 1)}>下一页</Link>}</div>}
+      <PageFoot total={count} unit="笔"/>
     </section>
     {field("files") && (opened ? <Drawer key={opened.id} wide title="发票与附件" closeHref={listHref}
       description={[opened.date, opened.website?.name || opened.counterparty || noteTitle(opened.notes), opened.owner.name, `${opened.kind} ${formatMoney(entryNet(opened), opened.bookedCurrency)} ${opened.bookedCurrency}`].filter(Boolean).join(" · ")}>

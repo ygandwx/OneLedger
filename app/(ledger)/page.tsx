@@ -49,7 +49,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     {cards.length > 0 && <section className="notice warning"><strong>{cards.length} 个支付账户已不可用，但仍在扣款</strong>
       {cards.map(c => <div key={c.id}>{accountName(c)}（{c.entity.name}，{c.archived ? "已归档" : c.status}）：{[c._count.bindings && `${c._count.bindings} 个账号`, c._count.recurringItems && `${c._count.recurringItems} 个周期付款`].filter(Boolean).join("、")}在用。<a href={"/records?tab=cards&edit="+c.id}>更换扣款账户</a></div>)}</section>}
     <div className="columns">{sides.map(([label, bucket]) => <article className="panel flush" key={label}>
-      <h2>{label}收支</h2><DataTable headers={["币种","收入","支出","结余"]} numeric={[1,2,3]} empty="暂无已入账的收支" rows={[...bucket].sort(([a],[b]) => CURRENCIES.indexOf(a as Currency) - CURRENCIES.indexOf(b as Currency)).map(([c, s]) => [c, formatMoney(s.income,c), formatMoney(s.expense,c), <strong key="net">{formatMoney(s.income - s.expense,c)}</strong>])}/>
+      <h2>{label}收支</h2><DataTable compact headers={["币种","收入","支出","结余"]} numeric={[1,2,3]} empty="暂无已入账的收支" rows={[...bucket].sort(([a],[b]) => CURRENCIES.indexOf(a as Currency) - CURRENCIES.indexOf(b as Currency)).map(([c, s]) => [c, formatMoney(s.income,c), formatMoney(s.expense,c), <strong key="net">{formatMoney(s.income - s.expense,c)}</strong>])}/>
     </article>)}</div>
     <section className="panel flush"><h2>待确认 <small>{charges.length} 笔</small></h2>
       <DataTable headers={["交易日期","项目","归属主体","实际入账金额","操作"]} empty="没有需要确认的收支" rows={charges.map(e => { const form = "review-" + e.id; return [
