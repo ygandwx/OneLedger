@@ -6,7 +6,8 @@ import { Drawer } from "@/components/drawer";
 import { FilterForm } from "@/components/filter-form";
 import { Badge, PageHead, Tabs } from "@/components/page";
 import { requireUser } from "@/lib/auth";
-import { billState, billTotals } from "@/lib/bill-terms";
+import { accountCurrencies } from "@/lib/account-currencies";
+import { billState, billTotals, TO_FILL_IN } from "@/lib/bill-terms";
 import { ENDED, lastDay, readDraft, RUNNING } from "@/lib/bill-plans";
 import { leaseCharge, nextNumber, payToText } from "@/lib/bills";
 import { addDays, todayLocal } from "@/lib/calendar";
@@ -44,7 +45,7 @@ export default async function Bills({ searchParams }: { searchParams: Promise<Qu
   const owed = new Map<string, bigint>();
   for (const b of bills.filter(b => b.status === "未付")) owed.set(b.currency, (owed.get(b.currency) ?? 0n) + billTotals(b.lines, b.taxRate).total);
   const editing = query.edit && (query.edit === "new" || record?.status === "未付"), old = editing && query.edit !== "new" ? record : null, copied = (editing && query.edit === "new") || query.plan === "new" ? record : null, base = old ?? copied;
-  const payAccounts = cards.map(c => { const holder = c.entity.profile?.fullName || c.entity.name; return { id: c.id, entityId: c.entityId, label: accountName(c), zh: payToText(c, holder, "zh"), en: payToText(c, holder, "en") }; });
+  const payAccounts = cards.map(c => { const holder = c.entity.profile?.fullName || c.entity.name; return { id: c.id, entityId: c.entityId, label: accountName(c) + ((c.type === "链上钱包" ? c.address : c.accountNumber) ? "" : "（没有完整账号）"), currencies: accountCurrencies(c), zh: payToText(c, holder, "zh"), en: payToText(c, holder, "en") }; });
   const none = { name: "", number: "", address: "", contact: "" };
   const subjects = entities.filter(e => !e.archived || e.id === (base ?? record ?? plan)?.entityId).map(e => ({ id: e.id, label: e.name, name: e.profile?.fullName || e.name, number: e.profile?.registrationNumber ?? "", address: e.profile?.registeredAddress ?? "", contact: "" }));
   const buyers = customers.filter(c => !c.archived || c.id === (base ?? record ?? plan)?.customerId || c.id === lease?.customerId).map(c => ({ id: c.id, label: c.name + (c.company && `（${c.company}）`), name: c.company || c.name, number: "", address: "", contact: [c.company && c.name, c.email || c.phone].filter(Boolean).join("，") }));
@@ -63,7 +64,7 @@ export default async function Bills({ searchParams }: { searchParams: Promise<Qu
       {owed.size > 0 && <span className="muted">待收 {[...owed].map(([currency, sum]) => `${formatMoney(sum, currency)} ${currency}`).join("，")}</span>}</div>
     {view === "plans" ? <section className="panel flush"><DataTable headers={["用户", "开票主体", "付款日", "下次付款", "金额", "关联合同", "状态", "操作"]} numeric={[4]} fit={[0, 1]} empty={search ? "没有符合条件的循环账单。" : "还没有循环账单。合同约定每月固定日期付款时，可以建一份，到时自动生成账单并提醒。"} rows={plans.map(p => { const d = readDraft(p), last = lastDay(p); return [
       <Link key="open" href={at({ plan: p.id })} scroll={false}><strong>{d.otherName}</strong></Link>, p.entity.name, <span key="day" style={nowrap}>{p.cycleMonths === 1 ? "每月" : cycleName(p.cycleMonths) + "，"} {p.payDay} 日</span>, <span key="next" style={nowrap}>{p.status === RUNNING ? p.nextDue : "—"}{p.status === RUNNING && last && <small>到 {last} 为止</small>}</span>,
-      amount({ ...d, lines: d.lines.map(l => ({ ...l, unitPrice: BigInt(l.unitPrice) })) }), p.contract ? <Link key="contract" href={"/contracts?open=" + p.contractId}>{p.contract.title}</Link> : "—", <Badge key="state">{p.status}</Badge>, <Link key="edit" href={at({ plan: p.id })} scroll={false}>查看</Link>]; })}/></section>
+      amount({ ...d, lines: d.lines.map(l => ({ ...l, unitPrice: BigInt(l.unitPrice) })) }), p.contract ? <Link key="contract" href={"/contracts?open=" + p.contractId}>{p.contract.title}</Link> : "—", <span key="state"><Badge>{p.status}</Badge>{p.status === RUNNING && d.payTo.includes(TO_FILL_IN) && <small className="bad-text">收款账号未填完整</small>}</span>, <Link key="edit" href={at({ plan: p.id })} scroll={false}>查看</Link>]; })}/></section>
     : <section className="panel flush"><DataTable headers={["账单", "用户", "开票主体", "账单日期", "付款期限", "金额", "状态", "操作"]} numeric={[5]} fit={[1, 2]} empty={search ? "没有符合条件的账单。" : view ? "这里没有账单。" : "没有待收款的账单。可以在租用服务里点「开账单」，内容会自动填好。"} rows={bills.filter(b => inView(b, view)).map(b => [
       <Link key="open" href={at({ open: b.id })} scroll={false}><strong style={nowrap}>{b.number}</strong><small>{b.type}</small></Link>, b.otherName, b.entity.name, <span key="issued" style={nowrap}>{b.issuedOn}</span>, <span key="due" style={nowrap}>{b.dueOn ?? "—"}</span>, amount(b), <Badge key="state">{billState(b, today)}</Badge>,
       <span key="actions" className="row-actions"><a href={"/api/bills/" + b.id}>下载</a>{b.status === "未付" && <Link href={at({ edit: b.id })} scroll={false}>编辑</Link>}</span>])}/></section>}
@@ -74,6 +75,7 @@ export default async function Bills({ searchParams }: { searchParams: Promise<Qu
         <BusinessForm kind="bill" op="save" id={old?.id} submitLabel={old ? "保存修改" : "生成账单"} cancelHref={at()}><BillFields initial={initial} entities={subjects} customers={buyers} numbers={numbers} fixed={Boolean(old)}
           accounts={payAccounts}/></BusinessForm></section></Drawer>}
     {id && !editing && !query.plan && record && <Drawer key={"open" + record.id + record.status} wide title={`${record.type} ${record.number}`} description={record.otherName} closeHref={at()}>
+      {record.status === "未付" && record.payTo.includes(TO_FILL_IN) && <p className="notice warning">收款账号没有填写完整，账单上留了横线。发给客户前请<Link href={at({ edit: record.id })} scroll={false}>编辑账单</Link>补全。{record.planId && "循环账单也要改，之后生成的才完整。"}</p>}
       <section><Facts items={[["状态", <Badge key="state">{billState(record, today)}</Badge>], ["金额", amount(record)], ["开票主体", record.entity.name], ["账单日期", record.issuedOn], ["付款期限", record.dueOn], [record.status === "已付" ? "付款日期" : "作废日期", record.closedOn], ["说明", record.closeNote]]}/>
         <p className="row-actions"><a href={"/api/bills/" + record.id}>下载 PDF</a>{record.status === "未付" && <Link href={at({ edit: record.id })} scroll={false}>编辑</Link>}<Link href={at({ edit: "new", copy: record.id })} scroll={false}>复制为新账单</Link>{record.planId ? <Link href={at({ view: "plans", plan: record.planId })} scroll={false}>循环账单</Link> : <Link href={at({ view: "plans", plan: "new", copy: record.id })} scroll={false}>设为循环账单</Link>}<Link href={"/customers?open=" + record.customerId}>用户资料</Link>{record.leases.map((l, i) => <Link key={l.id} href={"/leases?open=" + l.id}>租用{record.leases.length > 1 && ` ${i + 1}`}</Link>)}</p></section>
       <section><h3>{record.status === "未付" ? "登记付款" : "状态"}</h3>{record.status === "未付" ? <><BusinessForm kind="bill" op="paid" id={record.id} submitLabel="标为已付" inline><div className="grid">

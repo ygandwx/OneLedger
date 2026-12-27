@@ -67,10 +67,11 @@ test("补齐历史时保留手动报价，之后按范围取数；很久以前�
 
 /** Answers like the two price services. `down` names the one that fails. */
 function services(down = "") {
-  const asked: string[] = [], at = (date: string) => Date.parse(date + "T00:00:00Z") / 1000
+  const asked: string[] & { since?: string } = [], at = (date: string) => Date.parse(date + "T00:00:00Z") / 1000
   globalThis.fetch = async input => {
     const url = new URL(String(input)), coins = url.host === "api.kraken.com"
     asked.push(coins ? url.searchParams.get("pair")! : "fiat")
+    if (coins) asked.since = new Date(Number(url.searchParams.get("since")) * 1000).toISOString().slice(0, 10)
     if (down === (coins ? "coins" : "fiat")) return new Response("", { status: 503 })
     if (!coins) return Response.json([{ date: "2026-04-10", base: "EUR", quote: "CNY", rate: 8 }, { date: "2026-04-10", base: "EUR", quote: "USD", rate: 1.25 }])
     const price = url.searchParams.get("pair") === "XMRUSD" ? "200" : "0.999", day = (date: string) => [at(date), "1", "1", "1", price, "1", "1", 1]
@@ -108,6 +109,14 @@ test("自动更新按设置的时间运行，错过会补，失败半小时后�
   asked = services()
   assert.equal(await schedule.updateRatesIfDue(at("09:51"), "2026-04-10"), true)
   assert.deepEqual([asked.length, (await schedule.readRateSettings()).lastError], [4, ""])
+  // Prices of a few days, such as those fetched by hand, do not stand in for the year; one that old does.
+  assert.ok(await db.exchangeRate.count({ where: { base: "XMR", source: "自动" } }))
+  assert.equal(asked.since, "2025-04-09")
+  await db.exchangeRate.create({ data: quote("2025-04-10", "XMR", "USD", "150") })
+  await db.preference.update({ where: { id: 1 }, data: { lastAt: null, lastTriedAt: null } })
+  asked = services()
+  assert.equal(await schedule.updateRatesIfDue(at("09:55"), "2026-04-10"), true)
+  assert.equal(asked.since, "2026-04-02")
   assert.equal(await schedule.updateRatesIfDue(at("23:00"), "2026-04-10"), false)
   await settings({ on: "on", time: "09:15", every: "6" })
   asked = services()

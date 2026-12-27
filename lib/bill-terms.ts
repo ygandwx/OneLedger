@@ -2,6 +2,8 @@ import { MoneyDecimal } from "./money";
 
 export const BILL_TYPES = ["账单", "形式发票"] as const;
 export const LANGUAGES = [["zh", "中文"], ["en", "英文"]] as const;
+/** Stands where the number of an account is not known, for writing it in. */
+export const TO_FILL_IN = "________";
 export type BillLineInput = { description: string; quantity: string; unitPrice: bigint };
 
 /** Each line is rounded to the currency's smallest unit, then the tax on their sum. */

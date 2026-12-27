@@ -1,12 +1,12 @@
 "use client";
 import { useState } from "react";
-import { BILL_TYPES, billTotals, LANGUAGES } from "@/lib/bill-terms";
+import { BILL_TYPES, billTotals, LANGUAGES, TO_FILL_IN } from "@/lib/bill-terms";
 import { CURRENCIES, formatMoney, toMinor } from "@/lib/money";
 
 type Party = { name: string; number: string; address: string; contact: string };
 type Subject = Party & { id: string; label: string };
 type Line = { description: string; quantity: string; unitPrice: string };
-type PayOption = { id: string; entityId: string; label: string; zh: string; en: string };
+type PayOption = { id: string; entityId: string; label: string; zh: string; en: string; currencies: string[] };
 export type BillDraft = { type: string; language: string; number: string; entityId: string; customerId: string; leaseIds: string[]; issuedOn: string; dueOn: string; currency: string; ours: Party; other: Party; payTo: string; taxName: string; taxRate: string; notes: string; reminderDays: string; lines: Line[] };
 /** When the bills of a plan come, in place of one number and one date. */
 export type Schedule = { payDay: string; cycleMonths: string; month: string; leadDays: string; endDate: string; contractId: string };
@@ -33,6 +33,8 @@ export function BillFields({ initial, entities, customers, accounts, numbers, fi
   const [contract, setContract] = useState(schedule?.contractId ?? ""), chosen = contracts.find(c => c.id === contract);
   // Only what is still empty is filled in, so that nothing typed is lost.
   const byContract = (id: string) => { setContract(id); const c = contracts.find(x => x.id === id); if (c) { setAccount(""); set({ entityId: c.entityId, customerId: c.customerId || draft.customerId, ours: c.ours, other: c.other, ...(c.entityId !== draft.entityId && { payTo: "" }), ...(c.line && !draft.lines.some(l => l.description || l.unitPrice) && { lines: [c.line], currency: c.currency }) }); } };
+  const paying = accounts.find(a => a.id === account);
+  const concerns = [draft.payTo.includes(TO_FILL_IN) && "收款信息里的横线是没有填写的账号，请在这里补全，或先到「银行与账户」填写完整账号再选择。", paying && !paying.currencies.includes(draft.currency) && `所选收款账户没有选择 ${draft.currency}，请核对币种。`].filter(Boolean);
   const locked = draft.leaseIds.length > 0;
   const others = (entityId: string, customerId: string) => { if (chosen && (chosen.entityId !== entityId || (chosen.customerId && chosen.customerId !== customerId))) setContract(""); };
   return <div className="grid">{schedule && <><fieldset className="wide"><legend>付款时间</legend><div className="grid">
@@ -63,6 +65,7 @@ export function BillFields({ initial, entities, customers, accounts, numbers, fi
     <label>税率（%）<input name="taxRate" inputMode="decimal" value={draft.taxRate} onChange={e => set({ taxRate: e.target.value })}/></label>
     <label className="wide">收款账户<select value={account} onChange={e => { setAccount(e.target.value); set(payFrom(e.target.value, draft.language)); }}><option value="">不自动填写</option>{accounts.filter(a => a.entityId === draft.entityId).map(a => <option key={a.id} value={a.id}>{a.label}</option>)}</select></label>
     <label className="wide">账单上显示的收款信息<textarea name="payTo" maxLength={2000} rows={5} value={draft.payTo} onChange={e => set({ payTo: e.target.value })}/><small>来自账户的收款资料。请核对，需要时补充分行代码或付款备注。</small></label>
+    {concerns.length > 0 && <p className="notice warning wide" role="status" style={{ margin: 0 }}>{concerns.join("")}</p>}
     <PartyFields title="开票方信息" prefix="our" value={draft.ours} onChange={ours => set({ ours })}/>
     <PartyFields title="收票方信息" prefix="other" value={draft.other} onChange={other => set({ other })}/>
     <label className="wide">备注<textarea name="notes" maxLength={5000} rows={3} value={draft.notes} onChange={e => set({ notes: e.target.value })}/><small>会显示在账单上。</small></label>

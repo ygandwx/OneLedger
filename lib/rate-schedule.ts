@@ -41,8 +41,8 @@ export async function updateRatesIfDue(now = new Date(), today = todayLocal()) {
   if (lastAt && lastAt >= slot) return false;
   if (lastTriedAt && lastTriedAt >= slot && now.getTime() - lastTriedAt.getTime() < RETRY) return false;
   await db.preference.upsert({ where: { id: 1 }, create: { id: 1, lastTriedAt: now }, update: { lastTriedAt: now } });
-  // The last week again, so that a day missed while the server was off, or published late, leaves no gap. Coins start with a year.
-  const known = !coins || await db.exchangeRate.count({ where: { base: { in: [...CRYPTO_CURRENCIES] }, source: "自动" } });
+  // The last week again, so that a day missed while the server was off, or published late, leaves no gap. Coins go back a year until there is a price that old: one fetched by hand covers only its own week.
+  const known = !coins || await db.exchangeRate.count({ where: { base: { in: [...CRYPTO_CURRENCIES] }, source: "自动", date: { lte: addDays(today, -350) } } });
   const { failed } = await syncQuotes(today, addDays(today, -7), coins, known ? undefined : addDays(today, -365));
   await db.preference.update({ where: { id: 1 }, data: failed.length ? { lastError: failed.join("、") + "报价暂时无法获取" } : { lastAt: now, lastError: "" } });
   return true;

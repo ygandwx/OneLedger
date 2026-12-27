@@ -1,5 +1,5 @@
 import type { Prisma } from "@prisma/client";
-import { BILL_TYPES, billTotals, LANGUAGES } from "./bill-terms";
+import { BILL_TYPES, billTotals, LANGUAGES, TO_FILL_IN } from "./bill-terms";
 import { readField, readMoney, readReminderDays } from "./business";
 import { cycleName, periodEnd } from "./business-terms";
 import { addDays, validDate } from "./calendar";
@@ -89,7 +89,6 @@ export function leaseCharge(lease: LeaseInfo, language: string) {
 }
 
 type Account = { type: string; name: string; accountNumber: string | null; address: string; network: string; accountHolder: string; bankName: string; swift: string; bankAddress: string; fpsId: string; bank: { name: string } | null };
-const TO_FILL_IN = "________";
 /** How to pay into an account, one item a line. A number that is not known leaves a line to write on. */
 export function payToText(account: Account, holder: string, language: string) {
   const en = language === "en", line = (zh: string, english: string, value: string | null | undefined) => value ? `${en ? english + ": " : zh + "："}${value.replace(/\s*\n\s*/g, ", ")}` : "";
