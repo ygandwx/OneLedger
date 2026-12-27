@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { existingTermsCurrency, hasCreditTerms, creditFields, cardStatuses, closedCardStatuses, cardTypes, accountStatuses, currencies, recordType, recordTypes, underBank, type RecordType } from "@/lib/records";
 import { toMinor } from "@/lib/money";
+import { noDetails, readAccountDetails } from "@/lib/account-details";
 import { readAccountNumber, storeExtraCurrencies } from "@/lib/account-currencies";
 import { isCoinAccount, isWallet } from "@/lib/payment";
 import { closeBinding, destroyCard, finalRepayment, moveCharges, renewCard, replaceCard } from "@/lib/card-lifecycle";
@@ -181,7 +182,7 @@ async function save(tx: Tx, tab: RecordType, id: string, data: FormData) {
       name:required(name, "支付账户昵称"), type, entityId, bankId, issuer:bankId ? "" : val("issuer"),
       extraCurrencies:accountInput(() => storeExtraCurrencies(type, currency, data.getAll("extraCurrencies").map(String))), accountNumber,
       currency, last4, expiresOn:date(val("expiresOn")), status,
-      ...terms, notes,
+      ...(type === "银行账户" ? accountInput(() => readAccountDetails(val)) : noDetails), ...terms, notes,
     };
     if (bankId) await tx.bank.update({where:{id:bankId},data:{entities:{connect:{id:entityId}}}});
     let finalPaymentDue = old?.finalPaymentDue ?? null;

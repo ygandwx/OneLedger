@@ -104,6 +104,11 @@ model Card {
   replacedCards   Card[]          @relation("Replacement")
   extraCurrencies String          @default("")
   accountNumber   String?
+  accountHolder   String          @default("")
+  bankName        String          @default("")
+  swift           String          @default("")
+  bankAddress     String          @default("")
+  fpsId           String          @default("")
   termsCurrency   String?
   creditLimit     BigInt?
   statementDay    Int?

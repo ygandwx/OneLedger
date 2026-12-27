@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { accountCurrencies, accountCurrency, readAccountNumber, storeExtraCurrencies } from "../lib/account-currencies";
+import { bankDefaults, hasDetails, noDetails, readAccountDetails } from "../lib/account-details";
 
 test("多币种账户优先沿用交易币种，否则用默认币种", () => {
   const account = { currency: "HKD", extraCurrencies: "CNY,USD" };
@@ -31,4 +32,14 @@ test("主体和银行账户都可保存多个币种，包括 AUD", () => {
     assert.deepEqual([...saved].sort(), [...all].sort());
   }
   assert.equal(accountCurrency({ currency: "HKD", extraCurrencies: "AUD" }, "AUD"), "AUD");
+});
+
+test("收款资料：SWIFT 规范为大写并校验，新账户沿用同一银行已填的资料", () => {
+  const read = (values: Record<string, string>) => readAccountDetails(name => values[name] ?? "");
+  assert.deepEqual(read({ accountHolder: " Example Ltd ", swift: "abcd hkhh xxx", bankAddress: "1 Road\r\nHK", fpsId: "1234567" }), { accountHolder: "Example Ltd", bankName: "", swift: "ABCDHKHHXXX", bankAddress: "1 Road\nHK", fpsId: "1234567" });
+  assert.deepEqual([hasDetails(read({})), hasDetails(read({ fpsId: "1" }))], [false, true]);
+  for (const swift of ["ABCDHKH", "ABCDHKHHX", "ABCD12HH", "ABCD-HKHH"]) assert.throws(() => read({ swift }), /SWIFT/);
+  assert.throws(() => read({ accountHolder: "x".repeat(201) }), /户名/);
+  const account = (bankId: string | null, changes = {}) => ({ ...noDetails, bankId, ...changes });
+  assert.deepEqual(bankDefaults([account("a"), account("a", { swift: "ABCDHKHH", accountHolder: "x" }), account("a", { swift: "OTHERHKH" }), account(null, { swift: "Z" })]), { a: { bankName: "", swift: "ABCDHKHH", bankAddress: "" } });
 });

@@ -48,7 +48,7 @@ export function BillFields({ initial, entities, customers, accounts, numbers, fi
     <label>税项名称<input name="taxName" maxLength={40} value={draft.taxName} onChange={e => set({ taxName: e.target.value })} placeholder="例如 VAT、GST，没有可留空"/></label>
     <label>税率（%）<input name="taxRate" inputMode="decimal" value={draft.taxRate} onChange={e => set({ taxRate: e.target.value })}/></label>
     <label className="wide">收款账户<select value={account} onChange={e => { setAccount(e.target.value); set(payFrom(e.target.value, draft.language)); }}><option value="">不自动填写</option>{accounts.filter(a => a.entityId === draft.entityId).map(a => <option key={a.id} value={a.id}>{a.label}</option>)}</select></label>
-    <label className="wide">账单上显示的收款信息<textarea name="payTo" maxLength={2000} rows={5} value={draft.payTo} onChange={e => set({ payTo: e.target.value })}/><small>请核对账号，需要时补充 SWIFT、分行代码或付款备注。</small></label>
+    <label className="wide">账单上显示的收款信息<textarea name="payTo" maxLength={2000} rows={5} value={draft.payTo} onChange={e => set({ payTo: e.target.value })}/><small>来自账户的收款资料。请核对，需要时补充分行代码或付款备注。</small></label>
     <PartyFields title="开票方信息" prefix="our" value={draft.ours} onChange={ours => set({ ours })}/>
     <PartyFields title="收票方信息" prefix="other" value={draft.other} onChange={other => set({ other })}/>
     <label className="wide">备注<textarea name="notes" maxLength={5000} rows={3} value={draft.notes} onChange={e => set({ notes: e.target.value })}/><small>会显示在账单上。</small></label>
