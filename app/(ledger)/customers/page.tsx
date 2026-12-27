@@ -39,7 +39,7 @@ export default async function Customers({ searchParams }: { searchParams: Promis
     const list = c.contracts.map(x => contractStatus(x, today)), notes = ["待签字", "已过期", "即将到期"].flatMap(s => { const n = list.filter(x => x === s).length; return n ? [`${n} 份${s}`] : []; });
     if (list.length) return <span><Link href={"/contracts?" + new URLSearchParams({ customer: c.id, ...(list.every(s => s === "已终止") && { view: "ended" }) })}>{list.length} 份</Link>{notes.length > 0 && <small>{notes.join("，")}</small>}</span>;
     const told = running(c).map(l => l.contractState), signed = told.filter(s => s === "已签").length, unsigned = told.filter(s => s === "未签").length;
-    return <span>{c.archived ? "0 份" : <Link href={"/contracts?edit=new&customer=" + c.id}>添加合同</Link>}{signed + unsigned > 0 && <small>{[signed && `租用已签 ${signed} 份`, unsigned && `租用未签 ${unsigned} 份`].filter(Boolean).join("，")}</small>}</span>;
+    return <span>{c.archived ? "0 份" : <Link href={"/contracts?edit=new&customer=" + c.id}>添加合同</Link>}{signed + unsigned > 0 && <>{signed > 0 && <small className="nowrap">租用已签 {signed} 份</small>}{unsigned > 0 && <small className="nowrap">租用未签 {unsigned} 份</small>}</>}</span>;
   };
   const editing = query.edit === "new" || (query.edit && record);
   return <><PageHead title="用户管理" description="租用资源或签订合同的客户，以及他们的联系方式。"><Link className="btn" href={at({ edit: "new" })} scroll={false}>添加用户</Link></PageHead>
@@ -52,9 +52,9 @@ export default async function Customers({ searchParams }: { searchParams: Promis
       <Link href={archived ? "/customers" : "/customers?archived=1"}>{archived ? "返回使用中" : "查看已归档"}</Link></div>
     <section className="panel flush"><DataTable unit="位用户" headers={["用户名称", "公司", "联系方式", "租用中", "合同", "操作"]}
       empty={narrowed ? "没有符合条件的用户。" : archived ? "没有已归档的用户。" : "还没有用户。添加后即可为他登记租用和合同。"} rows={customers.map(c => [
-        <Link key="name" href={at({ open: c.id })} scroll={false}><strong><Words>{c.name}</Words></strong></Link>, c.company || "—",
+        <Link key="name" href={at({ open: c.id })} scroll={false}><strong><Words>{c.name}</Words></strong></Link>, c.company ? <Words key="company">{c.company}</Words> : "—",
         <span key="contact">{contacts.filter(([key]) => c[key]).map(([key, label]) => <small key={key}>{label}：{c[key]}</small>)}{!contacts.some(([key]) => c[key]) && "—"}</span>,
-        running(c).length ? <span key="leases"><Link href={"/leases?customer=" + c.id}>{running(c).length} 份</Link><small>最近到期 {running(c).map(l => l.expiresOn).sort()[0]}</small></span> : <span key="leases" className="muted">没有</span>, <span key="contracts">{contractCell(c)}</span>,
+        running(c).length ? <span key="leases"><Link href={"/leases?customer=" + c.id}>{running(c).length} 份</Link><small className="nowrap">最近到期 {running(c).map(l => l.expiresOn).sort()[0]}</small></span> : <span key="leases" className="muted">没有</span>, <span key="contracts">{contractCell(c)}</span>,
         <span key="actions" className="row-actions"><Link href={at({ edit: c.id })} scroll={false}>编辑</Link>{!c.archived && <Link href={"/leases?edit=new&customer=" + c.id}>登记租用</Link>}</span>])}/></section>
     {id && !record && <Drawer title="找不到这位用户" closeHref={at()}><p>记录可能已被删除，请返回列表核对。</p></Drawer>}
     {editing && <Drawer key={"edit" + query.edit} title={record ? "编辑用户" : "添加用户"} description={record?.name} closeHref={at()}>
