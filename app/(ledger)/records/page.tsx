@@ -111,7 +111,7 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
     const held = await balancesOf(shown.map(x=>x.id),today);
     /** Where nothing was ever checked, the sum of the records is not yet the balance. */
     const balance = (x:Row):[string,ReactNode] => [owes(x.type) ? "未还金额" : "余额",drawsOnAccount(x) ? <span>计入「{cards.find(c=>c.id===x.drawsOnId)?.name}」</span> : x.type === "借记卡" ? <span>还没有选择扣款的银行账户，点「编辑」补选后计入该账户的余额。</span> : held.get(x.id)?.length ? <Link className="balances" href={href("cards",{balance:x.id})} scroll={false}>{held.get(x.id)!.map(h=>
-      <span key={h.currency}><strong>{formatMoney(owes(x.type) ? -h.amount : h.amount,h.currency)} {h.currency}</strong> <small>{h.last ? `${h.last.date} 核对过` : "按记录累计"}{h.waiting.count > 0 && `，${h.waiting.count} 笔待确认未计入`}{h.earlier.count > 0 && `，核对日之前有 ${h.earlier.count} 笔待确认`}{h.late.count > 0 && `，核对后当天又记了 ${h.late.count} 笔，未计入，请重新核对`}</small></span>)}</Link> : null];
+      <span key={h.currency}><strong>{formatMoney(owes(x.type) ? -h.amount : h.amount,h.currency)} {h.currency}</strong> <small>{h.last ? `${h.last.date} 核对过` : "按记录累计"}{h.waiting.count > 0 && `，${h.waiting.count} 笔待确认未计入`}{h.earlier.count > 0 && `，核对日之前有 ${h.earlier.count} 笔待确认`}{h.late.count > 0 && `，核对后当天又记了 ${h.late.count} 笔，未计入，请重新核对`}{!accountCurrencies(x).includes(h.currency) && "，账户没有这个币种，请点开核对"}</small></span>)}</Link> : null];
     /** One card or account: what it is called, whose it is, and below that only what has been filled in. */
     const item = (x:Row,facts:[string,ReactNode][],empty?:string) => {
       const expired = cardExpired(x,today), paid = uses(x.id), shownFacts = facts.filter(([,value])=>value), money = balance(x);
@@ -305,7 +305,8 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
       <section><Facts items={[[`当前${word}`,<strong key="now">{show(now?.amount ?? 0n)} {currency}</strong>],["计算方式",now?.last ? `${now.last.date} 核对的 ${show(now.last.amount)}，加上之后的收支和转账` : "还没有核对过，从 0 开始累计所有收支和转账"],
           ["待确认",now?.waiting.count ? `${now.waiting.count} 笔，合计 ${signed(now.waiting.amount)} ${currency}，确认后才计入` : ""]]}/>
         {now && now.earlier.count > 0 && <p className="notice" style={{marginTop:14}}>核对日 {now.last!.date} 及之前还有 {now.earlier.count} 笔待确认，合计 {signed(now.earlier.amount)} {currency}。如果核对时银行已经扣款或到账，直接确认即可；如果还没有，确认时请把日期改为实际日期，否则不会计入余额。</p>}
-        {now && now.late.count > 0 && <p className="notice" style={{marginTop:14}}>{now.last!.date} 核对之后，当天又记了 {now.late.count} 笔，合计 {signed(now.late.amount)} {currency}，没有计入余额。请按当天结束时的实际{word}重新核对。</p>}</section>
+        {now && now.late.count > 0 && <p className="notice" style={{marginTop:14}}>{now.last!.date} 核对之后，当天又记了 {now.late.count} 笔，合计 {signed(now.late.amount)} {currency}，没有计入余额。请按当天结束时的实际{word}重新核对。</p>}
+        {now && !accountCurrencies(x).includes(currency) && <p className="notice" style={{marginTop:14}}>这个账户没有选择 {currency}，但有以 {currency} 入账的记录，可能来自关联的借记卡。如果银行实际从其他币种扣款，请把那些记录的入账金额改为实际扣款的币种；如果账户确实有 {currency}，请在「编辑」里加上。</p>}</section>
       <section><h3>核对{word}</h3><p className="muted">填写银行或平台显示的实际{word}，例如月结单的期末余额。之后从这个数继续计算，并显示与记录相差多少。当天可能还有收支，建议填昨天或更早的数。</p>
         <ActionForm action={saveBalance} submitLabel="保存" inline><input type="hidden" name="id" value={x.id}/><input type="hidden" name="currency" value={currency}/>{focus && <input type="hidden" name="bank" value={focus.id}/>}
           <div className="grid"><label><span className="required">日期（当天结束时）</span><input type="date" name="date" required max={today} defaultValue={addDays(today,-1)}/></label>

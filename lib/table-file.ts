@@ -88,7 +88,7 @@ function sheetRows(sheet: string, strings: string[], fill: boolean) {
       row[column] = clean(text);
     }
     // Only rows that hold something of their own are filled in.
-    if (!row.some(Boolean)) continue;
+    if (!row.some(Boolean) || isExample(row)) continue;
     for (const m of merged) if (number >= m.from && number <= m.to && m.to > m.from) shared.add(rows.length + ":" + m.column);
     for (const m of merged) if (number === m.from) m.text = row[m.column] ?? ""; else if (number > m.from && number <= m.to && m.text) { while (row.length <= m.column) row.push(""); row[m.column] ||= m.text; }
     rows.push(row); numbers.push(number);
@@ -106,8 +106,11 @@ function checkFormat(bytes: Buffer) {
   if (zip && !bytes.includes("xl/")) throw new InvalidRecord("这是压缩包，请先解压，再上传里面的 CSV 或 Excel 文件");
   return zip;
 }
+/** Marks the row of a downloaded template that only shows how to fill it in. */
+export const EXAMPLE_ROW = "模板示例，不会导入";
+const isExample = (row: string[]) => row.some(cell => cell.startsWith(EXAMPLE_ROW));
 export function readTable(bytes: Buffer): string[][] {
-  const rows = checkFormat(bytes) ? readSheets(bytes, false, false)[0].rows : readCsv(decodeText(bytes));
+  const rows = (checkFormat(bytes) ? readSheets(bytes, false, false)[0].rows : readCsv(decodeText(bytes))).filter(row => !isExample(row));
   if (rows.length < 2) throw new InvalidRecord("文件里没有读到表格内容");
   if (rows.length > MAX_ROWS) throw new InvalidRecord(`一次最多导入 ${MAX_ROWS} 行，请缩短导出的日期范围`);
   return rows;
@@ -115,7 +118,7 @@ export function readTable(bytes: Buffer): string[][] {
 
 /** Every sheet of a workbook, or the one table of a CSV file. */
 export function readWorkbook(bytes: Buffer): Sheet[] {
-  const sheets = (checkFormat(bytes) ? readSheets(bytes, true, true) : [readCsv(decodeText(bytes))].map(rows => ({ name: "", rows, numbers: rows.map((_, i) => i + 1), shared: new Set<string>() }))).filter(s => s.rows.length > 1);
+  const sheets = (checkFormat(bytes) ? readSheets(bytes, true, true) : [readCsv(decodeText(bytes)).map((row, i) => ({ row, number: i + 1 })).filter(r => !isExample(r.row))].map(found => ({ name: "", rows: found.map(r => r.row), numbers: found.map(r => r.number), shared: new Set<string>() }))).filter(s => s.rows.length > 1);
   if (!sheets.length) throw new InvalidRecord("文件里没有读到表格内容");
   if (sheets.some(s => s.rows.length > MAX_ROWS)) throw new InvalidRecord(`一张表最多 ${MAX_ROWS} 行`);
   return sheets;

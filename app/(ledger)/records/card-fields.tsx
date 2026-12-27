@@ -101,7 +101,7 @@ export function CardFields(props: Props) {
         <option value="" disabled>请选择</option>
         {props.entities.map(entity => <option key={entity.id} value={entity.id}>{entity.name}</option>)}
       </select></label>
-      {type === "借记卡" && <label>扣款的银行账户<select name="drawsOnId" value={source} onChange={event => setDrawsOn(event.target.value)}><option value="">{own.length ? "未选择" : "这家银行还没有该主体的账户"}</option>{own.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}</select><small>选择后，这张卡的收支计入该账户的余额。</small></label>}
+      {type === "借记卡" && <label>扣款的银行账户<select name="drawsOnId" value={source} onChange={event => setDrawsOn(event.target.value)}><option value="">{own.length ? "未选择" : "这家银行还没有该主体的账户"}</option>{own.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}</select><small>选择后，这张卡的收支计入该账户的余额。{props.drawsOnId && source !== props.drawsOnId && <strong>更换后，这张卡过去的收支也会一起改计入新账户。如果只是从某天起换账户，请保留原来的，另外新建一张借记卡。</strong>}</small></label>}
       {!holdsSeveral(type) && <label>币种<select name="currency" value={currency} onChange={event => { setCurrency(event.target.value); setCurrencyTouched(true); }}>
         {currencies.map(value => <option key={value}>{value}</option>)}
       </select></label>}
