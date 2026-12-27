@@ -32,21 +32,24 @@ model LoginLimit {
 }
 
 model Entity {
-  id             String          @id @default(cuid())
-  type           String
-  name           String
-  currency       String          @default("CNY")
-  extraCurrencies String         @default("")
-  notes          String          @default("")
-  archived       Boolean         @default(false)
-  profile        CompanyProfile?
-  cards          Card[]
-  banks          Bank[]
-  accounts       Account[]
-  paidExpenses   Expense[]       @relation("Payer")
-  ownedExpenses  Expense[]       @relation("Owner")
-  recurringItems RecurringItem[]
-  files          StoredFile[]
+  id              String          @id @default(cuid())
+  type            String
+  name            String
+  currency        String          @default("CNY")
+  extraCurrencies String          @default("")
+  notes           String          @default("")
+  archived        Boolean         @default(false)
+  profile         CompanyProfile?
+  cards           Card[]
+  banks           Bank[]
+  accounts        Account[]
+  paidExpenses    Expense[]       @relation("Payer")
+  ownedExpenses   Expense[]       @relation("Owner")
+  recurringItems  RecurringItem[]
+  files           StoredFile[]
+  resources       Resource[]
+  leases          Lease[]
+  contracts       Contract[]
 }
 
 model CompanyProfile {
@@ -54,6 +57,7 @@ model CompanyProfile {
   entity             Entity  @relation(fields: [entityId], references: [id], onDelete: Restrict)
   fullName           String
   jurisdiction       String  @default("")
+  state              String  @default("")
   registrationNumber String  @default("")
   incorporationDate  String?
   registeredAddress  String  @default("")
@@ -67,10 +71,10 @@ model CompanyProfile {
 
 // Holds the cards and accounts opened with one bank, whichever subject they belong to.
 model Bank {
-  id       String  @id @default(cuid())
-  name     String  @unique
-  notes    String  @default("")
-  archived Boolean @default(false)
+  id       String   @id @default(cuid())
+  name     String   @unique
+  notes    String   @default("")
+  archived Boolean  @default(false)
   cards    Card[]
   entities Entity[]
 }
@@ -297,6 +301,8 @@ model StoredFile {
   expense       Expense?       @relation(fields: [expenseId], references: [id], onDelete: Restrict)
   recurringId   String?
   recurring     RecurringItem? @relation(fields: [recurringId], references: [id], onDelete: Restrict)
+  contractId    String?
+  contract      Contract?      @relation(fields: [contractId], references: [id], onDelete: Restrict)
   path          String         @unique
   originalName  String
   size          Int
@@ -321,6 +327,7 @@ model StoredFile {
   periods       FilePeriod[]
 
   @@index([renewalOfId])
+  @@index([contractId])
 }
 
 // The earlier periods of a renewed document. The current one stays on the document itself, so lists and reminders need nothing else.
@@ -405,4 +412,133 @@ model TelegramBot {
 model Preference {
   id           Int    @id @default(1)
   baseCurrency String @default("USD")
+}
+
+// Someone who rents resources or signs contracts. This is not a login.
+model Customer {
+  id        String     @id @default(cuid())
+  name      String
+  company   String     @default("")
+  email     String     @default("")
+  phone     String     @default("")
+  wechat    String     @default("")
+  telegram  String     @default("")
+  whatsapp  String     @default("")
+  notes     String     @default("")
+  archived  Boolean    @default(false)
+  createdAt DateTime   @default(now())
+  leases    Lease[]
+  contracts Contract[]
+}
+
+// A server, a block of addresses or anything else a subject lets. Whether it is free follows from its uses.
+model Resource {
+  id        String        @id @default(cuid())
+  entityId  String
+  entity    Entity        @relation(fields: [entityId], references: [id], onDelete: Restrict)
+  type      String
+  name      String
+  address   String        @default("")
+  asn       String        @default("")
+  location  String        @default("")
+  spec      String        @default("")
+  supplier  String        @default("")
+  notes     String        @default("")
+  archived  Boolean       @default(false)
+  uses      ResourceUse[]
+  contracts Contract[]
+
+  @@index([entityId])
+}
+
+// What a customer rents. expiresOn is the last day paid for. graceDays is how long after it an unrenewed lease is kept; empty means it only ends by hand.
+model Lease {
+  id           String        @id @default(cuid())
+  entityId     String
+  entity       Entity        @relation(fields: [entityId], references: [id], onDelete: Restrict)
+  customerId   String
+  customer     Customer      @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  startsOn     String
+  expiresOn    String
+  cycleMonths  Int           @default(1)
+  amount       BigInt?
+  currency     String
+  graceDays    Int?
+  reminderDays String        @default("7,3,1")
+  status       String        @default("租用中")
+  endedOn      String?
+  endReason    String        @default("")
+  notes        String        @default("")
+  createdAt    DateTime      @default(now())
+  uses         ResourceUse[]
+  logs         LeaseLog[]
+
+  @@index([status, expiresOn])
+}
+
+// One resource during one lease. A partial unique index allows each resource a single open use.
+// closedByLease marks those released because the lease ended, so that taking it up again brings back just these.
+model ResourceUse {
+  id            String   @id @default(cuid())
+  leaseId       String
+  lease         Lease    @relation(fields: [leaseId], references: [id], onDelete: Cascade)
+  resourceId    String
+  resource      Resource @relation(fields: [resourceId], references: [id], onDelete: Restrict)
+  startsOn      String
+  releasedOn    String?
+  closedByLease Boolean  @default(false)
+
+  @@index([leaseId])
+  @@index([resourceId, releasedOn])
+}
+
+model LeaseLog {
+  id        String   @id @default(cuid())
+  leaseId   String
+  lease     Lease    @relation(fields: [leaseId], references: [id], onDelete: Cascade)
+  action    String
+  date      String
+  startsOn  String?
+  expiresOn String?
+  amount    BigInt?
+  currency  String?
+  detail    String   @default("")
+  createdAt DateTime @default(now())
+
+  @@index([leaseId, createdAt])
+}
+
+// The details of both sides are kept as signed, whatever changes later in the profile or the customer.
+model Contract {
+  id           String       @id @default(cuid())
+  title        String
+  number       String       @default("")
+  entityId     String
+  entity       Entity       @relation(fields: [entityId], references: [id], onDelete: Restrict)
+  customerId   String?
+  customer     Customer?    @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  ourName      String
+  ourNumber    String       @default("")
+  ourAddress   String       @default("")
+  ourContact   String       @default("")
+  otherName    String
+  otherNumber  String       @default("")
+  otherAddress String       @default("")
+  otherContact String       @default("")
+  signedOn     String?
+  startsOn     String?
+  expiresOn    String?
+  amount       BigInt?
+  currency     String?
+  reminderDays String       @default("30,7,1")
+  status       String       @default("有效")
+  endedOn      String?
+  endReason    String       @default("")
+  notes        String       @default("")
+  archived     Boolean      @default(false)
+  createdAt    DateTime     @default(now())
+  resources    Resource[]
+  files        StoredFile[]
+
+  @@index([status, expiresOn])
 }

@@ -11,7 +11,8 @@ export function ProfileEditor({entityId,name,profile}:{entityId:string; name:str
       <input type="hidden" name="entityId" value={entityId}/>
       <div className="grid">{profileFields.map(({key,label,multiline}) => {
         const value = profile?.[key] ?? (key === "fullName" ? name : "");
-        if (key === "jurisdiction") return <JurisdictionField key={key} initial={value}/>;
+        if (key === "jurisdiction") return <JurisdictionField key={key} initial={value} initialState={profile?.state ?? ""}/>;
+        if (key === "state") return null;
         if (key === "notes") return <NotesField key={key} initial={value}/>;
         return <label key={key}><span className={key === "fullName" ? "required" : undefined}>{label}</span>
           {multiline ? <textarea name={key} defaultValue={value}/> :

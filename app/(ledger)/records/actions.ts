@@ -10,7 +10,7 @@ import { toMinor } from "@/lib/money";
 import { readAccountNumber, storeExtraCurrencies } from "@/lib/account-currencies";
 import { isCoinAccount, isWallet } from "@/lib/payment";
 import { closeBinding, destroyCard, finalRepayment, moveCharges, renewCard, replaceCard } from "@/lib/card-lifecycle";
-import { isBareProfile } from "@/lib/jurisdictions";
+import { isBareProfile, readState } from "@/lib/jurisdictions";
 import { InvalidRecord } from "@/lib/invalid-record";
 import { settleNotices } from "@/lib/notices";
 import { describeReferences, recordReferences, wouldLoseBindingHistory } from "@/lib/record-references";
@@ -103,10 +103,11 @@ async function save(tx: Tx, tab: RecordType, id: string, data: FormData) {
     const entity = id ? await tx.entity.update({where:{id},data:row}) : await tx.entity.create({data:row});
     const jurisdiction = val("jurisdiction");
     if (jurisdiction.length > 100) throw new InvalidRecord("注册地过长，请核对");
+    const state = readState(jurisdiction, val("state"));
     if (type === "公司" && old?.profile) {
       // The full name follows the subject's until it is filled in on its own.
-      await tx.companyProfile.update({where:{entityId:id},data:{jurisdiction,...(old.profile.fullName === old.name && {fullName:row.name})}});
-    } else if (type === "公司" && jurisdiction) await tx.companyProfile.create({data:{entityId:entity.id,fullName:row.name,jurisdiction}});
+      await tx.companyProfile.update({where:{entityId:id},data:{jurisdiction,state,...(old.profile.fullName === old.name && {fullName:row.name})}});
+    } else if (type === "公司" && jurisdiction) await tx.companyProfile.create({data:{entityId:entity.id,fullName:row.name,jurisdiction,state}});
     return entity;
   }
   if (tab === "websites") {

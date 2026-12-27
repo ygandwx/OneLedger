@@ -26,7 +26,7 @@ export default async function Files({searchParams}:{searchParams:Promise<Query>}
   const scope = { renewalOfId:null, archived:q.archived === "1",entityId:q.entityId || undefined, expenseId:q.expenseId || undefined, recurringId:q.recurringId || undefined,
     ...(search && {OR:[...(["title","originalName","invoiceNumber","sellerName","buyerName"] as const).map(key=>({[key]:{contains:search}})), {renewals:{some:{originalName:{contains:search}}}}]}) };
   const [found, entities, expenses, items, edit, managed, preview] = await Promise.all([
-    db.storedFile.findMany({where:scope,include:{entity:true,expense:{include:{website:true}},recurring:true,periods:true},orderBy:{uploadedAt:"desc"}}),
+    db.storedFile.findMany({where:scope,include:{entity:true,expense:{include:{website:true}},recurring:true,contract:true,periods:true},orderBy:{uploadedAt:"desc"}}),
     db.entity.findMany({orderBy:{name:"asc"}}),
     db.expense.findMany({where:{deleted:false},select:{id:true,kind:true,date:true,ownerId:true,originalCurrency:true,orderNumber:true,website:{select:{name:true}}},orderBy:[{date:"desc"},{createdAt:"desc"}]}),
     db.recurringItem.findMany({orderBy:{title:"asc"}}),
@@ -76,7 +76,7 @@ export default async function Files({searchParams}:{searchParams:Promise<Query>}
     <span key="name">{f.title}<small>{f.originalName} · {fileSize(f.size)}</small></span>,
     <span key="category">{f.category}{f.status !== "有效" ? <small>{f.endedOn} 终止 <Badge>已终止</Badge></small> : f.expiresOn && <small>到期 {f.expiresOn}{f.expiresOn < today && <> <Badge>已过期</Badge></>}</small>}{f.periods.length > 0 && <small>共 {f.periods.length + 1} 期</small>}</span>, f.entity.name,
     <span key="date" style={{whiteSpace:"nowrap"}}>{fileDate(f)}</span>,
-    entryOf(f) || f.recurring?.title || <Link key="link" href={at({edit:f.id})} scroll={false}>关联收支</Link>,
+    entryOf(f) || (f.contract && <Link key="contract" href={"/contracts?open="+f.contract.id}>{f.contract.title}<small>合同</small></Link>) || f.recurring?.title || <Link key="link" href={at({edit:f.id})} scroll={false}>关联收支</Link>,
     f.invoiceNumber || f.sellerName || f.buyerName || f.taxAmount != null ? <span key="invoice">{f.invoiceNumber}{f.sellerName && <small>销售方 {f.sellerName}</small>}{f.buyerName && <small>购买方 {f.buyerName}</small>}{taxOf(f) && <small>税额 {taxOf(f)}</small>}</span> : "—",
     <div key="actions" className="row-actions">{canPreview(f) && <Link href={at({preview:documentPeriods(f)[0].fileId})} scroll={false}>预览</Link>}<a href={"/api/files/"+documentPeriods(f)[0].fileId}>下载</a>{(f.expiresOn || f.category === "合同" || f.periods.length > 0) && <Link href={at({manage:f.id})} scroll={false}>续期与历史</Link>}<details className="menu"><summary>更多</summary><div><Link href={at({edit:f.id})} scroll={false}>编辑信息</Link>
       <form action={archiveFile}><input type="hidden" name="id" value={f.id}/><input type="hidden" name="archive" value={hidden?"0":"1"}/><button className="link">{hidden?"恢复":"归档"}</button></form>{hidden && <DeleteFile id={f.id} title={f.title}/>}</div></details></div>] })) }));

@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client"
 import { db } from "@/lib/db"
 import { addDays, dateInMonth } from "@/lib/calendar"
+import { CONTRACT_NOTICE, LEASE_NOTICE, leaseTitle } from "@/lib/business"
 import { accountName } from "@/lib/payment"
 import { closedCardStatuses } from "@/lib/records"
 import { daysBetween, followingDue, repaymentDates } from "@/lib/recurrence-dates"
@@ -8,10 +9,12 @@ import { daysBetween, followingDue, repaymentDates } from "@/lib/recurrence-date
 export type DueEvent = { kind: string; id: string; date: string; title: string; entity: string; daysBefore: number; href: string; awaitingFinish?: boolean; handle?: boolean }
 export async function dueEvents(today: string, horizon: number, forReminder = false, reader: Prisma.TransactionClient = db): Promise<DueEvent[]> {
   const end = addDays(today, horizon)
-  const [items, cards, files] = await Promise.all([
+  const [items, cards, files, leases, contracts] = await Promise.all([
     reader.recurringItem.findMany({ where: { status: "有效", nextDue: { lte: end } }, include: { entity: true } }),
     reader.card.findMany({ where: { OR: [{ archived: false, status: { notIn: closedCardStatuses } }, { finalPaymentDue: { gte: today, lte: end } }] }, include: { entity: true, bank: true } }),
     reader.storedFile.findMany({ where: { archived: false, status: "有效", renewalOfId: null, expiresOn: { lte: end } }, include: { entity: true } }),
+    reader.lease.findMany({ where: { status: "租用中", expiresOn: { lte: end } }, include: { entity: true, customer: true, uses: { where: { releasedOn: null }, include: { resource: true } } } }),
+    reader.contract.findMany({ where: { archived: false, status: "有效", expiresOn: { lte: end } }, include: { entity: true } }),
   ])
   const result: DueEvent[] = []
   function push(kind: string, id: string, date: string, title: string, entity: string, href: string, leads = [7, 1], handle = false) {
@@ -59,5 +62,9 @@ export async function dueEvents(today: string, horizon: number, forReminder = fa
   }
   for (const file of files) if (file.expiresOn)
     pushExpiry("文件到期", file.id, file.expiresOn, file.title + " · 到期", file.entity.name, "/files?manage=" + file.id, file.reminderDays.split(",").map(Number))
+  for (const lease of leases)
+    pushExpiry(LEASE_NOTICE, lease.id, lease.expiresOn, leaseTitle(lease) + " · 租用到期", lease.entity.name, "/leases?open=" + lease.id, lease.reminderDays.split(",").map(Number))
+  for (const contract of contracts) if (contract.expiresOn)
+    pushExpiry(CONTRACT_NOTICE, contract.id, contract.expiresOn, contract.title + " · 到期", contract.entity.name, "/contracts?open=" + contract.id, contract.reminderDays.split(",").map(Number))
   return result.sort((a,b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title, "zh"))
 }
