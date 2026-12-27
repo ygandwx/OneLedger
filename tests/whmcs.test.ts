@@ -363,6 +363,29 @@ test("以 Stripe 实收的币种、金额和扣费入账", async () => {
     stripe.refund(d, "re_late", 8000); await lib.syncSite(site)
     const late = await db.whmcsPayment.findFirstOrThrow({ where: { remoteId: 304 } })
     assert.match(late.alert, /3,180\.00 HKD → 3,100\.00 HKD/); assert.equal((await entryOf(304)).bookedAmount, 318000n)
+    // WHMCS learns of that one, which belongs beside the entry as it stands.
+    usd(308, "0.00", { amountout: "10.00", transid: "re_late", refundid: "304" }); await lib.syncSite(site); s = await suggest()
+    assert.deepEqual([s.get(308)!.problem, (await db.whmcsPayment.findFirstOrThrow({ where: { remoteId: 304 } })).alert], ["", ""])
+    // And of the first one, which the entry is already without. A share taken again would be too much.
+    usd(309, "0.00", { amountout: "2.50", transid: "re_d", refundid: "304" }); await lib.syncSite(site); s = await suggest()
+    assert.match(s.get(309)!.problem, /可能已经扣掉这笔退款/); await assert.rejects(book(309), /可能已经扣掉/)
+    // Taken back and booked together, all are right.
+    await db.$transaction(tx => lib.undoPayment(tx, late.id)); await book(304, 308, 309)
+    assert.deepEqual((await Promise.all([304, 308, 309].map(entryOf))).map(e => e.originalAmount), [320000n, -8000n, -2000n])
+    // One card for two invoices, the first given back; and a card that names no invoice.
+    for (const [id, invoice] of [[311, 9311], [312, 9312]]) mock.payment(id, invoice, "100.00", { userid: "2", currency: "1", date: "2026-12-24 10:00:00", transid: "pm_same" })
+    stripe.refund(stripe.charge("ch_one", "2026-12-24", 70000, 0, { payment_method: "pm_same", description: "Example Invoice 9311" }), "re_one", 70000); stripe.charge("ch_two", "2026-12-24", 90000, 100, { payment_method: "pm_same", description: "Example Invoice 9312" })
+    for (const id of [313, 314]) usd(id, "100.00", { transid: "pm_bare" })
+    stripe.refund(stripe.charge("ch_three", "2026-12-24", 71000, 0, { payment_method: "pm_bare" }), "re_three", 71000); stripe.charge("ch_four", "2026-12-24", 91000, 0, { payment_method: "pm_bare" })
+    await lib.syncSite(site); s = await suggest()
+    const amountOf = async (id: number) => (await db.whmcsPayment.findFirstOrThrow({ where: { remoteId: id } })).actualAmount
+    assert.deepEqual(await Promise.all([311, 312, 313, 314].map(amountOf)), ["0", "900", "", ""])
+    assert.match(s.get(311)!.problem, /全部退回/); assert.equal(s.get(312)!.problem, ""); assert.match(s.get(313)!.problem, /核对交易号/)
+    // Booked in the currency of WHMCS while Stripe did not count, which is pointed out once it does.
+    await mode("账单"); await book(312); assert.equal((await entryOf(312)).originalCurrency, "USD")
+    await mode("Stripe"); await lib.syncSite(site)
+    const alertOf = async (id: number) => (await db.whmcsPayment.findFirstOrThrow({ where: { remoteId: id } })).alert
+    assert.match(await alertOf(312), /900\.00 HKD.*请撤销后重新入账/); assert.deepEqual([await alertOf(304), await alertOf(308), await alertOf(301)], ["", "", ""])
     // Trouble with Stripe is told, while the payments of WHMCS still arrive.
     stripe.state.refuse = 403; usd(307, "10.00")
     await assert.rejects(lib.syncSite(site), /WHMCS 已同步，但 Stripe 密钥缺少权限/)

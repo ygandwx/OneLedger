@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { Card, Prisma, WhmcsPayment, WhmcsSite } from "@prisma/client";
+import type { Card, Expense, Prisma, WhmcsPayment, WhmcsSite } from "@prisma/client";
 import { accountCurrency } from "./account-currencies";
 import { readField } from "./business";
 import { addDays, todayLocal, validDate } from "./calendar";
@@ -109,6 +109,8 @@ export async function saveGatewayCards(tx: Tx, siteId: string, form: FormData) {
     const feeFrom = readField(form, "from:" + gateway.id) || gateway.feeFrom, rated = feeFrom === "费率";
     if (!FEE_SOURCES.some(([value]) => value === feeFrom)) throw new InvalidRecord("请选择手续费计算方式");
     if (feeFrom === "Stripe" && !site.stripeKey) throw new InvalidRecord("请先在下方填写 Stripe 密钥并保存，再选择以 Stripe 实收为准");
+    // Read again on the way back, so that what was booked in between is noticed.
+    if (gateway.feeFrom === "Stripe" && feeFrom !== "Stripe") await tx.whmcsPayment.updateMany({ where: { siteId, OR: [{ gatewayAs: gateway.module }, { gatewayAs: "", gateway: gateway.module }] }, data: { actualCurrency: "", actualAmount: "", actualFee: "" } });
     // Fees typed before were in the other currency.
     if (feeFrom !== gateway.feeFrom && [feeFrom, gateway.feeFrom].includes("Stripe")) await tx.whmcsPayment.updateMany({ where: { siteId, feeAs: { not: "" }, AND: [waitingPayments, { OR: [{ gatewayAs: gateway.module }, { gatewayAs: "", gateway: gateway.module }] }] }, data: { feeAs: "" } });
     // A rate that is not in use is kept, so that switching back does not lose it.
@@ -238,21 +240,32 @@ async function fetchItems(site: WhmcsSite, deadline: number) {
   }));
 }
 
+const CHANGED = "Stripe 的实收已变动", UNLIKE = "入账金额和 Stripe 实收不同";
 /** What Stripe says arrived for the payments that go by its records. */
 async function fetchActuals(site: WhmcsSite) {
   const modules = (await db.whmcsGateway.findMany({ where: { siteId: site.id, feeFrom: "Stripe" } })).map(g => g.module);
   if (!modules.length || !site.stripeKey) return;
-  const payments = (await db.whmcsPayment.findMany({ where: { siteId: site.id }, orderBy: { date: "asc" } })).filter(p => modules.includes(methodOf(p)));
+  const payments = (await db.whmcsPayment.findMany({ where: { siteId: site.id }, include: { expense: true }, orderBy: { date: "asc" } })).filter(p => modules.includes(methodOf(p)));
   if (!payments.length) return;
   const actuals = matchCharges(payments, await listCharges(site.stripeKey, addDays(payments[0].date, -3)));
   await db.$transaction(async tx => {
     for (const p of payments) {
       const actual = actuals.get(p.id);
       if (!actual || !differs(p, actual)) continue;
-      const said = p.state === BOOKED && p.actualAmount ? `Stripe 的实收已变动：${showAmount(p.actualAmount, p.actualCurrency)} → ${showAmount(actual.actualAmount, actual.actualCurrency)}，扣费 ${showAmount(p.actualFee, "")} → ${showAmount(actual.actualFee, "")}` : "";
-      await tx.whmcsPayment.update({ where: { id: p.id }, data: { ...actual, ...(said && { alert: said }) } });
+      const now = `${showAmount(actual.actualAmount, actual.actualCurrency)}，扣费 ${p.actualAmount ? showAmount(p.actualFee, "") + " → " : ""}${showAmount(actual.actualFee, "")}`, fits = entryFits(p, actual);
+      const said = p.state !== BOOKED ? "" : p.actualAmount && (!fits || p.linked || p.actualFee !== actual.actualFee) ? `${CHANGED}：${showAmount(p.actualAmount, p.actualCurrency)} → ${now}` : fits ? "" : `${UNLIKE}：Stripe 为 ${now}。要改用 Stripe 的数据，请撤销后重新入账`;
+      // What was pointed out may have settled itself, for example once WHMCS knows of the refund as well.
+      const settled = !said && fits && [CHANGED, UNLIKE].some(start => p.alert.startsWith(start));
+      await tx.whmcsPayment.update({ where: { id: p.id }, data: { ...actual, ...((said || settled) && { alert: said }) } });
     }
   }, { timeout: 60000, maxWait: 20000 });
+}
+/** Whether the entry written for a payment holds what Stripe says. One that was there before is nobody's doing here. */
+function entryFits(p: Pick<WhmcsPayment, "linked"> & { expense: Expense | null }, actual: Pick<WhmcsPayment, "actualCurrency" | "actualAmount">) {
+  if (p.linked || !p.expense || p.expense.deleted) return true;
+  const amount = minor(actual.actualAmount, actual.actualCurrency), held = p.expense.originalAmount < 0n ? -p.expense.originalAmount : p.expense.originalAmount;
+  // A refund is a rounded share.
+  return p.expense.originalCurrency === actual.actualCurrency && amount !== null && held - amount <= 1n && amount - held <= 1n;
 }
 /** A payment as it counts for the ledger. A gateway may charge in another currency than the invoice. */
 export const countedAs = <T extends WhmcsPayment>(p: T, feeFrom: string | undefined): T => feeFrom !== "Stripe" || !p.actualAmount ? p
@@ -288,6 +301,7 @@ export async function suggestPayments(reader: Tx, payments: Pending[]): Promise<
     else if (refund && Number(p.amountIn) > 0) problem = "同一笔里既有收款又有退款，请手动登记后忽略";
     else if (refund && !sources.has(p.siteId + " " + p.refundOf)) problem = "找不到原来的收款，请在收支明细手动登记后忽略";
     else if (refund && sources.get(p.siteId + " " + p.refundOf)!.state === IGNORED) problem = "原来的收款已被忽略，请一并忽略，或先恢复那笔";
+    else if (refund && feeFrom === "Stripe" && settledOtherwise(sources.get(p.siteId + " " + p.refundOf)!)) problem = "原来的收款入账后，Stripe 的实收有变动，入账时可能已经扣掉这笔退款。如已扣掉，请忽略这笔；否则请先撤销原收款，再一起重新入账";
     else if (!refund && missing && feeFrom === "账单" && !p.feeAs) problem = "账单明细还没有取到，请再点一次「立即同步」";
     else if (!refund && Number(fee) < 0) doubt = "手续费是负数，请改成实际扣除的金额";
     else if (!refund && new MoneyDecimal(p.amountIn).lte(fee)) doubt = "手续费不低于收款金额，请改成实际扣除的金额";
@@ -319,6 +333,8 @@ export async function suggestPayments(reader: Tx, payments: Pending[]): Promise<
   for (const { p, source } of refunds) if (result.get(source.id)?.duplicate) result.set(p.id, { ...result.get(p.id)!, matchId: "", duplicate: "原来的收款可能已经登记，请先核对那一笔" });
   return result;
 }
+/** Booked from Stripe at an amount that no longer holds, so that a share of it would be wrong. */
+const settledOtherwise = (paid: WhmcsPayment & { expense: Expense | null }) => Boolean(paid.actualAmount) && paid.expense?.originalCurrency === paid.actualCurrency && !entryFits(paid, paid);
 /** The share of an entry that a refund takes back. */
 const partOf = (amount: bigint, refunded: string, paid: string) => BigInt(new MoneyDecimal(amount.toString()).mul(new MoneyDecimal(refunded).div(paid)).toDecimalPlaces(0).toFixed());
 const minor = (amount: string, currency: string) => { try { return toMinor(amount, currency); } catch { return null; } };

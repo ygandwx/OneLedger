@@ -6,6 +6,8 @@ export type Actual = { actualCurrency: string; actualAmount: string; actualFee: 
 /** Stripe counts in the smallest unit of a currency. */
 const plainAmount = (units: number, currency: string) => new MoneyDecimal(units).div(currency === "JPY" ? 1 : 100).toFixed();
 const DAY = 864e5;
+/** The invoices a charge says it is for. */
+const invoicesOf = (c: Charge) => [c.metadata?.invoiceNumber, c.metadata?.id, /invoice\s*#?\s*(\d+)/i.exec(c.description ?? "")?.[1]].filter((n): n is string => Boolean(n));
 
 /** Which charge each payment is, going by its number and otherwise by its card or invoice and the day. What stays unclear is left out. */
 export function matchCharges(payments: Paid[], charges: Charge[]): Map<string, Actual> {
@@ -14,10 +16,14 @@ export function matchCharges(payments: Paid[], charges: Charge[]): Map<string, A
   for (const p of incoming) { const c = byNumber.get(p.transid); if (c && !taken.has(c.id)) { found.set(p, c); taken.add(c.id); } }
   for (const p of incoming) {
     if (found.has(p)) continue;
-    const invoiceOf = (c: Charge) => c.metadata?.invoiceNumber || /invoice\s*#?\s*(\d+)/i.exec(c.description ?? "")?.[1] || "";
-    const near = charges.filter(c => !taken.has(c.id) && Math.abs(c.created * 1000 - Date.parse(p.date)) <= 3 * DAY && ((p.transid && c.payment_method === p.transid) || (p.invoiceId > 0 && invoiceOf(c) === String(p.invoiceId))));
+    const near = charges.filter(c => !taken.has(c.id) && Math.abs(c.created * 1000 - Date.parse(p.date)) <= 3 * DAY);
+    const named = p.invoiceId > 0 ? near.filter(c => invoicesOf(c).includes(String(p.invoiceId))) : [];
     // A first try that was given back in full does not stand in the way of the one that counted.
-    const kept = near.filter(c => (c.refunds?.data ?? []).reduce((sum, r) => sum + (settledOf(r) ? r.amount : 0), 0) < c.amount), choice = near.length > 1 ? kept : near;
+    const kept = named.filter(c => (c.refunds?.data ?? []).reduce((sum, r) => sum + (settledOf(r) ? r.amount : 0), 0) < c.amount);
+    // A card alone may have paid several invoices: not for a charge that names another one, nor where two payments could claim it.
+    const rivals = incoming.some(o => o !== p && o.transid === p.transid && Math.abs(Date.parse(o.date) - Date.parse(p.date)) <= 6 * DAY);
+    const byCard = p.transid && !rivals ? near.filter(c => c.payment_method === p.transid && !(p.invoiceId > 0 && invoicesOf(c).length)) : [];
+    const choice = named.length > 1 ? kept : named.length ? named : byCard;
     if (choice.length === 1) { found.set(p, choice[0]); taken.add(choice[0].id); }
   }
   for (const [p, charge] of found) {
