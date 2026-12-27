@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import Link from "next/link";
 import { Facts } from "@/components/business";
@@ -85,7 +86,7 @@ export default async function Whmcs({ searchParams }: { searchParams: Promise<Qu
     const rows = await db.whmcsPayment.findMany({ where: { AND: [paymentWhere, waitingPayments] }, include: { site: true, expense: true }, orderBy: [{ date: "asc" }, { remoteId: "asc" }] });
     if (!rows.length) return <section className="panel"><p className="muted">{search || gateway || source ? "没有符合条件的收付款。" : "全部处理完了。新的收付款会在下次同步后出现在这里。"}</p></section>;
     const [suggested, who, accounts, categories, invoices] = await Promise.all([suggestPayments(db, rows), clientNames(rows), receivingAccounts(), db.category.findMany({ where: { kind: "收入" }, orderBy: { name: "asc" } }), invoicesOf(rows)]);
-    return <section className="panel"><PaymentReview key={rows.map(r => r.id).join().length + rows[0].id + rows.length + back} back={back} accounts={accounts.map(c => ({ id: c.id, name: label(c) }))} categories={categories.map(c => ({ id: c.id, name: c.name }))} rows={rows.map(p => { const c = who.get(key(p, p.clientId)), s = suggested.get(p.id)!, refund = Number(p.amountOut) > 0, invoice = invoices.get(key(p, p.invoiceId)); return {
+    return <section className="panel"><PaymentReview key={createHash("sha256").update(JSON.stringify([back, rows.map(r => [r.id, suggested.get(r.id)])])).digest("hex")} back={back} accounts={accounts.map(c => ({ id: c.id, name: label(c) }))} categories={categories.map(c => ({ id: c.id, name: c.name }))} rows={rows.map(p => { const c = who.get(key(p, p.clientId)), s = suggested.get(p.id)!, refund = Number(p.amountOut) > 0, invoice = invoices.get(key(p, p.invoiceId)); return {
       id: p.id, date: p.date, who: c ? c.company || c.name : "未注明客户", about: [several && p.site.name, p.invoiceId && "账单 " + (invoice?.number || "#" + p.invoiceId), names.get(p.siteId + " " + p.gateway), p.transid, p.description === "Invoice Payment" ? "" : p.description].filter(Boolean).join(" · "),
       amount: showAmount(refund ? p.amountOut : p.amountIn, p.currency), refund, fee: Number(p.fee) ? showAmount(p.fee, p.currency) : "", invoiceHref: invoice ? at({ open: invoice.id }) : "", ...s }; })}/></section>;
   }

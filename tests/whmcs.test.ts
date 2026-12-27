@@ -191,3 +191,39 @@ test("关联或新建用户，删除站点保留已入账的收入", async () =>
   await db.$transaction(tx => lib.deleteSite(tx, site))
   assert.deepEqual([await db.whmcsInvoice.count(), await db.whmcsPayment.count(), await db.expense.count({ where: { deleted: false } })], [0, 0, entries])
 })
+
+test("重新添加站点后，记过的收款和退款都不会重复入账", async () => {
+  const live = { deleted: false }, before = await db.expense.count({ where: live })
+  state.invoices.length = state.payments.length = 0
+  mock.payment(201, 0, "100.00", { userid: "3", date: "2026-12-14 10:00:00" }); mock.payment(202, 0, "0.00", { userid: "3", amountout: "40.00", refundid: "201", date: "2026-12-15 10:00:00", transid: "re_202" })
+  mock.payment(203, 0, "0.00", { userid: "3", amountout: "10.00", refundid: "201", date: "2026-12-16 10:00:00", transid: "" })
+  const connect = async (autoBook: string) => {
+    if (site) await db.whmcsSite.deleteMany()
+    site = await save({ autoBook }).then(async () => (await db.whmcsSite.findFirstOrThrow()).id); await lib.syncSite(site)
+    await db.whmcsGateway.updateMany({ where: { siteId: site, module: "stripe" }, data: { cardId: "bank" } }); return lib.syncSite(site)
+  }
+  await connect(""); assert.equal(await book(201, 202, 203), 3)
+  const [income, refund] = [await entryOf(201), await entryOf(202)]
+  // Added again: the income is recognised, and its refunds wait for it.
+  assert.equal((await connect("on")).booked, 0)
+  let s = await suggest()
+  assert.deepEqual([s.get(201)!.matchId, s.get(202)!.matchId, /先核对那一笔/.test(s.get(202)!.duplicate)], [income.id, "", true])
+  await assert.rejects(db.$transaction(tx => lib.linkPayment(tx, s.get(202)!.id, refund.id)), /刷新核对/)
+  await db.$transaction(tx => lib.linkPayment(tx, s.get(201)!.id, income.id))
+  // Booking by itself leaves both refunds alone, and a new one of the same amount is told apart by its number.
+  mock.payment(204, 0, "0.00", { userid: "3", amountout: "40.00", refundid: "201", date: "2026-12-14 12:00:00", transid: "re_204" })
+  assert.equal((await lib.syncSite(site)).booked, 1)
+  s = await suggest()
+  assert.deepEqual([s.get(202)!.matchId, /已有同一笔退款/.test(s.get(202)!.duplicate), /已有同一笔退款/.test(s.get(203)!.duplicate), s.has(204)], [refund.id, true, true, false])
+  await assert.rejects(db.$transaction(tx => lib.linkPayment(tx, s.get(202)!.id, "bankrow")), /刷新核对/)
+  for (const id of [202, 203]) await db.$transaction(tx => lib.linkPayment(tx, s.get(id)!.id, s.get(id)!.matchId))
+  assert.equal(await db.expense.count({ where: live }), before + 4)
+})
+
+test("同额收款各自对应自己的记录", async () => {
+  mock.payment(211, 0, "77.00", { userid: "3", date: "2026-12-20 10:00:00" }); mock.payment(212, 0, "77.00", { userid: "3", date: "2026-12-21 10:00:00" })
+  await save({ autoBook: "" }, site); await lib.syncSite(site)
+  const entry = await db.expense.create({ data: { kind: "收入", date: "2026-12-21", payerId: "co", ownerId: "co", cardId: "bank", categoryId: "cat-in-service", originalAmount: 7700n, originalCurrency: "HKD", bookedAmount: 7700n, bookedCurrency: "HKD", orderNumber: "tx_212", status: "已入账" } })
+  const s = await suggest()
+  assert.deepEqual([s.get(211)!.duplicate, s.get(212)!.matchId], ["", entry.id])
+})

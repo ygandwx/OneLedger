@@ -35,7 +35,7 @@ export function PaymentReview({ rows, accounts, categories, back }: { rows: Paym
       <label className="pick"><input type="checkbox" aria-label={`${r.date} ${r.who}`} checked={ticked.has(r.id)} onChange={e => tick([r.id], e.target.checked)}/></label>
       <div className="what"><strong>{r.who}</strong><small>{r.date} · {r.about}{r.invoiceHref && <> · <Link href={r.invoiceHref} scroll={false}>查看账单</Link></>}</small>
         {r.problem && <span className="badge bad">{r.problem}</span>}{r.removed && <span className="badge warn">入账后在收支明细里被移除，可重新入账或忽略</span>}
-        {r.duplicate && <><span className="badge warn">可能重复：{r.duplicate}</span><WhmcsButton op="link" id={r.id} back={back} label="就是这笔，不再入账" values={{ expenseId: r.matchId }}/></>}</div>
+        {r.duplicate && <><span className="badge warn">可能重复：{r.duplicate}</span>{r.matchId && <WhmcsButton op="link" id={r.id} back={back} label="就是这笔，不再入账" values={{ expenseId: r.matchId }}/>}</>}</div>
       <strong className={"sum" + (r.refund ? "" : " amount-in")}>{r.refund ? "−" : "+"}{r.amount}{r.fee && <small className="fee">手续费 {r.fee}</small>}</strong>
       <div className="fill">{r.refund ? <span className="muted">退款，记在原来的收入下</span> : <><select aria-label="收款账户" value={r.cardId} onChange={e => change(new Set([r.id]), { cardId: e.target.value })}><option value="">收款账户…</option>{items(accounts)}</select>
         <select aria-label="分类" value={r.categoryId} onChange={e => change(new Set([r.id]), { categoryId: e.target.value })}>{items(categories)}</select></>}</div></li>)}</ul>

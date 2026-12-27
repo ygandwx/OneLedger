@@ -192,29 +192,45 @@ export async function suggestPayments(reader: Tx, payments: Pending[]): Promise<
   if (!payments.length) return result;
   const sites = [...new Set(payments.map(p => p.siteId))], days = payments.map(p => p.date).sort();
   const gateways = new Map((await reader.whmcsGateway.findMany({ where: { siteId: { in: sites } } })).map(g => [g.siteId + " " + g.module, g.cardId])), usable = new Set((await receivingAccounts(reader)).map(c => c.id));
-  const sources = new Map((await reader.whmcsPayment.findMany({ where: { siteId: { in: sites }, remoteId: { in: payments.map(p => p.refundOf).filter(Boolean) } }, select: { siteId: true, remoteId: true, state: true } })).map(p => [p.siteId + " " + p.remoteId, p.state]));
+  const sources = new Map((await reader.whmcsPayment.findMany({ where: { siteId: { in: sites }, remoteId: { in: payments.map(p => p.refundOf).filter(Boolean) } }, select: { id: true, siteId: true, remoteId: true, state: true, amountIn: true, expense: { include: { refunds: { where: { deleted: false, whmcsPayment: null }, orderBy: { date: "asc" } } } } } })).map(p => [p.siteId + " " + p.remoteId, p]));
   const entries = await reader.expense.findMany({ where: { kind: "收入", deleted: false, refundOfId: null, whmcsPayment: null, OR: [{ date: { gte: addDays(days[0], -3), lte: addDays(days.at(-1)!, 5) } }, { orderNumber: { not: "" } }] }, orderBy: { date: "asc" } });
-  const spent = new Set<string>();
+  // An entry that carries the number of one of these payments is not offered to another of the same amount.
+  const spent = new Set<string>(), numbers = new Set(payments.map(p => p.transid).filter(Boolean));
   for (const p of payments) {
     const mapped = gateways.get(p.siteId + " " + p.gateway) ?? "", cardId = usable.has(mapped) ? mapped : "", refund = Number(p.amountOut) > 0;
     let problem = "";
     if (!isCurrency(p.currency)) problem = p.currency ? `暂不支持币种 ${p.currency}，请手动登记后忽略` : "WHMCS 没有给出币种，请手动登记后忽略";
     else if (refund && Number(p.amountIn) > 0) problem = "同一笔里既有收款又有退款，请手动登记后忽略";
     else if (refund && !sources.has(p.siteId + " " + p.refundOf)) problem = "找不到原来的收款，请在收支明细手动登记后忽略";
-    else if (refund && sources.get(p.siteId + " " + p.refundOf) === IGNORED) problem = "原来的收款已被忽略，请一并忽略，或先恢复那笔";
+    else if (refund && sources.get(p.siteId + " " + p.refundOf)!.state === IGNORED) problem = "原来的收款已被忽略，请一并忽略，或先恢复那笔";
     else if (!refund && Number(p.fee) < 0) problem = "手续费是负数，请手动登记后忽略";
     else if (!refund && new MoneyDecimal(p.amountIn).lte(p.fee)) problem = "扣除手续费后没有到账金额，请手动登记后忽略";
     let match: typeof entries[number] | undefined;
     if (!refund && !problem) {
       const amount = minor(p.amountIn, p.currency), net = amount === null ? null : amount - (minor(p.fee, p.currency) ?? 0n), distance = (e: { date: string }) => Date.parse(e.date) - Date.parse(p.date);
-      match = entries.find(e => !spent.has(e.id) && p.transid && e.orderNumber === p.transid) ?? entries.filter(e => !spent.has(e.id) && distance(e) >= -3 * 864e5 && distance(e) <= 5 * 864e5 && (!cardId || e.cardId === cardId) && ((e.originalCurrency === p.currency && (e.originalAmount === amount || e.originalAmount === net)) || (e.bookedCurrency === p.currency && e.bookedAmount - e.fee === net)))
+      match = entries.find(e => !spent.has(e.id) && p.transid && e.orderNumber === p.transid) ?? entries.filter(e => !spent.has(e.id) && !numbers.has(e.orderNumber) && distance(e) >= -3 * 864e5 && distance(e) <= 5 * 864e5 && (!cardId || e.cardId === cardId) && ((e.originalCurrency === p.currency && (e.originalAmount === amount || e.originalAmount === net)) || (e.bookedCurrency === p.currency && e.bookedAmount - e.fee === net)))
         .sort((a, b) => Math.abs(distance(a)) - Math.abs(distance(b)))[0];
       if (match) spent.add(match.id);
     }
     result.set(p.id, { cardId, categoryId: p.site.categoryId, problem, matchId: match?.id ?? "", duplicate: match ? `${match.date} 已有同一笔收入${match.counterparty && "：" + match.counterparty}` : "", removed: p.state === BOOKED });
   }
+  // A refund may already stand under the income of its payment. The surest matches choose first.
+  const refunds = payments.filter(p => Number(p.amountOut) > 0 && !result.get(p.id)!.problem).map(p => ({ p, source: sources.get(p.siteId + " " + p.refundOf)! }));
+  for (const sure of [2, 1, 0]) for (const { p, source } of refunds) {
+    const entry = source.expense, found = result.get(p.id)!;
+    if (found.matchId || !entry || entry.deleted) continue;
+    const amount = minor(p.amountOut, p.currency), usual = Number(source.amountIn) > 0 ? -partOf(entry.bookedAmount, p.amountOut, source.amountIn) : null, distance = (e: { date: string }) => Math.abs(Date.parse(e.date) - Date.parse(p.date));
+    const match = entry.refunds.filter(e => {
+      const numbered = Boolean(p.transid) && e.orderNumber === p.transid, same = e.bookedAmount === usual || (amount !== null && ((e.originalCurrency === p.currency && e.originalAmount === -amount) || (e.bookedCurrency === p.currency && e.bookedAmount === -amount)));
+      return !spent.has(e.id) && (sure === 2 ? numbered && same : sure === 1 ? numbered : same && !numbers.has(e.orderNumber));
+    }).sort((a, b) => distance(a) - distance(b))[0];
+    if (match) { spent.add(match.id); result.set(p.id, { ...found, matchId: match.id, duplicate: `${match.date} 原收入下已有同一笔退款` }); }
+  }
+  for (const { p, source } of refunds) if (result.get(source.id)?.duplicate) result.set(p.id, { ...result.get(p.id)!, matchId: "", duplicate: "原来的收款可能已经登记，请先核对那一笔" });
   return result;
 }
+/** The share of an entry that a refund takes back. */
+const partOf = (amount: bigint, refunded: string, paid: string) => BigInt(new MoneyDecimal(amount.toString()).mul(new MoneyDecimal(refunded).div(paid)).toDecimalPlaces(0).toFixed());
 const minor = (amount: string, currency: string) => { try { return toMinor(amount, currency); } catch { return null; } };
 
 /** Still to be booked: new ones, and those whose entry was removed from the ledger since. */
@@ -272,7 +288,7 @@ async function refundEntry(tx: Tx, p: Pending, named: string, about: string) {
   const paid = await tx.whmcsPayment.findUnique({ where: { siteId_remoteId: { siteId: p.siteId, remoteId: p.refundOf } }, include: { expense: { include: { refunds: { where: { deleted: false } } } } } }), source = paid?.expense;
   if (!source || source.deleted) throw new InvalidRecord(`「${named}」是退款，请先把原来的收款入账`);
   // At the rate of the payment, so that a full refund leaves nothing behind.
-  const share = new MoneyDecimal(p.amountOut).div(paid.amountIn), part = (amount: bigint) => BigInt(new MoneyDecimal(amount.toString()).mul(share).toDecimalPlaces(0).toFixed());
+  const part = (amount: bigint) => partOf(amount, p.amountOut, paid.amountIn);
   const before = source.refunds.reduce((sum, r) => sum - r.bookedAmount, 0n), bookedAmount = part(source.bookedAmount);
   if (before + bookedAmount > source.bookedAmount) throw new InvalidRecord(`「${named}」的退款超过原收款尚未退回的金额。可能已在收支明细里退过款，核对后请忽略这笔`);
   const fee = new MoneyDecimal(p.fee).div(paid.amountIn).mul(source.bookedAmount.toString()).toDecimalPlaces(0);
@@ -293,7 +309,10 @@ async function bookReady(siteId: string) {
 }
 /** The entry already in the ledger is this payment, for example from a bank statement. */
 export async function linkPayment(tx: Tx, id: string, expenseId: string) {
-  const [payment, entry] = [await tx.whmcsPayment.findFirst({ where: { id, ...waitingPayments } }), await tx.expense.findFirst({ where: { id: expenseId, kind: "收入", deleted: false, refundOfId: null, whmcsPayment: null } })];
+  const payment = await tx.whmcsPayment.findFirst({ where: { id, ...waitingPayments } });
+  const source = payment && Number(payment.amountOut) > 0 ? await tx.whmcsPayment.findUnique({ where: { siteId_remoteId: { siteId: payment.siteId, remoteId: payment.refundOf } } }) : null;
+  // A refund can only be one that stands under the income of its own payment.
+  const entry = payment && (Number(payment.amountOut) > 0 ? source?.expenseId : true) ? await tx.expense.findFirst({ where: { id: expenseId, kind: "收入", deleted: false, refundOfId: source?.expenseId ?? null, whmcsPayment: null } }) : null;
   if (!payment || !entry) throw new InvalidRecord("记录刚刚变化，请刷新核对");
   await tx.whmcsPayment.update({ where: { id }, data: { state: BOOKED, linked: true, alert: "", expenseId } });
 }
