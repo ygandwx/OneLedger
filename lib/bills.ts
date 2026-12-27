@@ -89,9 +89,10 @@ export function leaseCharge(lease: LeaseInfo, language: string) {
 }
 
 type Account = { type: string; name: string; accountNumber: string | null; address: string; network: string; accountHolder: string; bankName: string; swift: string; bankAddress: string; fpsId: string; bank: { name: string } | null };
-/** How to pay into an account, one item a line. */
+const TO_FILL_IN = "________";
+/** How to pay into an account, one item a line. A number that is not known leaves a line to write on. */
 export function payToText(account: Account, holder: string, language: string) {
   const en = language === "en", line = (zh: string, english: string, value: string | null | undefined) => value ? `${en ? english + ": " : zh + "："}${value.replace(/\s*\n\s*/g, ", ")}` : "";
-  if (account.type === "链上钱包") return [line("网络", "Network", account.network), line("收款地址", "Address", account.address)].filter(Boolean).join("\n");
-  return [line("收款方", "Beneficiary", account.accountHolder || holder), line("开户银行", "Bank", account.bankName || (account.bank?.name ?? account.name)), line("SWIFT/BIC", "SWIFT/BIC", account.swift), line("银行地址", "Bank address", account.bankAddress), line("账号", "Account number", account.accountNumber), line("FPS ID", "FPS ID", account.fpsId)].filter(Boolean).join("\n");
+  if (account.type === "链上钱包") return [line("网络", "Network", account.network), line("收款地址", "Address", account.address || TO_FILL_IN)].filter(Boolean).join("\n");
+  return [line("收款方", "Beneficiary", account.accountHolder || holder), line("开户银行", "Bank", account.bankName || (account.bank?.name ?? account.name)), line("SWIFT/BIC", "SWIFT/BIC", account.swift), line("银行地址", "Bank address", account.bankAddress), line("账号", "Account number", account.accountNumber || TO_FILL_IN), line("FPS ID", "FPS ID", account.fpsId)].filter(Boolean).join("\n");
 }

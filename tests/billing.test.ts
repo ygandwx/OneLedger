@@ -108,6 +108,9 @@ test("合同可写入收款账户和首期合计", async () => {
   const template = await db.$transaction(tx => lib.saveTemplate(tx, "", form({ name: "收款", language: "en", body: "{资源清单}\n{首期合计}\n{收款账户}" }))), draft = (accountId: string) => db.$transaction(tx => lib.draftContract(tx, form({ templateId: template.id, leaseId: lease.id, accountId })))
   const { body } = await draft("pay")
   assert.match(body, /16 IPv4 addresses/); assert.match(body, /75\.00 USD/); assert.match(body, /Account number: 000000/)
+  // A number that is not complete leaves a line, and an account in another currency is pointed out.
+  assert.deepEqual((await draft("pay")).concerns, []); await db.card.create({ data: { id: "short", entityId: lease.entityId, type: "银行账户", name: "港币户", last4: "0000", currency: "HKD" } })
+  const short = await draft("short"); assert.match(short.body, /Account number: ________/); assert.equal(short.concerns.length, 2); assert.match(short.concerns.join(), /完整账号.*没有选择 USD/)
   assert.match((await draft("")).body, /________/); await assert.rejects(draft("theirs"), /收款账户/)
 })
 

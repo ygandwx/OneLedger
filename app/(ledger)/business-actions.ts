@@ -57,7 +57,7 @@ export async function submitBusiness(_previous: string, form: FormData): Promise
         else if (op === "delete") notice = "已删除「" + (await tx.contractTemplate.delete({ where: { id } })).name + "」";
         else throw new InvalidRecord("无效操作");
         open = "";
-      } else if (kind === "contract" && op === "draft") { open = (await draftContract(tx, form)).id; notice = "合同已生成，请核对正文后导出签字"; }
+      } else if (kind === "contract" && op === "draft") { const { id: made, concerns } = await draftContract(tx, form); open = made; notice = ["合同已生成，请核对正文后导出签字", ...concerns].join("。"); }
       else if (kind === "contract" && op === "body") { await saveContractBody(tx, id, form); notice = "合同正文已更新"; }
       else if (kind === "contract" && op === "sign") { await signContract(tx, id, value("on"), today); notice = "已标为已签订，请上传签好的合同"; }
       else if (kind === "compliance") {
