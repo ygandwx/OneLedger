@@ -189,7 +189,9 @@ test("合同关联多个资源和已签文件，更换主体时文件一起更�
   const base = { title: "租用合同", entityId: "co", customerId: "cu", ourName: "甲", otherName: "客户公司", currency: "USD", amount: "", startsOn: "2026-01-01", expiresOn: "2026-12-30" }
   const contract = await db.$transaction(tx => lib.saveContract(tx, "", form(base, ["c1", "c2"])))
   assert.equal(await db.resource.count({ where: { contracts: { some: { id: contract.id } } } }), 2)
-  await assert.rejects(db.$transaction(tx => lib.saveContract(tx, contract.id, form(base, ["c3"]))), /我方主体/)
+  // What another subject owns, or what is rented out at the moment, can be linked as well.
+  await db.$transaction(tx => lib.saveContract(tx, contract.id, form(base, ["c1", "c3"])))
+  assert.deepEqual((await db.resource.findMany({ where: { contracts: { some: { id: contract.id } } }, orderBy: { id: "asc" } })).map(r => r.id), ["c1", "c3"])
   const upload = form({ contractId: contract.id, entityId: "co", category: "合同" })
   upload.set("file", new File(["%PDF-1.4 signed"], "signed.pdf"))
   const file = await lib.storeUpload(upload)

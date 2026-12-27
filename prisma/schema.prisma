@@ -461,6 +461,14 @@ model TelegramBot {
 model Preference {
   id           Int    @id @default(1)
   baseCurrency String @default("USD")
+  // When rates are fetched: every so many hours, counted from a time of day.
+  ratesOn      Boolean   @default(true)
+  ratesTime    String    @default("09:15")
+  ratesEvery   Int       @default(24)
+  ratesCoins   Boolean   @default(true)
+  lastAt       DateTime?
+  lastTriedAt  DateTime?
+  lastError    String    @default("")
 }
 
 // Someone who rents resources or signs contracts. This is not a login.

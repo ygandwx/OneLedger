@@ -24,10 +24,10 @@ export default async function Contracts({ searchParams }: { searchParams: Promis
   const id = query.edit && query.edit !== "new" ? query.edit : query.open;
   const [found, record, entities, customers, resources, filterable] = await Promise.all([
     db.contract.findMany({ where: search ? { OR: (["title", "number", "ourName", "otherName"] as const).map(key => ({ [key]: { contains: search } })) } : {}, include: { entity: true, customer: true, resources: true, files: { where: { archived: false } } }, orderBy: [{ expiresOn: { sort: "asc", nulls: "last" } }, { createdAt: "desc" }] }),
-    id ? db.contract.findUnique({ where: { id }, include: { billPlans: { select: { id: true }, orderBy: { createdAt: "asc" } }, entity: true, customer: true, resources: true, files: { where: { archived: false }, orderBy: { uploadedAt: "desc" } } } }) : null,
+    id ? db.contract.findUnique({ where: { id }, include: { billPlans: { select: { id: true }, orderBy: { createdAt: "asc" } }, entity: true, customer: true, resources: { include: { entity: true } }, files: { where: { archived: false }, orderBy: { uploadedAt: "desc" } } } }) : null,
     query.edit ? db.entity.findMany({ include: { profile: true }, orderBy: [{ type: "asc" }, { name: "asc" }] }) : [],
     query.edit ? db.customer.findMany({ orderBy: { name: "asc" } }) : [],
-    query.edit ? db.resource.findMany({ include: { entity: true }, orderBy: [{ type: "asc" }, { name: "asc" }] }) : [],
+    query.edit ? db.resource.findMany({ include: { entity: true, uses: { where: { releasedOn: null }, select: { id: true } } }, orderBy: [{ type: "asc" }, { name: "asc" }] }) : [],
     db.customer.findMany({ where: { OR: [{ contracts: { some: {} } }, { id: customer }] }, select: { id: true, name: true, company: true }, orderBy: { name: "asc" } }),
   ]);
   const only = filterable.find(c => c.id === customer), contracts = only ? found.filter(c => c.customerId === only.id) : found;
@@ -55,7 +55,7 @@ export default async function Contracts({ searchParams }: { searchParams: Promis
       <section><BusinessForm kind="contract" op="save" id={record?.id} submitLabel={record ? "保存修改" : "保存，下一步上传文件"} cancelHref={at()}><ContractFields
         entities={entities.filter(e => !e.archived || e.id === record?.entityId).map(e => ({ id: e.id, label: e.name, name: e.profile?.fullName || e.name, number: e.profile?.registrationNumber ?? "", address: e.profile?.registeredAddress ?? "", contact: "" }))}
         customers={customers.filter(c => !c.archived || c.id === record?.customerId).map(c => ({ id: c.id, label: c.name + (c.company && "（" + c.company + "）"), ...party(c) }))}
-        resources={resources.filter(r => !r.archived || record?.resources.some(x => x.id === r.id)).map(r => ({ id: r.id, name: r.name, type: r.type, entityId: r.entityId, entity: r.entity.name, detail: [r.address !== r.name && r.address, r.location].filter(Boolean).join(" · ") }))}
+        resources={resources.filter(r => !r.archived || record?.resources.some(x => x.id === r.id)).map(r => ({ id: r.id, name: r.name, type: r.type, entityId: r.entityId, entity: r.entity.name, detail: [r.address !== r.name && r.address, r.location, r.uses.length > 0 && "租用中"].filter(Boolean).join(" · ") }))}
         initial={record ? { title: record.title, number: record.number, entityId: record.entityId, customerId: record.customerId ?? "", ours: { name: record.ourName, number: record.ourNumber, address: record.ourAddress, contact: record.ourContact },
           other: { name: record.otherName, number: record.otherNumber, address: record.otherAddress, contact: record.otherContact }, signedOn: record.signedOn ?? "", startsOn: record.startsOn ?? "", expiresOn: record.expiresOn ?? "",
           amount: record.amount === null || !record.currency ? "" : fromMinor(record.amount, record.currency), currency: record.currency ?? "USD", reminderDays: record.reminderDays, notes: record.notes, resourceIds: record.resources.map(r => r.id) }
@@ -75,7 +75,7 @@ export default async function Contracts({ searchParams }: { searchParams: Promis
         <p className="row-actions"><a href={"/api/contracts/" + record.id}>下载 PDF</a></p>
         {!record.signedOn && !record.archived && <><details><summary>修改正文</summary><BusinessForm key={record.body.length} kind="contract" op="body" id={record.id} submitLabel="保存正文" inline><label>正文<textarea name="body" required maxLength={60000} defaultValue={record.body} rows={22}/><small># 开头为标题，## 开头为小标题，- 开头为条目，{"{签字栏}"} 是签字位置。</small></label></BusinessForm></details>
           <BusinessForm kind="contract" op="sign" id={record.id} submitLabel="标为已签订" inline><div className="grid" style={{ marginTop: 14 }}><label><span className="required">签订日期</span><input type="date" name="on" required max={today} defaultValue={today}/></label></div></BusinessForm></>}</section>}
-      <section><h3>关联资源</h3>{record.resources.length ? <ul className="file-list">{record.resources.map(r => <li key={r.id}><div><Link href={"/resources?open=" + r.id}>{r.name}</Link><small>{[r.type, r.address !== r.name && r.address, r.location].filter(Boolean).join(" · ")}</small></div></li>)}</ul> : <p className="muted">没有关联资源。</p>}</section>
+      <section><h3>关联资源</h3>{record.resources.length ? <ul className="file-list">{record.resources.map(r => <li key={r.id}><div><Link href={"/resources?open=" + r.id}>{r.name}</Link><small>{[r.type, r.address !== r.name && r.address, r.location, r.entityId !== record.entityId && "属于 " + r.entity.name].filter(Boolean).join(" · ")}</small></div></li>)}</ul> : <p className="muted">没有关联资源。</p>}</section>
       <section><h3>合同文件</h3>
         {record.files.length > 0 && <ul className="file-list">{record.files.map(f => <li key={f.id} aria-current={f === shown || undefined}><div><strong>{f.title}</strong><small>{f.originalName} · {fileSize(f.size)}</small></div>
           <span className="row-actions">{canPreview(f) && (f === shown ? <span className="muted">预览中</span> : <Link href={at({ open: record.id, preview: f.id })} scroll={false}>预览</Link>)}<a href={"/api/files/" + f.id}>下载</a><Link href={"/files?edit=" + f.id}>管理</Link></span></li>)}</ul>}

@@ -303,7 +303,6 @@ export async function saveContract(tx: Tx, id: string, form: FormData) {
   const ids = [...new Set(form.getAll("resourceIds").map(String))];
   const chosen = await tx.resource.findMany({ where: { id: { in: ids } } });
   if (chosen.length !== ids.length || chosen.some(r => r.archived && !old?.resources.some(o => o.id === r.id))) throw new InvalidRecord("所选资源不可用，请刷新核对");
-  if (chosen.some(r => r.entityId !== entityId)) throw new InvalidRecord("关联的资源须属于我方主体，请核对");
   const resources = ids.map(resource => ({ id: resource }));
   if (!old) return tx.contract.create({ data: { ...data, resources: { connect: resources } } });
   // A signed copy belongs to whichever subject the contract names.

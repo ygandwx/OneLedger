@@ -8,7 +8,7 @@ import { InvalidRecord } from "./invalid-record";
 import { convertMinor, isCurrency, isFiat, MoneyDecimal, toMinor } from "./money";
 import { settleNotices } from "./notices";
 import { isWallet } from "./payment";
-import { lookupRate, syncRates } from "./rates";
+import { lookupRate, syncCoins, syncRates } from "./rates";
 import { closedCardStatuses } from "./records";
 import { type FeeLine, listCharges, listFees, stripeKeyProblem, testStripe } from "./stripe-api";
 import { matchCharges, plainAmount } from "./stripe-match";
@@ -427,8 +427,9 @@ const rateKey = (r: { date: string; from: string; to: string }) => [r.date, r.fr
 async function ratesFor(wanted: { date: string; from: string; to: string }[]): Promise<Rates> {
   const result: Rates = new Map(), needed = wanted.filter(w => w.from !== w.to), read = async () => { for (const w of needed) if (!result.get(rateKey(w))) result.set(rateKey(w), await lookupRate(w.date, w.from, w.to)); };
   await read();
-  const days = needed.filter(w => isFiat(w.from) && isFiat(w.to) && !result.get(rateKey(w))).map(w => w.date).sort();
-  if (days.length) { try { await syncRates(days.at(-1)!, addDays(days[0], -7)); await read(); } catch { /* Said below for the payments it concerns. */ } }
+  const missing = needed.filter(w => !result.get(rateKey(w))), days = missing.map(w => w.date).sort();
+  // What still has no rate is said below for the payments it concerns.
+  if (days.length) { await Promise.allSettled([syncRates, ...(missing.every(w => isFiat(w.from) && isFiat(w.to)) ? [] : [syncCoins])].map(sync => sync(days.at(-1)!, addDays(days[0], -7)))); await read(); }
   return result;
 }
 type Source = Pick<Card, "id" | "type" | "entityId" | "currency" | "extraCurrencies">;

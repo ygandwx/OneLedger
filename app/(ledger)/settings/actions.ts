@@ -1,15 +1,24 @@
 "use server"
-import { refresh } from "next/cache"
+import { refresh, revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 import { requireUser } from "@/lib/auth"
 import { db } from "@/lib/db"
 import { deliverMail, readMail, readMailForm, saveMail } from "@/lib/notify-channels"
+import { saveRateSettings } from "@/lib/rate-schedule"
 import { recentChats } from "@/lib/notify-send"
 import { defaultTemplate, renderSummary, sampleDay, sampleEvents, templateProblem, type Template } from "@/lib/notify-template"
 import { readTemplate, saveTemplate } from "@/lib/notify-template-store"
 import { addBot, enableTelegram, readTelegram, removeBot, sendByBot, setDefaultBot } from "@/lib/telegram-bots"
 
 export type ChannelResult = { ok: boolean; message: string; saved?: boolean }
+
+export async function updateRateSettings(form: FormData) {
+  await requireUser()
+  let notice = "汇率更新设置已保存"
+  try { await saveRateSettings(form) } catch (error) { notice = reason(error) }
+  revalidatePath("/rates")
+  redirect("/settings?notice=" + encodeURIComponent(notice) + "#rates")
+}
 const reason = (error: unknown) => error instanceof Error ? error.message : "操作失败，请重试"
 async function testMessage() {
   const sample = renderSummary(await readTemplate(), sampleEvents, sampleDay, 3900)

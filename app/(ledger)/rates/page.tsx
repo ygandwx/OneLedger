@@ -2,9 +2,9 @@ import Link from "next/link";
 import { DataTable } from "@/components/data-table";
 import { PageHead } from "@/components/page";
 import { requireUser } from "@/lib/auth";
-import { db } from "@/lib/db";
 import { ledgerToday } from "@/lib/expense-date";
-import { CURRENCIES, isCrypto } from "@/lib/money";
+import { CURRENCIES } from "@/lib/money";
+import { rateSchedule, readRateSettings } from "@/lib/rate-schedule";
 import { lookupRate } from "@/lib/rates";
 import { RANGES, isRange, rateDigits, rateSeries, readBaseCurrency, showChange, showRate, type Range } from "@/lib/rate-series";
 import { RateChart } from "./chart";
@@ -17,10 +17,9 @@ export default async function Rates({ searchParams }: { searchParams: Promise<Qu
   await requireUser();
   const query = await searchParams;
   const today = ledgerToday();
-  const [base, quoted] = await Promise.all([readBaseCurrency(), db.exchangeRate.findMany({ distinct: ["base", "quote"], select: { base: true, quote: true } })]);
-  const known = new Set(quoted.flatMap(pair => [pair.base, pair.quote]));
-  // Coins are priced by hand, so they appear once they have a price.
-  const others = CURRENCIES.filter(currency => currency !== base && (!isCrypto(currency) || known.has(currency)));
+  const [base, schedule] = await Promise.all([readBaseCurrency(), readRateSettings()]);
+  const others = CURRENCIES.filter(currency => currency !== base);
+  const updated = schedule.lastAt && new Intl.DateTimeFormat("zh-CN", { timeZone: process.env.TZ || "Asia/Shanghai", dateStyle: "medium", timeStyle: "short" }).format(schedule.lastAt);
   const currency = others.find(other => other === query.currency) ?? (base === "CNY" ? "USD" : "CNY");
   const range: Range = isRange(query.range ?? "") ? query.range as Range : "3m";
   const flip = query.flip === "1";
@@ -39,6 +38,7 @@ export default async function Rates({ searchParams }: { searchParams: Promise<Qu
   return <><PageHead title="汇率" description="折算报表时使用交易日当天或之前最近的报价。"/>
     <div className="rate-controls"><BaseCurrency key={base} value={base}/>
       <div className="chips" role="group" aria-label="时间范围">{Object.entries(RANGES).map(([key, { label }]) => <Link key={key} href={href({ range: key })} scroll={false} aria-current={key === range}>{label}</Link>)}</div></div>
+    <p className="muted rate-auto">自动更新：{rateSchedule(schedule)}{updated && ` · 上次 ${updated}`}{schedule.on && schedule.lastError && ` · ${schedule.lastError}，稍后重试`} · <Link href="/settings#rates">更改</Link></p>
     <nav className="rate-tiles" aria-label="选择货币">{latest.map(({ currency: other, rate }) =>
       <Link key={other} href={href({ currency: other })} scroll={false} aria-current={other === currency}><span>{flip ? `1 ${other} 兑 ${base}` : other}</span><strong>{rate ? showRate(rate) : "暂无"}</strong></Link>)}</nav>
     <section className="panel" id="chart"><div className="rate-head"><div><h2>1 {from} 兑 {to}</h2>

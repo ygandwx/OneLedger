@@ -38,11 +38,14 @@ test("涨跌幅与小数位", () => {
   assert.deepEqual(["173.128", "7.15186", "0.1398233", "0.00577"].map(rate => lib.showRate(rate)), ["173.13", "7.1519", "0.139823", "0.00577000"])
 })
 
-test("基准货币会记住，只接受法币", async () => {
+test("基准货币会记住，也可以选虚拟货币", async () => {
   assert.equal(await lib.readBaseCurrency(), "USD")
   await lib.saveBaseCurrency("CNY")
   assert.equal(await lib.readBaseCurrency(), "CNY")
-  await assert.rejects(lib.saveBaseCurrency("USDT"))
+  await lib.saveBaseCurrency("USDT")
+  assert.equal(await lib.readBaseCurrency(), "USDT")
+  await lib.saveBaseCurrency("CNY")
+  await assert.rejects(lib.saveBaseCurrency("BTC"))
 })
 
 test("补齐历史时保留手动报价，之后按范围取数；很久以前的报价仍可用于折算", async () => {
@@ -60,4 +63,79 @@ test("补齐历史时保留手动报价，之后按范围取数；很久以前�
   assert.equal(await rates.lookupRate("2026-12-01", "USD", "CNY"), "6.4")
   assert.equal(await rates.lookupRate("2026-02-01", "USD", "CNY"), null)
   await assert.rejects(rates.syncRates("2026-03-01", "2026-03-31"))
+})
+
+/** Answers like the two price services. `down` names the one that fails. */
+function services(down = "") {
+  const asked: string[] = [], at = (date: string) => Date.parse(date + "T00:00:00Z") / 1000
+  globalThis.fetch = async input => {
+    const url = new URL(String(input)), coins = url.host === "api.kraken.com"
+    asked.push(coins ? url.searchParams.get("pair")! : "fiat")
+    if (down === (coins ? "coins" : "fiat")) return new Response("", { status: 503 })
+    if (!coins) return Response.json([{ date: "2026-04-10", base: "EUR", quote: "CNY", rate: 8 }, { date: "2026-04-10", base: "EUR", quote: "USD", rate: 1.25 }])
+    const price = url.searchParams.get("pair") === "XMRUSD" ? "200" : "0.999", day = (date: string) => [at(date), "1", "1", "1", price, "1", "1", 1]
+    return Response.json({ error: [], result: { ANY: [day("2026-04-01"), day("2026-04-09"), day("2026-04-10"), day("2026-04-11")], last: at("2026-04-10") } })
+  }
+  return asked
+}
+
+test("虚拟货币取每日收盘价，手动报价不覆盖，可以折算成其他币种或作基准", async () => {
+  await db.exchangeRate.create({ data: quote("2026-04-09", "XMR", "USD", "180", "手动") })
+  services()
+  assert.deepEqual(await rates.syncQuotes("2026-04-10", "2026-04-03"), { count: 8, failed: [] })
+  assert.deepEqual((await db.exchangeRate.findMany({ where: { base: "XMR" }, orderBy: { date: "asc" } })).map(r => [r.date, r.rate, r.source]), [["2026-04-09", "180", "手动"], ["2026-04-10", "200", "自动"]])
+  assert.equal(await rates.lookupRate("2026-04-10", "XMR", "CNY"), "1280")
+  assert.equal((await rates.lookupRate("2026-04-10", "USDT", "XMR"))!.slice(0, 8), "0.004995")
+  const { series } = await lib.rateSeries("USDT", "CNY", "1m", "2026-04-11")
+  assert.deepEqual(series.map(p => [p.date, p.source]), [["2026-04-09", "折算"], ["2026-04-10", "折算"]])
+  services("coins")
+  assert.deepEqual(await rates.syncQuotes("2026-04-10", "2026-04-03"), { count: 2, failed: ["虚拟货币"] })
+  await assert.rejects(rates.syncCoins("2026-04-10", "2026-04-11"))
+})
+
+test("自动更新按设置的时间运行，错过会补，失败半小时后重试，可以关闭", async () => {
+  const schedule = await import("../lib/rate-schedule"), at = (time: string) => new Date("2026-04-10T" + time + ":00")
+  assert.equal(schedule.lastSlot(at("09:14"), "09:15", 24).getTime(), new Date("2026-04-09T09:15:00").getTime())
+  assert.equal(schedule.lastSlot(at("03:20"), "09:15", 6).getTime(), at("03:15").getTime())
+  assert.equal(schedule.lastSlot(at("22:00"), "09:15", 6).getTime(), at("21:15").getTime())
+  const settings = (values: Record<string, string>) => { const form = new FormData(); for (const [key, value] of Object.entries(values)) form.set(key, value); return schedule.saveRateSettings(form) }
+  await settings({ on: "on", time: "09:15", every: "24", coins: "on" })
+  assert.equal(await lib.readBaseCurrency(), "CNY")
+  let asked = services("fiat")
+  assert.equal(await schedule.updateRatesIfDue(at("09:20"), "2026-04-10"), true)
+  assert.match((await schedule.readRateSettings()).lastError, /法币报价/)
+  assert.equal(await schedule.updateRatesIfDue(at("09:30"), "2026-04-10"), false)
+  asked = services()
+  assert.equal(await schedule.updateRatesIfDue(at("09:51"), "2026-04-10"), true)
+  assert.deepEqual([asked.length, (await schedule.readRateSettings()).lastError], [4, ""])
+  assert.equal(await schedule.updateRatesIfDue(at("23:00"), "2026-04-10"), false)
+  await settings({ on: "on", time: "09:15", every: "6" })
+  asked = services()
+  assert.equal(await schedule.updateRatesIfDue(at("23:00"), "2026-04-10"), true)
+  assert.deepEqual(asked, ["fiat"])
+  await settings({ time: "09:15", every: "24" })
+  assert.equal(await schedule.updateRatesIfDue(new Date("2026-05-10T10:00:00")), false)
+  await assert.rejects(settings({ on: "on", time: "25:00", every: "24" }), /更新时间/)
+  await assert.rejects(settings({ on: "on", time: "09:15", every: "5" }), /更新频率/)
+})
+
+test("总览按主体和月份或年份汇总，折算成一种币种，缺汇率时列出日期", async () => {
+  const { overview } = await import("../lib/overview")
+  await db.exchangeRate.deleteMany()
+  await db.exchangeRate.createMany({ data: [quote("2025-01-01", "EUR", "CNY", "8"), quote("2025-01-01", "EUR", "USD", "1.25")] })
+  await db.entity.createMany({ data: [{ id: "a", type: "公司", name: "甲公司", currency: "USD" }, { id: "b", type: "公司", name: "乙公司", currency: "CNY" }] })
+  const entry = (kind: string, ownerId: string, date: string, amount: bigint, currency: string, fee = 0n) => ({ kind, date, ownerId, payerId: ownerId, categoryId: kind === "收入" ? "cat-in-service" : "cat-other", originalAmount: amount, originalCurrency: currency, bookedAmount: amount, bookedCurrency: currency, fee, status: "已入账", invoiceStatus: kind === "收入" ? "未开票" : "未取得" })
+  await db.expense.createMany({ data: [entry("收入", "a", "2025-06-10", 10000n, "USD", 100n), entry("收入", "a", "2026-03-10", 5000n, "USD"), entry("支出", "a", "2026-03-11", 6400n, "CNY"), entry("支出", "b", "2026-04-02", 64000n, "CNY"), entry("支出", "b", "2026-04-20", 100n, "CNY")] })
+  const ids = ["a", "b"], shown = (o: Awaited<ReturnType<typeof overview>>) => o.charts.map(c => [c.currency, c.buckets.filter(b => b.income || b.expense).map(b => [b.key, b.income, b.expense])])
+  const all = await overview({ currency: "USD" }, ids, "2026-04-10")
+  assert.deepEqual([all.start, all.end, all.charts[0].buckets.length, all.charts[0].buckets[0].key], ["2025-05-01", "2026-04-10", 12, "2025-05"])
+  assert.deepEqual(shown(all), [["USD", [["2025-06", 9900n, 0n], ["2026-03", 5000n, 1000n], ["2026-04", 0n, 10000n]]]])
+  assert.deepEqual(all.subjects.map(s => [s.label, s.income, s.expense]).sort(), [["乙公司", 0n, 10000n], ["甲公司", 14900n, 1000n]].sort())
+  assert.deepEqual(shown(await overview({ subject: "a", by: "year", currency: "USD" }, ids, "2026-04-10")), [["USD", [["2025", 9900n, 0n], ["2026", 5000n, 1000n]]]])
+  const own = await overview({ subject: "a", year: "2026", currency: "each" }, ids, "2026-04-10")
+  assert.deepEqual([own.charts[0].buckets.length, own.years], [12, ["2026", "2025"]])
+  assert.deepEqual(shown(own).sort(), [["CNY", [["2026-03", 0n, 6400n]]], ["USD", [["2026-03", 5000n, 0n]]]])
+  assert.equal((await overview({ subject: "gone" }, ids, "2026-04-10")).subject, undefined)
+  await db.exchangeRate.deleteMany()
+  assert.equal((await overview({ currency: "USD" }, ids, "2026-04-10")).missing.length, 2)
 })

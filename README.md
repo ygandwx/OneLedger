@@ -81,7 +81,13 @@ npm run dev
 
 「汇率」页面先选基准货币（会记住），再点一种货币，查看 1 基准货币兑该货币的走势图和逐日记录，可切换近 1 个月至近 1 年，也可以对调方向。历史不足时点「补齐这段时间的汇率」。每天自动获取时会重取最近一周，补上漏掉的日子。
 
-在「汇率」中获取行情或录入手动报价，再到「报表」选择交易期间、主体、币种及分组，导出当前筛选的 CSV。汇率来源为 [Frankfurter v2](https://frankfurter.dev/)。FX_CRON、BACKUP_CRON、REMINDER_CRON 均采用 TZ 时区，修改 .env 后运行 `docker compose up -d --force-recreate app`。
+USDT、USDC 和 XMR 一起自动获取并显示在上方，也可以选作基准货币。报价取自 [Kraken](https://docs.kraken.com/api/docs/rest-api/get-ohlc-data/) 的每日收盘价（对美元，约保留两年），第一次更新时补齐近一年。每个日期一条报价，手动录入的不会被覆盖。
+
+「设置与通知 → 汇率自动更新」可以开关自动更新、选择时间和频率（每天一次至每小时），以及是否包含虚拟货币。获取失败时半小时后重试。
+
+「总览」可以按主体查看，示意图按月或按年显示收入和支出，默认折算为基准货币，也可以各币种分别显示。
+
+在「汇率」中获取行情或录入手动报价，再到「报表」选择交易期间、主体、币种及分组，导出当前筛选的 CSV。汇率来源为 [Frankfurter v2](https://frankfurter.dev/)。BACKUP_CRON、REMINDER_CRON 均采用 TZ 时区，修改 .env 后运行 `docker compose up -d --force-recreate app`。
 
 每天默认 03:30 执行 SQLite `VACUUM INTO`，归档数据库快照和 uploads 到 /data/backups，成功后保留最近 30 份。应定期将压缩包另存到 VPS 以外的位置。以下命令列出备份并复制一份到宿主机；把示例文件名替换为实际文件名。
 

@@ -1,13 +1,9 @@
 import cron from "node-cron";
 import { runDaily } from "./reminders";
 import { nightlyBackup } from "./offsite";
-import { syncRates } from "./rates";
+import { updateRatesIfDue } from "./rate-schedule";
 import { checkDomains } from "./domains";
 import { syncDue } from "./whmcs";
-import { addDays, todayLocal } from "./calendar";
-
-/** The last week again, so that a day missed while the server was off, or published late, leaves no gap. */
-const updateRates = () => syncRates(todayLocal(), addDays(todayLocal(), -7));
 
 const state = globalThis as typeof globalThis & { ledgerJobsStarted?: boolean };
 export function startJobs() {
@@ -19,7 +15,8 @@ export function startJobs() {
     ["检查域名和证书", process.env.DOMAIN_CRON || "30 8 * * *", checkDomains],
     ["备份账本", process.env.BACKUP_CRON || "30 3 * * *", nightlyBackup],
     ["同步 WHMCS", process.env.WHMCS_CRON || "20 * * * *", () => syncDue()],
-    ["更新汇率", process.env.FX_CRON || "15 9 * * *", updateRates],
+    // The time is chosen in the settings.
+    ["更新汇率", "*/5 * * * *", () => updateRatesIfDue()],
   ];
   for (const [name, expression] of jobs) {
     if (!cron.validate(expression)) throw new Error(name + "的 cron 表达式无效");

@@ -5,11 +5,12 @@ import { revalidatePath } from "next/cache";
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
-import { convertMinor, isCurrency, normalizeRate, toMinor } from "@/lib/money";
+import { addDays } from "@/lib/calendar";
+import { convertMinor, isCrypto, isCurrency, normalizeRate, toMinor } from "@/lib/money";
 import { isLedgerDate, ledgerToday } from "@/lib/expense-date";
 import { ENTRY_INVOICE_STATUSES, ENTRY_STATUSES, entryKind, entryNet } from "@/lib/expense-form";
 import { isWallet, paymentError } from "@/lib/payment";
-import { lookupRate, syncRates } from "@/lib/rates";
+import { lookupRate, syncCoins, syncRates } from "@/lib/rates";
 
 function expenseChanged() {
   for (const path of ["/expenses", "/reports", "/"]) revalidatePath(path);
@@ -35,7 +36,8 @@ async function readExpense(form: FormData) {
   } else {
     let rate = rateOverride ?? await lookupRate(date, originalCurrency, bookedCurrency);
     if (!rate) {
-      try { await syncRates(date); } catch { /* The manual paths remain available offline. */ }
+      // The manual paths remain available offline.
+      await Promise.allSettled([syncRates(date), ...([originalCurrency, bookedCurrency].some(isCrypto) ? [syncCoins(date, addDays(date, -7))] : [])]);
       rate = await lookupRate(date, originalCurrency, bookedCurrency);
     }
     if (!rate) throw new Error("缺少交易日汇率，请填写实际入账金额、覆盖汇率或在汇率页补录报价");

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { FIAT_CURRENCIES } from "@/lib/money";
+import { CURRENCIES } from "@/lib/money";
 import { changeBaseCurrency, fillHistory } from "./actions";
 
 export function BaseCurrency({ value }: { value: string }) {
@@ -10,7 +10,7 @@ export function BaseCurrency({ value }: { value: string }) {
   return <div><label>基准货币<select value={value} disabled={busy} onChange={event => {
     const next = event.target.value;
     start(async () => setMessage(await changeBaseCurrency(next).catch(() => "没有连上服务器，请重试")));
-  }}>{FIAT_CURRENCIES.map(currency => <option key={currency}>{currency}</option>)}</select></label>{message && <small role="alert">{message}</small>}</div>;
+  }}>{CURRENCIES.map(currency => <option key={currency}>{currency}</option>)}</select></label>{message && <small role="alert">{message}</small>}</div>;
 }
 
 export function FillHistory({ range, note }: { range: string; note: string }) {

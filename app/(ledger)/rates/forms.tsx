@@ -20,7 +20,7 @@ export function RateForms({ today, base, quote }: { today: string; base: string;
     </section>
     <section className="panel"><h2>自动获取</h2>
       <form action={syncAction} className="grid">
-        <label>日期<input type="date" name="date" max={today} /><small>留空获取最新报价。来源为 Frankfurter，不含虚拟货币。</small></label>
+        <label>日期<input type="date" name="date" max={today} /><small>获取这一天和之前一周的报价，留空则到今天。法币来源为 Frankfurter，虚拟货币来源为 Kraken 的每日收盘价。</small></label>
         <div className="actions wide"><button className="secondary" disabled={syncing}>获取报价</button></div>
       </form><p role="status">{syncMessage}</p>
     </section>

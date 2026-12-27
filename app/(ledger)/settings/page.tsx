@@ -12,6 +12,8 @@ import { offsiteProblem, readOffsite } from "@/lib/offsite"
 import { OffsiteForm } from "./offsite-form"
 import { TemplateForm } from "./template-form"
 import { MailForm } from "./mail-form"
+import { RATE_STEPS, rateSchedule, readRateSettings } from "@/lib/rate-schedule"
+import { updateRateSettings } from "./actions"
 import { TelegramPanel } from "./telegram-panel"
 import { changePassword } from "./password-action"
 
@@ -48,7 +50,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
     problem: from.lastError && `上次发送失败（${at.format(from.lastErrorAt ?? new Date())}）：${from.lastError}`,
   })
   const [bots, telegramWaiting, mailWaiting, template] = await Promise.all([nameBots(telegram.bots), waiting("Telegram"), waiting("邮件"), readTemplate()])
-  const mailState = state(mail)
+  const mailState = state(mail), rates = await readRateSettings()
   const offsite = await readOffsite()
   const offsiteFields = { kind: offsite?.kind ?? "S3", endpoint: "", region: "", bucket: "", prefix: "", keyId: "", url: "", username: "", ...(offsite ? JSON.parse(offsite.config) : {}) }
   const offsiteStatus = offsite?.lastAt ? `上次成功：${at.format(offsite.lastAt)}，${(Number(offsite.lastSize) / 1048576).toFixed(1)} MB` : offsite ? "还没有上传过" : ""
@@ -72,6 +74,20 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
     <MailForm mail={mailFields(mail)} enabled={mail.enabled} hasSecret={Boolean(mail.secret)} problem={mailState.problem} status={[mailState.status, mailWaiting].filter(Boolean).join(" · ")}/>
     <TemplateForm initial={template}/>
     <OffsiteForm fields={offsiteFields} enabled={offsite?.enabled ?? false} saved={Boolean(offsite)} status={offsiteStatus} problem={offsiteProblem(offsite)}/>
+    <section className="panel" id="rates"><h2>汇率自动更新</h2>
+      <p className="muted">当前：{rateSchedule(rates)}{rates.lastAt && ` · 上次成功：${at.format(rates.lastAt)}`}</p>
+      {rates.on && rates.lastError && <p className="notice" role="alert">{rates.lastError}，半小时后重试。</p>}
+      <form action={updateRateSettings}>
+        <label className="check"><input type="checkbox" name="on" defaultChecked={rates.on}/>自动更新汇率</label>
+        <div className="grid" style={{ margin: "12px 0" }}>
+          <label>更新频率<select name="every" defaultValue={String(rates.every)}>{Object.entries(RATE_STEPS).reverse().map(([hours, name]) => <option key={hours} value={hours}>{name}</option>)}</select></label>
+          <label>更新时间<input type="time" name="time" required defaultValue={rates.time}/><small>时区 {zone}。一天更新多次时，从这个时间起算。</small></label>
+        </div>
+        <label className="check"><input type="checkbox" name="coins" defaultChecked={rates.coins}/>包含虚拟货币（USDT、USDC、XMR）</label>
+        <p className="muted">每个日期保留一条报价，当天的虚拟货币为最新价，次日更新为收盘价。手动录入的报价不会被覆盖。</p>
+        <button>保存</button>
+      </form>
+    </section>
     <section className="panel" id="password"><h2>修改密码</h2>
       <form action={changePassword}>
         <div className="grid">

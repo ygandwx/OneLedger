@@ -8,7 +8,7 @@ import { accountName } from "@/lib/payment"
 import { closedCardStatuses } from "@/lib/records"
 import { daysBetween, followingDue, repaymentDates } from "@/lib/recurrence-dates"
 
-export type DueEvent = { kind: string; id: string; date: string; title: string; entity: string; daysBefore: number; href: string; awaitingFinish?: boolean; handle?: boolean }
+export type DueEvent = { kind: string; id: string; date: string; title: string; entity: string; entityId?: string; daysBefore: number; href: string; awaitingFinish?: boolean; handle?: boolean }
 export async function dueEvents(today: string, horizon: number, forReminder = false, reader: Prisma.TransactionClient = db): Promise<DueEvent[]> {
   const end = addDays(today, horizon)
   const [items, cards, files, leases, contracts, domains, certificates, bills] = await Promise.all([
@@ -21,16 +21,17 @@ export async function dueEvents(today: string, horizon: number, forReminder = fa
     reader.certificate.findMany({ where: { domain: { archived: false }, expiresOn: { lte: end } }, include: { domain: { include: { entity: true } } } }),
     reader.bill.findMany({ where: { status: "未付", dueOn: { lte: end } }, include: { entity: true } }),
   ])
+  type Owner = { id: string; name: string }
   const result: DueEvent[] = []
-  function push(kind: string, id: string, date: string, title: string, entity: string, href: string, leads = [7, 1], handle = false) {
+  function push(kind: string, id: string, date: string, title: string, { name: entity, id: entityId }: Owner, href: string, leads = [7, 1], handle = false) {
     if (date < today || date > end) return
     const daysBefore = daysBetween(today, date)
-    if (!forReminder || daysBefore === 0 || leads.includes(daysBefore)) result.push({ kind, id, date, title, entity, href, daysBefore, ...(handle && { handle }) })
+    if (!forReminder || daysBefore === 0 || leads.includes(daysBefore)) result.push({ kind, id, date, title, entity, entityId, href, daysBefore, ...(handle && { handle }) })
   }
   // Cards and documents stay listed, and are announced daily, until someone says what happened to them.
-  function pushExpiry(kind: string, id: string, date: string, title: string, entity: string, href: string, leads?: number[]) {
-    if (date < today) result.push({ kind, id, date, title, entity, href, daysBefore: daysBetween(today, date), handle: true })
-    else push(kind, id, date, title, entity, href, leads, true)
+  function pushExpiry(kind: string, id: string, date: string, title: string, { name: entity, id: entityId }: Owner, href: string, leads?: number[]) {
+    if (date < today) result.push({ kind, id, date, title, entity, entityId, href, daysBefore: daysBetween(today, date), handle: true })
+    else push(kind, id, date, title, { name: entity, id: entityId }, href, leads, true)
   }
   for (const item of items) {
     const leads = item.reminderDays.split(",").map(Number)
@@ -38,45 +39,45 @@ export async function dueEvents(today: string, horizon: number, forReminder = fa
     let date: string | null = item.nextDue
     // A reminder-only item stays listed, and is announced daily, until its occurrence is finished.
     if (!item.autoGenerate && date <= today) {
-      result.push({ kind: "周期事项", id: item.id, date, title: item.title, entity: item.entity.name, href: "/recurring?edit=" + item.id,
+      result.push({ kind: "周期事项", id: item.id, date, title: item.title, entity: item.entity.name, entityId: item.entityId, href: "/recurring?edit=" + item.id,
         daysBefore: daysBetween(today, date), awaitingFinish: true })
       date = followingDue(date, item.frequency, item.intervalMonths, item.anchorDay)
     }
     // Catch-up for auto-generated items runs separately; project dates inside the displayed horizon.
     while (date && date <= end) {
-      push("周期事项", item.id, date, item.title, item.entity.name, "/recurring?edit=" + item.id, leads)
+      push("周期事项", item.id, date, item.title, item.entity, "/recurring?edit=" + item.id, leads)
       date = followingDue(date, item.frequency, item.intervalMonths, item.anchorDay)
     }
   }
   for (const card of cards) {
     if (card.archived || closedCardStatuses.includes(card.status)) {
-      if (card.finalPaymentDue) push("信用卡还款", card.id, card.finalPaymentDue, accountName(card) + " · 最后一期还款", card.entity.name, "/records?tab=cards&edit=" + card.id)
+      if (card.finalPaymentDue) push("信用卡还款", card.id, card.finalPaymentDue, accountName(card) + " · 最后一期还款", card.entity, "/records?tab=cards&edit=" + card.id)
       continue
     }
     if (card.type === "信用卡" && card.paymentDay) {
       for (const date of repaymentDates(today, end, card.statementDay, card.paymentDay)) {
-        push("信用卡还款", card.id, date, accountName(card) + " · 还款", card.entity.name, "/records?tab=cards&edit=" + card.id)
+        push("信用卡还款", card.id, date, accountName(card) + " · 还款", card.entity, "/records?tab=cards&edit=" + card.id)
       }
     }
     if (card.type === "信用卡" && card.annualFeeDate) {
       const [firstYear, m, d] = card.annualFeeDate.split("-").map(Number)
       for (let y = Math.max(Number(today.slice(0,4)), firstYear); y <= Number(end.slice(0,4)); y++)
-        push("年费", card.id, dateInMonth(y, m, d), accountName(card) + " · 年费", card.entity.name, "/records?tab=cards&edit=" + card.id)
+        push("年费", card.id, dateInMonth(y, m, d), accountName(card) + " · 年费", card.entity, "/records?tab=cards&edit=" + card.id)
     }
-    if (card.expiresOn) pushExpiry("卡片到期", card.id, card.expiresOn, accountName(card) + " · 到期", card.entity.name, "/records?tab=cards&handle=" + card.id)
+    if (card.expiresOn) pushExpiry("卡片到期", card.id, card.expiresOn, accountName(card) + " · 到期", card.entity, "/records?tab=cards&handle=" + card.id)
   }
   for (const file of files) if (file.expiresOn)
-    pushExpiry("文件到期", file.id, file.expiresOn, file.title + " · 到期", file.entity.name, "/files?manage=" + file.id, file.reminderDays.split(",").map(Number))
+    pushExpiry("文件到期", file.id, file.expiresOn, file.title + " · 到期", file.entity, "/files?manage=" + file.id, file.reminderDays.split(",").map(Number))
   for (const lease of leases)
-    pushExpiry(LEASE_NOTICE, lease.id, lease.expiresOn, leaseTitle(lease) + " · 租用到期", lease.entity.name, "/leases?open=" + lease.id, lease.reminderDays.split(",").map(Number))
+    pushExpiry(LEASE_NOTICE, lease.id, lease.expiresOn, leaseTitle(lease) + " · 租用到期", lease.entity, "/leases?open=" + lease.id, lease.reminderDays.split(",").map(Number))
   for (const contract of contracts) if (contract.expiresOn)
-    pushExpiry(CONTRACT_NOTICE, contract.id, contract.expiresOn, contract.title + " · 到期", contract.entity.name, "/contracts?open=" + contract.id, contract.reminderDays.split(",").map(Number))
+    pushExpiry(CONTRACT_NOTICE, contract.id, contract.expiresOn, contract.title + " · 到期", contract.entity, "/contracts?open=" + contract.id, contract.reminderDays.split(",").map(Number))
   for (const domain of domains) if (domain.expiresOn)
-    pushExpiry(DOMAIN_NOTICE, domain.id, domain.expiresOn, domain.name + " · 域名到期", domain.entity.name, "/domains?open=" + domain.id, domain.reminderDays.split(",").map(Number))
+    pushExpiry(DOMAIN_NOTICE, domain.id, domain.expiresOn, domain.name + " · 域名到期", domain.entity, "/domains?open=" + domain.id, domain.reminderDays.split(",").map(Number))
   for (const bill of bills) if (bill.dueOn)
-    pushExpiry(BILL_NOTICE, bill.id, bill.dueOn, `${bill.otherName} · ${bill.type} ${bill.number} 待收款`, bill.entity.name, "/bills?open=" + bill.id, bill.reminderDays.split(",").map(Number))
+    pushExpiry(BILL_NOTICE, bill.id, bill.dueOn, `${bill.otherName} · ${bill.type} ${bill.number} 待收款`, bill.entity, "/bills?open=" + bill.id, bill.reminderDays.split(",").map(Number))
   // Most certificates renew by themselves about a month ahead, so a date this close means that did not happen.
   for (const { id, host, expiresOn, domain } of certificates) if (expiresOn)
-    pushExpiry(CERTIFICATE_NOTICE, id, expiresOn, host + " · 证书到期", domain.entity.name, "/domains?open=" + domain.id, [14, 7, 3, 1])
+    pushExpiry(CERTIFICATE_NOTICE, id, expiresOn, host + " · 证书到期", domain.entity, "/domains?open=" + domain.id, [14, 7, 3, 1])
   return result.sort((a,b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title, "zh"))
 }
