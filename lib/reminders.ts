@@ -3,6 +3,7 @@ import { db } from "@/lib/db"
 import { accountCurrency } from "@/lib/account-currencies"
 import { RELEASE_NOTICE, endUnrenewed } from "@/lib/business"
 import { todayLocal } from "@/lib/calendar"
+import { siteProblem, WHMCS_NOTICE } from "@/lib/whmcs"
 import { OFFSITE_NOTICE, offsiteProblem } from "@/lib/offsite"
 import { convertMinor } from "@/lib/money"
 import { activeChannels, deliver } from "@/lib/notify-channels"
@@ -89,6 +90,10 @@ async function processDaily(today: string) {
       title: `${lease.title} · 到期未续费，已自动退租` })
     const problem = offsiteProblem(await tx.offsiteBackup.findUnique({ where: { id: 1 } }))
     if (problem) events.push({ kind: OFFSITE_NOTICE, id: "1", date: today, daysBefore: 0, entity: "系统", href: "/settings#offsite", title: problem })
+    for (const site of await tx.whmcsSite.findMany({ include: { entity: true } })) {
+      const title = siteProblem(site)
+      if (title) events.push({ kind: WHMCS_NOTICE, id: site.id, date: today, daysBefore: 0, entity: site.entity.name, href: "/whmcs", title })
+    }
     await saveReminders(tx, today, events)
   }, { timeout: 30000 })
   await generateDue(today)

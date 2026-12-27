@@ -381,10 +381,17 @@ dl.facts dd { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .import-rows .sum { white-space: nowrap; }
 .import-rows .fill { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
 .import-rows .fill select { width: 180px; max-width: 100%; }
+.import-rows .sum { text-align: right; }
+.import-rows .sum .fee { display: block; }
+.import-rows .fill select[aria-label=收款账户] { width: 300px; }
+.table-wrap .row-actions:has(button.secondary) { align-items: center; }
+.import-rows .what form { display: inline-block; margin-left: 8px; }
+.bad-text { color: var(--bad); }
 .raw-table { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; }
 .raw-table table { border-collapse: collapse; font-size: 12px; }
 .raw-table th, .raw-table td { padding: 5px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; text-align: left; }
 .hints { padding-left: 18px; display: grid; gap: 4px; }
+.hints + form { margin-top: 14px; }
 
 /* Change log */
 .audit-changes { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; overflow-wrap: anywhere; }

@@ -55,6 +55,7 @@ model Entity {
   loansGiven      EntityLoan[]     @relation("LoanFrom")
   loansTaken      EntityLoan[]     @relation("LoanTo")
   complianceSkips ComplianceSkip[]
+  whmcsSites      WhmcsSite[]
 }
 
 model CompanyProfile {
@@ -132,6 +133,7 @@ model Card {
   transfersIn     Transfer[]      @relation("TransferTo")
   imports         ImportBatch[]
   recurringItems  RecurringItem[]
+  whmcsGateways   WhmcsGateway[]
 }
 
 model CardStatusLog {
@@ -158,6 +160,7 @@ model Website {
   accounts       Account[]
   expenses       Expense[]
   recurringItems RecurringItem[]
+  whmcsSites     WhmcsSite[]
 }
 
 model Account {
@@ -190,10 +193,11 @@ model Binding {
 }
 
 model Category {
-  id       String    @id @default(cuid())
-  name     String    @unique
-  kind     String    @default("支出")
-  expenses Expense[]
+  id         String      @id @default(cuid())
+  name       String      @unique
+  kind       String      @default("支出")
+  expenses   Expense[]
+  whmcsSites WhmcsSite[]
 }
 
 // Holds spending and income alike; kind tells them apart.
@@ -237,6 +241,7 @@ model Expense {
   createdAt        DateTime       @default(now())
   files            StoredFile[]
   importRow        ImportRow?
+  whmcsPayment     WhmcsPayment?
 
   @@unique([recurringId, occurrenceDate])
   @@index([date, deleted, status])
@@ -439,20 +444,21 @@ model Preference {
 
 // Someone who rents resources or signs contracts. This is not a login.
 model Customer {
-  id        String     @id @default(cuid())
-  name      String
-  company   String     @default("")
-  email     String     @default("")
-  phone     String     @default("")
-  wechat    String     @default("")
-  telegram  String     @default("")
-  whatsapp  String     @default("")
-  notes     String     @default("")
-  archived  Boolean    @default(false)
-  createdAt DateTime   @default(now())
-  leases    Lease[]
-  contracts Contract[]
-  bills     Bill[]
+  id           String        @id @default(cuid())
+  name         String
+  company      String        @default("")
+  email        String        @default("")
+  phone        String        @default("")
+  wechat       String        @default("")
+  telegram     String        @default("")
+  whatsapp     String        @default("")
+  notes        String        @default("")
+  archived     Boolean       @default(false)
+  createdAt    DateTime      @default(now())
+  leases       Lease[]
+  contracts    Contract[]
+  bills        Bill[]
+  whmcsClients WhmcsClient[]
 }
 
 // A server, a block of addresses or anything else a subject lets. Whether it is free follows from its uses.
@@ -808,4 +814,111 @@ model OffsiteUpload {
   uploadedAt DateTime @default(now())
 
   @@unique([place, name])
+}
+
+/// A WHMCS installation whose invoices and payments belong to one subject. Only ever read from.
+model WhmcsSite {
+  id          String         @id @default(cuid())
+  name        String
+  url         String         @unique
+  entityId    String
+  entity      Entity         @relation(fields: [entityId], references: [id], onDelete: Restrict)
+  websiteId   String?
+  website     Website?       @relation(fields: [websiteId], references: [id], onDelete: Restrict)
+  categoryId  String
+  category    Category       @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  identifier  String
+  secret      String
+  accessKey   String         @default("")
+  startOn     String
+  everyHours  Int            @default(24)
+  autoBook    Boolean        @default(false)
+  createdAt   DateTime       @default(now())
+  lastTriedAt DateTime?
+  lastSyncAt  DateTime?
+  lastError   String         @default("")
+  gateways    WhmcsGateway[]
+  clients     WhmcsClient[]
+  invoices    WhmcsInvoice[]
+  payments    WhmcsPayment[]
+}
+
+/// Where the money of one payment method arrives.
+model WhmcsGateway {
+  id     String    @id @default(cuid())
+  siteId String
+  site   WhmcsSite @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  module String
+  name   String
+  cardId String?
+  card   Card?     @relation(fields: [cardId], references: [id], onDelete: Restrict)
+
+  @@unique([siteId, module])
+}
+
+model WhmcsClient {
+  id         String    @id @default(cuid())
+  siteId     String
+  site       WhmcsSite @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  remoteId   Int
+  name       String
+  company    String    @default("")
+  email      String    @default("")
+  customerId String?
+  customer   Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+
+  @@unique([siteId, remoteId])
+}
+
+// Copies of what WHMCS holds, with its own numbers in remoteId, clientId, invoiceId and refundOf. Amounts stay the text it sent, since it may use currencies the ledger does not.
+model WhmcsInvoice {
+  id        String    @id @default(cuid())
+  siteId    String
+  site      WhmcsSite @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  remoteId  Int
+  number    String    @default("")
+  clientId  Int
+  issuedOn  String
+  dueOn     String?
+  paidOn    String?
+  status    String
+  currency  String
+  total     String
+  credit    String    @default("0")
+  received  String    @default("0")
+  refunded  String    @default("0")
+  gateway   String    @default("")
+  gone      Boolean   @default(false)
+  items     String    @default("")
+  stamp     String    @default("")
+  itemStamp String    @default("")
+
+  @@unique([siteId, remoteId])
+  @@index([status, issuedOn])
+}
+
+model WhmcsPayment {
+  id          String    @id @default(cuid())
+  siteId      String
+  site        WhmcsSite @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  remoteId    Int
+  invoiceId   Int       @default(0)
+  clientId    Int       @default(0)
+  refundOf    Int       @default(0)
+  date        String
+  gateway     String    @default("")
+  transid     String    @default("")
+  description String    @default("")
+  currency    String    @default("")
+  amountIn    String    @default("0")
+  amountOut   String    @default("0")
+  fee         String    @default("0")
+  state       String    @default("待入账")
+  alert       String    @default("")
+  linked      Boolean   @default(false)
+  expenseId   String?   @unique
+  expense     Expense?  @relation(fields: [expenseId], references: [id], onDelete: SetNull)
+
+  @@unique([siteId, remoteId])
+  @@index([state, date])
 }

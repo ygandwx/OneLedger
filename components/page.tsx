@@ -12,7 +12,7 @@ export function Tabs({ label, links }: { label: string; links: { href: string; t
 }
 
 const tones: Record<string, string> = {
-  正常: "good", 租用中: "good", 空闲: "", 待续费: "bad", 即将到期: "warn", 当前: "good", 有效: "good", 已入账: "good", 已处理: "good", 待处理: "warn", 已付: "good", 未付: "warn", 已逾期: "bad", 待签字: "warn", 已签: "good", 未签: "warn", 预留: "warn", 新增: "good", 删除: "bad", 已退款: "", 待确认: "warn", 冻结: "bad", 挂失: "bad", 已过期: "bad", 暂停: "warn",
+  正常: "good", 租用中: "good", 空闲: "", 待续费: "bad", 即将到期: "warn", 当前: "good", 有效: "good", 已入账: "good", 已处理: "good", 待处理: "warn", 待入账: "warn", 付款处理中: "warn", 催收中: "bad", 已付: "good", 未付: "warn", 已逾期: "bad", 待签字: "warn", 已签: "good", 未签: "warn", 预留: "warn", 新增: "good", 删除: "bad", 已退款: "", 待确认: "warn", 冻结: "bad", 挂失: "bad", 已过期: "bad", 暂停: "warn",
 };
 export function Badge({ children }: { children: string }) {
   return <span className={["badge", tones[children]].filter(Boolean).join(" ")}>{children}</span>;

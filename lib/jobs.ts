@@ -3,6 +3,7 @@ import { runDaily } from "./reminders";
 import { nightlyBackup } from "./offsite";
 import { syncRates } from "./rates";
 import { checkDomains } from "./domains";
+import { syncDue } from "./whmcs";
 import { addDays, todayLocal } from "./calendar";
 
 /** The last week again, so that a day missed while the server was off, or published late, leaves no gap. */
@@ -17,6 +18,7 @@ export function startJobs() {
     // Before the reminders, so that a renewal that has gone through is not announced.
     ["检查域名和证书", process.env.DOMAIN_CRON || "30 8 * * *", checkDomains],
     ["备份账本", process.env.BACKUP_CRON || "30 3 * * *", nightlyBackup],
+    ["同步 WHMCS", process.env.WHMCS_CRON || "20 * * * *", () => syncDue()],
     ["更新汇率", process.env.FX_CRON || "15 9 * * *", updateRates],
   ];
   for (const [name, expression] of jobs) {

@@ -1,0 +1,346 @@
+import { createHash, randomUUID } from "node:crypto";
+import type { Card, Prisma, WhmcsPayment, WhmcsSite } from "@prisma/client";
+import { accountCurrency } from "./account-currencies";
+import { readField } from "./business";
+import { addDays, todayLocal, validDate } from "./calendar";
+import { db } from "./db";
+import { InvalidRecord } from "./invalid-record";
+import { convertMinor, isCurrency, isFiat, MoneyDecimal, toMinor } from "./money";
+import { settleNotices } from "./notices";
+import { isWallet } from "./payment";
+import { lookupRate, syncRates } from "./rates";
+import { closedCardStatuses } from "./records";
+import { askWhmcs, dayOf, listAll, listOf, plain, siteUrl, type Row } from "./whmcs-api";
+import { amountText, INTERVALS, OPEN_STATES } from "./whmcs-terms";
+
+type Tx = Prisma.TransactionClient;
+export const WHMCS_NOTICE = "WHMCS 同步";
+const PENDING = "待入账", BOOKED = "已入账", IGNORED = "已忽略";
+
+export async function saveSite(tx: Tx, id: string, form: FormData, today: string) {
+  const old = id ? await tx.whmcsSite.findUniqueOrThrow({ where: { id } }) : null;
+  const url = siteUrl(readField(form, "url", 300)), entityId = readField(form, "entityId"), websiteId = readField(form, "websiteId") || null, categoryId = readField(form, "categoryId"), startOn = readField(form, "startOn"), everyHours = Number(readField(form, "everyHours"));
+  if (old?.entityId !== entityId && !await tx.entity.count({ where: { id: entityId, archived: false } })) throw new InvalidRecord("请选择归属主体");
+  if (websiteId && !await tx.website.count({ where: { id: websiteId } })) throw new InvalidRecord("请选择有效的网站");
+  if (!await tx.category.count({ where: { id: categoryId, kind: "收入" } })) throw new InvalidRecord("请选择收入分类");
+  if (!validDate(startOn) || startOn > today) throw new InvalidRecord("请填写有效的起始日期，且不能晚于今天");
+  if (!INTERVALS.some(([hours]) => hours === everyHours)) throw new InvalidRecord("请选择同步频率");
+  const identifier = readField(form, "identifier", 200), secret = readField(form, "secret", 200) || old?.secret || "", accessKey = form.get("dropAccessKey") === "on" ? "" : readField(form, "accessKey", 200) || old?.accessKey || "";
+  if (!identifier || !secret) throw new InvalidRecord("请填写接口标识和密钥");
+  // The saved secrets belong to the site they were typed for.
+  if (old && new URL(old.url).host !== new URL(url).host && !readField(form, "secret", 200)) throw new InvalidRecord("更换网站后，请重新填写接口密钥");
+  if (await tx.whmcsSite.count({ where: { url, id: { not: id } } })) throw new InvalidRecord("已经添加过这个 WHMCS 网站");
+  if (old && old.url !== url && await tx.whmcsPayment.count({ where: { siteId: id } })) {
+    // The numbers of another installation would be taken for changes to the payments already here.
+    if (new URL(old.url).host !== new URL(url).host) throw new InvalidRecord("已同步过数据，不能改成另一个网站。请另外添加一个站点");
+  }
+  const data = { name: readField(form, "name", 100) || new URL(url).host.replace(/^www\./, ""), url, entityId, websiteId, categoryId, startOn, everyHours, autoBook: form.get("autoBook") === "on", identifier, secret, accessKey };
+  return old ? tx.whmcsSite.update({ where: { id }, data }) : tx.whmcsSite.create({ data });
+}
+
+/** Asks for everything a sync needs, so that a missing permission shows up at once. */
+export async function testSite(site: WhmcsSite) {
+  const methods = await askWhmcs(site, "GetPaymentMethods");
+  await askWhmcs(site, "GetCurrencies");
+  const [clients, invoices] = [await askWhmcs(site, "GetClients", { limitnum: 1 }), await askWhmcs(site, "GetInvoices", { limitnum: 1, orderby: "id", order: "desc" })];
+  // Asked about records that exist where possible: some versions answer "not found" before they check the permission.
+  const invoice = listOf(invoices, "invoices", "invoice")[0], client = listOf(clients, "clients", "client")[0];
+  if (invoice) await askWhmcs(site, "GetInvoice", { invoiceid: Number(invoice.id) });
+  if (client) await askWhmcs(site, "GetClientsDetails", { clientid: Number(client.id) });
+  await askWhmcs(site, "GetTransactions", { transid: "oneledger-test" });
+  await saveGateways(db, site.id, methods, []);
+  return `共 ${Number(invoices.totalresults ?? 0)} 份账单、${Number(clients.totalresults ?? 0)} 个客户`;
+}
+async function saveGateways(tx: Tx, siteId: string, answer: Row, used: string[]) {
+  const known = new Map((await tx.whmcsGateway.findMany({ where: { siteId } })).map(g => [g.module, g]));
+  const names = new Map(listOf(answer, "paymentmethods", "paymentmethod").map(m => [String(m.module ?? ""), plain(m.displayname, 100)]));
+  for (const module of used) if (!names.has(module)) names.set(module, known.get(module)?.name ?? (module || "未注明"));
+  for (const [module, name] of names) {
+    const old = known.get(module);
+    if (!old) await tx.whmcsGateway.create({ data: { siteId, module, name: name || module } });
+    else if (name && old.name !== name) await tx.whmcsGateway.update({ where: { id: old.id }, data: { name } });
+  }
+}
+export async function saveGatewayCards(tx: Tx, siteId: string, form: FormData) {
+  const usable = new Set((await receivingAccounts(tx)).map(c => c.id));
+  for (const gateway of await tx.whmcsGateway.findMany({ where: { siteId } })) {
+    const cardId = readField(form, "card:" + gateway.id) || null;
+    if (cardId === gateway.cardId) continue;
+    if (cardId && !usable.has(cardId)) throw new InvalidRecord(`请为「${gateway.name}」选择有效的收款账户`);
+    await tx.whmcsGateway.update({ where: { id: gateway.id }, data: { cardId } });
+  }
+}
+/** A credit card pays money out; nothing arrives on it. */
+export const receivingAccounts = (reader: Tx = db) => reader.card.findMany({ where: { archived: false, status: { notIn: closedCardStatuses }, type: { not: "信用卡" } }, include: { bank: true, entity: true }, orderBy: [{ bank: { name: "asc" } }, { name: "asc" }] });
+
+const stampOf = (row: Row, keys: string[]) => createHash("sha256").update(JSON.stringify(keys.map(k => row[k] ?? ""))).digest("hex").slice(0, 24);
+const INVOICE_KEYS = ["date", "duedate", "datepaid", "subtotal", "credit", "tax", "tax2", "total", "status", "paymentmethod", "updated_at"];
+type Result = { invoices: number; payments: number; booked: number; waiting: number };
+const running = new Map<string, Promise<Result>>();
+/** Pressing the button while the hourly run is busy waits for that run. */
+export function syncSite(id: string, budget = 45000) {
+  const busy = running.get(id);
+  if (busy) return busy;
+  const run = (async () => {
+    const site = await db.whmcsSite.findUniqueOrThrow({ where: { id } });
+    await db.whmcsSite.update({ where: { id }, data: { lastTriedAt: new Date() } });
+    try {
+      const result = await pull(site, Date.now() + budget);
+      await db.$transaction(async tx => { await tx.whmcsSite.update({ where: { id }, data: { lastSyncAt: new Date(), lastError: "" } }); await settleNotices(tx, WHMCS_NOTICE, id); });
+      return result;
+    } catch (error) {
+      await db.whmcsSite.updateMany({ where: { id }, data: { lastError: error instanceof InvalidRecord ? error.message : "同步时出错，请稍后重试" } });
+      throw error;
+    }
+  })().finally(() => running.delete(id));
+  running.set(id, run);
+  return run;
+}
+
+async function pull(site: WhmcsSite, deadline: number): Promise<Result> {
+  const siteId = site.id, start = site.startOn;
+  const methods = await askWhmcs(site, "GetPaymentMethods"), currencies = new Map(listOf(await askWhmcs(site, "GetCurrencies"), "currencies", "currency").map(c => [Number(c.id), String(c.code ?? "").toUpperCase()]));
+  const clients = await listAll(site, "GetClients", "clients", "client"), invoices = await listAll(site, "GetInvoices", "invoices", "invoice", { orderby: "id", order: "desc" }), payments = await listAll(site, "GetTransactions", "transactions", "transaction");
+  if (!invoices.complete || !payments.complete) throw new InvalidRecord("WHMCS 没有给出全部账单或交易记录，这次没有更新，请稍后重试");
+
+  const received = new Map<number, { in: InstanceType<typeof MoneyDecimal>; out: InstanceType<typeof MoneyDecimal> }>();
+  for (const p of payments.rows) {
+    const sum = received.get(Number(p.invoiceid)) ?? { in: new MoneyDecimal(0), out: new MoneyDecimal(0) };
+    received.set(Number(p.invoiceid), { in: sum.in.plus(amountText(p.amountin)), out: sum.out.plus(amountText(p.amountout)) });
+  }
+  const invoiceCurrency = new Map<number, string>(), clientCurrency = new Map<number, string>();
+  for (const i of invoices.rows) { const code = String(i.currencycode ?? "").toUpperCase(); invoiceCurrency.set(Number(i.id), code); if (!clientCurrency.has(Number(i.userid))) clientCurrency.set(Number(i.userid), code); }
+  const wantedInvoices = invoices.rows.map(i => ({ remoteId: Number(i.id), number: plain(i.invoicenum, 100), clientId: Number(i.userid) || 0, issuedOn: dayOf(i.date) ?? "", dueOn: dayOf(i.duedate), paidOn: dayOf(i.datepaid), status: String(i.status ?? ""), currency: invoiceCurrency.get(Number(i.id))!,
+    total: amountText(i.total), credit: amountText(i.credit), received: received.get(Number(i.id))?.in.toFixed() ?? "0", refunded: received.get(Number(i.id))?.out.toFixed() ?? "0", gateway: String(i.paymentmethod ?? ""), gone: false, stamp: stampOf(i, INVOICE_KEYS) }))
+    .filter(i => i.status !== "Draft" && (i.issuedOn >= start || OPEN_STATES.includes(i.status) || (i.paidOn !== null && i.paidOn >= start)));
+  const recent = payments.rows.filter(p => (dayOf(p.date) ?? "") >= start && (Number(p.amountin) || Number(p.amountout)));
+  for (const clientid of new Set(recent.filter(p => !currencies.get(Number(p.currency)) && !invoiceCurrency.get(Number(p.invoiceid)) && !clientCurrency.get(Number(p.userid)) && Number(p.userid)).map(p => Number(p.userid)))) {
+    const answer = await askWhmcs(site, "GetClientsDetails", { clientid }), client = (answer.client ?? answer) as Row;
+    clientCurrency.set(clientid, String(client.currency_code ?? "").toUpperCase());
+  }
+  // Refunds noted by hand do not name their payment. An invoice paid once leaves no doubt.
+  const refundOf = (p: Row) => { if (Number(p.refundid) || !Number(p.amountout) || !Number(p.invoiceid)) return Number(p.refundid) || 0; const paid = payments.rows.filter(x => Number(x.invoiceid) === Number(p.invoiceid) && Number(x.amountin)); return paid.length === 1 ? Number(paid[0].id) : 0; };
+  const wantedPayments = recent.map(p => ({ remoteId: Number(p.id), invoiceId: Number(p.invoiceid) || 0, clientId: Number(p.userid) || 0, refundOf: refundOf(p), date: dayOf(p.date)!, gateway: String(p.gateway ?? ""), transid: plain(p.transid, 200), description: plain(p.description),
+    currency: currencies.get(Number(p.currency)) || invoiceCurrency.get(Number(p.invoiceid)) || clientCurrency.get(Number(p.userid)) || "", amountIn: amountText(p.amountin), amountOut: amountText(p.amountout), fee: amountText(p.fees) }));
+
+  const added = await db.$transaction(async tx => {
+    // The site can have been deleted while the answers were on their way.
+    if (!await tx.whmcsSite.count({ where: { id: siteId } })) throw new InvalidRecord("这个站点已被删除");
+    await saveGateways(tx, siteId, methods, [...new Set([...wantedPayments.map(p => p.gateway), ...wantedInvoices.map(i => i.gateway)])]);
+    await storeClients(tx, siteId, clients.rows);
+    const [oldInvoices, oldPayments] = [await tx.whmcsInvoice.findMany({ where: { siteId } }), await tx.whmcsPayment.findMany({ where: { siteId } })];
+
+    const invoicesHere = new Map(oldInvoices.map(i => [i.remoteId, i])), listed = new Set(invoices.rows.map(i => Number(i.id)));
+    const newInvoices = wantedInvoices.filter(i => !invoicesHere.has(i.remoteId));
+    await tx.whmcsInvoice.createMany({ data: newInvoices.map(i => ({ ...i, siteId })) });
+    for (const i of wantedInvoices) { const old = invoicesHere.get(i.remoteId); if (old && differs(old, i)) await tx.whmcsInvoice.update({ where: { id: old.id }, data: i }); }
+    const kept = new Set(wantedInvoices.map(i => i.remoteId)), dropped = oldInvoices.filter(i => !kept.has(i.remoteId));
+    await tx.whmcsInvoice.updateMany({ where: { id: { in: dropped.filter(i => !listed.has(i.remoteId) && !i.gone).map(i => i.id) } }, data: { gone: true } });
+    await tx.whmcsInvoice.deleteMany({ where: { id: { in: dropped.filter(i => listed.has(i.remoteId)).map(i => i.id) } } });
+
+    const paymentsHere = new Map(oldPayments.map(p => [p.remoteId, p])), newPayments = wantedPayments.filter(p => !paymentsHere.has(p.remoteId));
+    await tx.whmcsPayment.createMany({ data: newPayments.map(p => ({ ...p, siteId })) });
+    for (const p of wantedPayments) {
+      const old = paymentsHere.get(p.remoteId);
+      if (!old || !differs(old, p)) continue;
+      const changes = old.state === BOOKED ? ([["日期", old.date, p.date], ["收款", old.amountIn, p.amountIn], ["退款", old.amountOut, p.amountOut], ["手续费", old.fee, p.fee], ["币种", old.currency, p.currency]] as const).filter(([, was, is]) => was !== is) : [];
+      await tx.whmcsPayment.update({ where: { id: old.id }, data: { ...p, ...(changes.length && { alert: "WHMCS 里已修改：" + changes.map(([what, was, is]) => `${what} ${was || "空"} → ${is || "空"}`).join("，") }) } });
+    }
+    const current = new Set(wantedPayments.map(p => p.remoteId)), there = new Set(payments.rows.map(p => Number(p.id))), missing = oldPayments.filter(p => !current.has(p.remoteId));
+    await tx.whmcsPayment.updateMany({ where: { id: { in: missing.filter(p => p.state === BOOKED && !there.has(p.remoteId)).map(p => p.id) } }, data: { alert: "WHMCS 里已删除这笔交易" } });
+    await tx.whmcsPayment.deleteMany({ where: { id: { in: missing.filter(p => p.state !== BOOKED).map(p => p.id) } } });
+    return { invoices: newInvoices.length, payments: newPayments.length };
+  }, { timeout: 60000, maxWait: 20000 });
+
+  await fetchItems(site, deadline);
+  let booked = 0;
+  if (site.autoBook) booked = await bookReady(siteId);
+  return { ...added, booked, waiting: await db.whmcsPayment.count({ where: { siteId, state: PENDING } }) };
+}
+const differs = (old: object, next: object) => Object.entries(next).some(([key, value]) => (old as Row)[key] !== value);
+
+async function storeClients(tx: Tx, siteId: string, rows: Row[]) {
+  const known = new Map((await tx.whmcsClient.findMany({ where: { siteId } })).map(c => [c.remoteId, c]));
+  const customers = new Map<string, string[]>();
+  for (const c of await tx.customer.findMany({ where: { email: { not: "" } }, select: { id: true, email: true } })) for (const email of c.email.toLowerCase().split(/[\s,;，；、]+/).filter(Boolean)) customers.set(email, [...customers.get(email) ?? [], c.id]);
+  for (const row of rows) {
+    const data = { name: plain([row.firstname, row.lastname].filter(Boolean).join(" "), 200) || "客户 " + row.id, company: plain(row.companyname, 200), email: plain(row.email, 200) }, old = known.get(Number(row.id));
+    if (old && !differs(old, data)) continue;
+    const same = customers.get(data.email.toLowerCase()) ?? [];
+    // Matched once, when first seen. What someone chose by hand afterwards stays.
+    if (old) await tx.whmcsClient.update({ where: { id: old.id }, data });
+    else await tx.whmcsClient.create({ data: { ...data, siteId, remoteId: Number(row.id), customerId: data.email && same.length === 1 ? same[0] : null } });
+  }
+}
+
+/** The lines of each invoice take one request apiece. What does not fit in the time left is fetched by the next run, newest first. */
+async function fetchItems(site: WhmcsSite, deadline: number) {
+  const waiting = (await db.whmcsInvoice.findMany({ where: { siteId: site.id, gone: false }, select: { id: true, remoteId: true, stamp: true, itemStamp: true }, orderBy: { remoteId: "desc" } })).filter(i => i.stamp !== i.itemStamp);
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    for (let next = waiting.shift(); next && Date.now() < deadline; next = waiting.shift()) {
+      const items = listOf(await askWhmcs(site, "GetInvoice", { invoiceid: next.remoteId }), "items", "item").map(i => ({ text: plain(i.description, 1000), amount: amountText(i.amount) }));
+      await db.whmcsInvoice.updateMany({ where: { id: next.id }, data: { items: JSON.stringify(items), itemStamp: next.stamp } });
+    }
+  }));
+}
+
+type Pending = WhmcsPayment & { site: WhmcsSite; expense: { deleted: boolean } | null };
+export type Suggested = { cardId: string; categoryId: string; problem: string; duplicate: string; matchId: string; removed: boolean };
+/** Where each payment would go, and what speaks against booking it. */
+export async function suggestPayments(reader: Tx, payments: Pending[]): Promise<Map<string, Suggested>> {
+  const result = new Map<string, Suggested>();
+  if (!payments.length) return result;
+  const sites = [...new Set(payments.map(p => p.siteId))], days = payments.map(p => p.date).sort();
+  const gateways = new Map((await reader.whmcsGateway.findMany({ where: { siteId: { in: sites } } })).map(g => [g.siteId + " " + g.module, g.cardId])), usable = new Set((await receivingAccounts(reader)).map(c => c.id));
+  const sources = new Map((await reader.whmcsPayment.findMany({ where: { siteId: { in: sites }, remoteId: { in: payments.map(p => p.refundOf).filter(Boolean) } }, select: { siteId: true, remoteId: true, state: true } })).map(p => [p.siteId + " " + p.remoteId, p.state]));
+  const entries = await reader.expense.findMany({ where: { kind: "收入", deleted: false, refundOfId: null, whmcsPayment: null, OR: [{ date: { gte: addDays(days[0], -3), lte: addDays(days.at(-1)!, 5) } }, { orderNumber: { not: "" } }] }, orderBy: { date: "asc" } });
+  const spent = new Set<string>();
+  for (const p of payments) {
+    const mapped = gateways.get(p.siteId + " " + p.gateway) ?? "", cardId = usable.has(mapped) ? mapped : "", refund = Number(p.amountOut) > 0;
+    let problem = "";
+    if (!isCurrency(p.currency)) problem = p.currency ? `暂不支持币种 ${p.currency}，请手动登记后忽略` : "WHMCS 没有给出币种，请手动登记后忽略";
+    else if (refund && Number(p.amountIn) > 0) problem = "同一笔里既有收款又有退款，请手动登记后忽略";
+    else if (refund && !sources.has(p.siteId + " " + p.refundOf)) problem = "找不到原来的收款，请在收支明细手动登记后忽略";
+    else if (refund && sources.get(p.siteId + " " + p.refundOf) === IGNORED) problem = "原来的收款已被忽略，请一并忽略，或先恢复那笔";
+    else if (!refund && Number(p.fee) < 0) problem = "手续费是负数，请手动登记后忽略";
+    else if (!refund && new MoneyDecimal(p.amountIn).lte(p.fee)) problem = "扣除手续费后没有到账金额，请手动登记后忽略";
+    let match: typeof entries[number] | undefined;
+    if (!refund && !problem) {
+      const amount = minor(p.amountIn, p.currency), net = amount === null ? null : amount - (minor(p.fee, p.currency) ?? 0n), distance = (e: { date: string }) => Date.parse(e.date) - Date.parse(p.date);
+      match = entries.find(e => !spent.has(e.id) && p.transid && e.orderNumber === p.transid) ?? entries.filter(e => !spent.has(e.id) && distance(e) >= -3 * 864e5 && distance(e) <= 5 * 864e5 && (!cardId || e.cardId === cardId) && ((e.originalCurrency === p.currency && (e.originalAmount === amount || e.originalAmount === net)) || (e.bookedCurrency === p.currency && e.bookedAmount - e.fee === net)))
+        .sort((a, b) => Math.abs(distance(a)) - Math.abs(distance(b)))[0];
+      if (match) spent.add(match.id);
+    }
+    result.set(p.id, { cardId, categoryId: p.site.categoryId, problem, matchId: match?.id ?? "", duplicate: match ? `${match.date} 已有同一笔收入${match.counterparty && "：" + match.counterparty}` : "", removed: p.state === BOOKED });
+  }
+  return result;
+}
+const minor = (amount: string, currency: string) => { try { return toMinor(amount, currency); } catch { return null; } };
+
+/** Still to be booked: new ones, and those whose entry was removed from the ledger since. */
+export const waitingPayments = { OR: [{ state: PENDING }, { state: BOOKED, OR: [{ expenseId: null }, { expense: { deleted: true } }] }] } satisfies Prisma.WhmcsPaymentWhereInput;
+export const bookedPayments = { state: BOOKED, expense: { deleted: false } } satisfies Prisma.WhmcsPaymentWhereInput;
+export type Choice = { id: string; cardId: string; categoryId: string };
+
+/** Writes payments into the ledger as income of the site's subject. Money that arrived with someone else becomes 代收 by itself. */
+export async function bookPayments(choices: Choice[]) {
+  if (!choices.length) throw new InvalidRecord("请先勾选要入账的记录");
+  const chosen = new Map(choices.map(c => [c.id, c])), found = await db.whmcsPayment.findMany({ where: { id: { in: [...chosen.keys()] } } });
+  const cards = new Map((await receivingAccounts()).map(c => [c.id, c])), incoming = found.filter(p => Number(p.amountIn) > 0 && isCurrency(p.currency));
+  const rates = await ratesFor(incoming.flatMap(p => { const card = cards.get(chosen.get(p.id)!.cardId); return card ? [{ date: p.date, from: p.currency, to: accountCurrency(card, p.currency) }] : []; }));
+  return db.$transaction(async tx => {
+    const rows = await tx.whmcsPayment.findMany({ where: { id: { in: [...chosen.keys()] }, ...waitingPayments }, include: { site: true, expense: true }, orderBy: [{ date: "asc" }, { remoteId: "asc" }] });
+    if (rows.length !== chosen.size) throw new InvalidRecord("部分记录刚刚处理过，请刷新核对");
+    const suggested = await suggestPayments(tx, rows), categories = new Set((await tx.category.findMany({ where: { kind: "收入" } })).map(c => c.id));
+    const clients = new Map((await tx.whmcsClient.findMany({ where: { siteId: { in: rows.map(r => r.siteId) }, remoteId: { in: rows.map(r => r.clientId) } } })).map(c => [c.siteId + " " + c.remoteId, c]));
+    const invoices = new Map((await tx.whmcsInvoice.findMany({ where: { siteId: { in: rows.map(r => r.siteId) }, remoteId: { in: rows.map(r => r.invoiceId) } }, select: { siteId: true, remoteId: true, number: true } })).map(i => [i.siteId + " " + i.remoteId, i]));
+    // A refund is written against the entry of its payment, so payments go first.
+    for (const p of [...rows].sort((a, b) => Number(Number(a.amountOut) > 0) - Number(Number(b.amountOut) > 0))) {
+      const client = clients.get(p.siteId + " " + p.clientId), who = client ? client.company || client.name : "", named = `${p.date} ${who || p.transid || "#" + p.remoteId}`.slice(0, 60), pick = chosen.get(p.id)!, { problem } = suggested.get(p.id)!;
+      if (problem) throw new InvalidRecord(`「${named}」不能入账：${problem}`);
+      const invoice = invoices.get(p.siteId + " " + p.invoiceId), about = [`WHMCS ${p.site.name}`, p.invoiceId ? `账单 ${invoice?.number || "#" + p.invoiceId}` : "", p.description].filter(Boolean).join("，");
+      const data = Number(p.amountOut) > 0 ? await refundEntry(tx, p, named, about) : incomeEntry(p, named, who, about, cards.get(pick.cardId), pick.categoryId, categories, rates);
+      await tx.expense.create({ data });
+      await tx.whmcsPayment.update({ where: { id: p.id }, data: { state: BOOKED, linked: false, alert: "", expenseId: data.id } });
+    }
+    return rows.length;
+  }, { timeout: 60000, maxWait: 20000 });
+}
+type Rates = Map<string, string | null>;
+const rateKey = (r: { date: string; from: string; to: string }) => [r.date, r.from, r.to].join(" ");
+/** Looked up before the entries are written. Days without a quote are fetched once, in one request. */
+async function ratesFor(wanted: { date: string; from: string; to: string }[]): Promise<Rates> {
+  const result: Rates = new Map(), needed = wanted.filter(w => w.from !== w.to), read = async () => { for (const w of needed) if (!result.get(rateKey(w))) result.set(rateKey(w), await lookupRate(w.date, w.from, w.to)); };
+  await read();
+  const days = needed.filter(w => isFiat(w.from) && isFiat(w.to) && !result.get(rateKey(w))).map(w => w.date).sort();
+  if (days.length) { try { await syncRates(days.at(-1)!, addDays(days[0], -7)); await read(); } catch { /* Said below for the payments it concerns. */ } }
+  return result;
+}
+type Source = Pick<Card, "id" | "type" | "entityId" | "currency" | "extraCurrencies">;
+function incomeEntry(p: Pending, named: string, who: string, about: string, card: Source | undefined, categoryId: string, categories: Set<string>, rates: Rates) {
+  if (!card) throw new InvalidRecord(`请为「${named}」选择收款账户`);
+  if (!categories.has(categoryId)) throw new InvalidRecord(`请为「${named}」选择收入分类`);
+  const bookedCurrency = accountCurrency(card, p.currency), rate = p.currency === bookedCurrency ? "1" : rates.get(rateKey({ date: p.date, from: p.currency, to: bookedCurrency }));
+  if (!rate) throw new InvalidRecord(`「${named}」缺少 ${p.date} ${p.currency} 兑 ${bookedCurrency} 的汇率，请在「汇率」补录后再入账`);
+  const read = (amount: string) => { try { return toMinor(amount, p.currency); } catch (error) { throw new InvalidRecord(`「${named}」：${error instanceof Error ? error.message : "金额无效"}`); } };
+  const originalAmount = read(p.amountIn), bookedAmount = convertMinor(originalAmount, p.currency, bookedCurrency, rate), fee = convertMinor(read(p.fee), p.currency, bookedCurrency, rate);
+  if (bookedAmount - fee <= 0n) throw new InvalidRecord(`「${named}」折算后没有到账金额`);
+  return { id: randomUUID(), kind: "收入", date: p.date, cardId: card.id, walletId: isWallet(card.type) ? card.id : null, payerId: card.entityId, ownerId: p.site.entityId, websiteId: p.site.websiteId, categoryId,
+    originalAmount, originalCurrency: p.currency, bookedAmount, bookedCurrency, fee, counterparty: who, orderNumber: p.transid, status: "已入账", invoiceStatus: "未开票", notes: about };
+}
+async function refundEntry(tx: Tx, p: Pending, named: string, about: string) {
+  const paid = await tx.whmcsPayment.findUnique({ where: { siteId_remoteId: { siteId: p.siteId, remoteId: p.refundOf } }, include: { expense: { include: { refunds: { where: { deleted: false } } } } } }), source = paid?.expense;
+  if (!source || source.deleted) throw new InvalidRecord(`「${named}」是退款，请先把原来的收款入账`);
+  // At the rate of the payment, so that a full refund leaves nothing behind.
+  const share = new MoneyDecimal(p.amountOut).div(paid.amountIn), part = (amount: bigint) => BigInt(new MoneyDecimal(amount.toString()).mul(share).toDecimalPlaces(0).toFixed());
+  const before = source.refunds.reduce((sum, r) => sum - r.bookedAmount, 0n), bookedAmount = part(source.bookedAmount);
+  if (before + bookedAmount > source.bookedAmount) throw new InvalidRecord(`「${named}」的退款超过原收款尚未退回的金额。可能已在收支明细里退过款，核对后请忽略这笔`);
+  const fee = new MoneyDecimal(p.fee).div(paid.amountIn).mul(source.bookedAmount.toString()).toDecimalPlaces(0);
+  return { id: randomUUID(), kind: source.kind, date: p.date, cardId: source.cardId, walletId: source.walletId, payerId: source.payerId, ownerId: source.ownerId, websiteId: source.websiteId, accountId: source.accountId, categoryId: source.categoryId, refundOfId: source.id,
+    originalAmount: -part(source.originalAmount), originalCurrency: source.originalCurrency, bookedAmount: -bookedAmount, bookedCurrency: source.bookedCurrency, fee: BigInt(fee.toFixed()), counterparty: source.counterparty, orderNumber: p.transid, status: "已退款", invoiceStatus: source.invoiceStatus, settled: source.settled, rateOverride: source.rateOverride, notes: "退款，" + about };
+}
+/** Books on its own what leaves nothing to decide. One payment that cannot be booked does not hold up the rest. */
+async function bookReady(siteId: string) {
+  const rows = await db.whmcsPayment.findMany({ where: { siteId, state: PENDING }, include: { site: true, expense: true }, orderBy: [{ date: "asc" }, { remoteId: "asc" }] }), suggested = await suggestPayments(db, rows);
+  const attempt = async (choices: Choice[]) => { try { return await bookPayments(choices); } catch (error) { if (error instanceof InvalidRecord) return 0; throw error; } };
+  let done = 0;
+  for (const refund of [false, true]) {
+    const ready = rows.filter(r => Number(r.amountOut) > 0 === refund).flatMap(({ id }) => { const { cardId, categoryId, problem, duplicate } = suggested.get(id)!; return problem || duplicate || (!refund && !cardId) ? [] : [{ id, cardId, categoryId }]; });
+    const all = ready.length ? await attempt(ready) : 0;
+    if (all) done += all; else if (ready.length > 1) for (const choice of ready) done += await attempt([choice]);
+  }
+  return done;
+}
+/** The entry already in the ledger is this payment, for example from a bank statement. */
+export async function linkPayment(tx: Tx, id: string, expenseId: string) {
+  const [payment, entry] = [await tx.whmcsPayment.findFirst({ where: { id, ...waitingPayments } }), await tx.expense.findFirst({ where: { id: expenseId, kind: "收入", deleted: false, refundOfId: null, whmcsPayment: null } })];
+  if (!payment || !entry) throw new InvalidRecord("记录刚刚变化，请刷新核对");
+  await tx.whmcsPayment.update({ where: { id }, data: { state: BOOKED, linked: true, alert: "", expenseId } });
+}
+export async function ignorePayments(tx: Tx, ids: string[]) {
+  const { count } = await tx.whmcsPayment.updateMany({ where: { id: { in: ids }, ...waitingPayments }, data: { state: IGNORED, expenseId: null, linked: false, alert: "" } });
+  if (!count) throw new InvalidRecord("请先勾选要忽略的记录");
+  return count;
+}
+export async function restorePayment(tx: Tx, id: string) {
+  const { count } = await tx.whmcsPayment.updateMany({ where: { id, state: IGNORED }, data: { state: PENDING } });
+  if (!count) throw new InvalidRecord("记录刚刚变化，请刷新核对");
+}
+/** Takes the entry back out of the ledger, or only lets go of one that was there before. */
+export async function undoPayment(tx: Tx, id: string) {
+  const payment = await tx.whmcsPayment.findFirst({ where: { id, ...bookedPayments }, include: { expense: { include: { refunds: { where: { deleted: false }, take: 1 }, files: { take: 1 } } } } });
+  if (!payment?.expense) throw new InvalidRecord("记录刚刚变化，请刷新核对");
+  if (!payment.linked) {
+    if (payment.expense.refunds.length) throw new InvalidRecord("这笔收入已有退款，请先撤销退款的入账");
+    if (payment.expense.files.length) throw new InvalidRecord("这笔收入已有附件，请到收支明细处理");
+    await tx.expense.update({ where: { id: payment.expense.id }, data: { deleted: true } });
+  }
+  await tx.whmcsPayment.update({ where: { id }, data: { state: PENDING, expenseId: null, linked: false, alert: "" } });
+}
+export async function linkClient(tx: Tx, id: string, choice: string) {
+  const client = await tx.whmcsClient.findUniqueOrThrow({ where: { id } });
+  if (choice === "new") {
+    const customer = await tx.customer.create({ data: { name: client.name, company: client.company, email: client.email } });
+    await tx.whmcsClient.update({ where: { id }, data: { customerId: customer.id } });
+    return "已新建用户「" + customer.name + "」并关联";
+  }
+  if (choice && !await tx.customer.count({ where: { id: choice } })) throw new InvalidRecord("请选择用户");
+  await tx.whmcsClient.update({ where: { id }, data: { customerId: choice || null } });
+  return choice ? "已关联用户" : "已取消关联";
+}
+export async function deleteSite(tx: Tx, id: string) {
+  const site = await tx.whmcsSite.delete({ where: { id } });
+  await settleNotices(tx, WHMCS_NOTICE, id);
+  return site.name;
+}
+
+/** Runs every hour and takes the sites whose turn has come. A few minutes' grace keeps a daily one from slipping by an hour each day. */
+export async function syncDue(now = Date.now()) {
+  for (const site of await db.whmcsSite.findMany({ where: { everyHours: { gt: 0 } } })) {
+    if (site.lastTriedAt && now - site.lastTriedAt.getTime() < site.everyHours * 3600000 - 600000) continue;
+    try { await syncSite(site.id, 600000); } catch (error) { console.error("WHMCS 同步失败", error instanceof Error ? error.message : "未知错误"); }
+  }
+}
+/** What the daily reminder says about sites that are meant to sync by themselves. */
+export const siteProblem = (site: Pick<WhmcsSite, "everyHours" | "lastError" | "name">) => site.everyHours && site.lastError ? `WHMCS「${site.name}」同步失败：${site.lastError}` : "";
+export const firstDay = () => todayLocal().slice(0, 4) + "-01-01";
