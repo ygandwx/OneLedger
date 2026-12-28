@@ -3,26 +3,10 @@ import { db } from "@/lib/db"
 import { accountCurrency } from "@/lib/account-currencies"
 import { todayLocal } from "@/lib/calendar"
 import { convertMinor } from "@/lib/money"
+import { activeChannels, deliver } from "@/lib/notify-channels"
 import { lookupRate } from "@/lib/rates"
 import { dueEvents, type DueEvent } from "@/lib/due-items"
 import { dueLabel, followingDue } from "@/lib/recurrence-dates"
-
-export function telegramConfigured() {
-  return Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID)
-}
-
-export async function sendTelegram(text: string) {
-  if (!telegramConfigured()) throw Error("请先配置 Telegram 机器人令牌和会话 ID")
-  // Never include the URL in logs: Telegram authenticates via the request path.
-  let response: Response
-  try {
-    response = await fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store",
-      body: JSON.stringify({ chat_id: process.env.TELEGRAM_CHAT_ID, text }), signal: AbortSignal.timeout(12000),
-    })
-  } catch { throw Error("无法确认 Telegram 是否收到请求，请检查网络及机器人会话") }
-  if (!response.ok || !(await response.json()).ok) throw Error("Telegram 拒绝发送，请检查令牌、会话 ID 和机器人权限")
-}
 
 function describe(event: DueEvent) {
   return `${event.date}（${dueLabel(event.daysBefore)}）${event.entity} · ${event.title}`
@@ -39,31 +23,39 @@ async function saveReminders(tx: Prisma.TransactionClient, today: string, events
     return tx.notification.upsert({ where: { itemType_itemId_dueDate_daysBefore_channel: key },
       create: { ...key, message: describe(event), sentAt: now }, update: {} })
   })
-  if (telegramConfigured()) {
-    const heading = `OneLedger · ${today}\n共 ${events.length} 项提醒\n`
+  const heading = `OneLedger · ${today}\n共 ${events.length} 项提醒\n`
+  for (const { id: channel } of await activeChannels(tx)) {
+    // Telegram refuses longer messages.
+    const limit = channel === "Telegram" ? 4000 : 100000
     let message = heading
     for (const e of events) {
       const line = describe(e) + "\n"
-      if (message.length + line.length > 4000) {
+      if (message.length + line.length > limit) {
         message += "完整列表请查看站内通知。"
         break
       }
       message += line
     }
-    const key = { itemType: "每日汇总", itemId: today, dueDate: today, daysBefore: 0, channel: "Telegram" }
+    const key = { itemType: "每日汇总", itemId: today, dueDate: today, daysBefore: 0, channel }
     notices.push(tx.notification.upsert({ where: { itemType_itemId_dueDate_daysBefore_channel: key },
       create: { ...key, message, sentAt: null }, update: {} }))
   }
   await Promise.all(notices)
 }
 
+/** One channel failing does not hold up the other. What was not sent is tried again on the next run. */
 async function deliverBatches() {
-  if (!telegramConfigured()) return
-  const batches = await db.notification.findMany({ where: { channel: "Telegram", sentAt: null }, orderBy: { dueDate: "asc" } })
-  for (const batch of batches) {
-    await sendTelegram(batch.message)
-    await db.notification.update({ where: { id: batch.id }, data: { sentAt: new Date() } })
+  const problems: string[] = []
+  for (const channel of await activeChannels()) {
+    const batches = await db.notification.findMany({ where: { channel: channel.id, sentAt: null }, orderBy: { dueDate: "asc" } })
+    try {
+      for (const batch of batches) {
+        await deliver(channel, `OneLedger 提醒 · ${batch.dueDate}`, batch.message)
+        await db.notification.update({ where: { id: batch.id }, data: { sentAt: new Date() } })
+      }
+    } catch (error) { problems.push(channel.id + "：" + (error instanceof Error ? error.message : "发送失败")) }
   }
+  if (problems.length) throw Error(problems.join("；"))
 }
 
 async function generateDue(today: string) {

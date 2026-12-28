@@ -363,3 +363,14 @@ model Notification {
 
   @@unique([itemType, itemId, dueDate, daysBefore, channel])
 }
+
+// How to reach the user outside the ledger, set on the settings page. secret holds the bot token or mailbox password and never goes back to the browser.
+model NotifyChannel {
+  id          String    @id
+  enabled     Boolean   @default(false)
+  config      String    @default("{}")
+  secret      String    @default("")
+  lastSentAt  DateTime?
+  lastError   String    @default("")
+  lastErrorAt DateTime?
+}
