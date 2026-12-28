@@ -54,6 +54,9 @@ export const expectedOf = (item: Pick<RecurringItem, "amount" | "laterAmount" | 
 /** The day a contract ends, which is earlier when it was ended before its time. */
 export const contractEnd = (contract: Pick<Contract, "expiresOn" | "status" | "endedOn"> | null | undefined) => !contract ? null : contract.status === "已终止" && contract.endedOn && (!contract.expiresOn || contract.endedOn < contract.expiresOn) ? contract.endedOn : contract.expiresOn;
 
+/** Whether a contract was ended before what an item is due for next would begin. Nothing is asked for or reminded of then. */
+export const endedBefore = (item: Pick<RecurringItem, "firstDue" | "coversFrom"> & { contract: Pick<Contract, "expiresOn" | "status" | "endedOn"> | null }, due: string) => item.contract?.status === "已终止" && (coverStart(item, due) ?? due) > (contractEnd(item.contract) ?? due);
+
 type Draft = { currency: string; taxRate: string; otherName: string; lines: { quantity: string; unitPrice: string }[] };
 const priceOf = (draft: Draft) => billTotals(draft.lines.map(l => ({ ...l, unitPrice: BigInt(l.unitPrice) })), draft.taxRate).total;
 type PastPrice = { until: string; amount: string; currency: string };
@@ -81,9 +84,33 @@ export function readTarget(text: string): Target | null {
   if (kind === "fee" && !due) return { feeId: id };
   return due && validDate(due) ? kind === "item" ? { recurringId: id, due } : kind === "plan" ? { planId: id, due } : null : null;
 }
-const paying = { expense: { deleted: false, refundOfId: null, refunds: { none: { deleted: false } } } } satisfies Prisma.TermPaymentWhereInput;
-/** Links that still stand. An entry that was removed or refunded pays for nothing. */
-export const standing = paying;
+export const sum = (list: { amount: bigint }[]) => list.reduce((all, x) => all + x.amount, 0n);
+
+/** What has to be read of an entry to tell what is left of it. */
+export const withRefunds = { id: true, bookedAmount: true, refunds: { where: { deleted: false }, select: { id: true, bookedAmount: true }, orderBy: [{ date: "asc" }, { createdAt: "asc" }] }, terms: { select: { id: true, amount: true, fee: { select: { kind: true } } }, orderBy: { createdAt: "asc" } } } satisfies Prisma.ExpenseSelect;
+type Refundable = Prisma.ExpenseGetPayload<{ select: typeof withRefunds }>;
+/**
+ * What refunds have left of an entry and of each thing it paid for. A refund of just the deposit gives that back. Any other takes what is not linked
+ * first, then rent and fees, the last linked first, and the deposit at the end. Links made again after a refund fit in what is left and are not touched.
+ */
+export function afterRefunds(entry: Refundable) {
+  const left = new Map(entry.terms.map(t => [t.id, t.amount])), deposits = new Map<string, bigint>(), linked = sum(entry.terms);
+  const net = entry.refunds.reduce((all, r) => all + r.bookedAmount, entry.bookedAmount), held = entry.terms.filter(t => t.fee?.kind === DEPOSIT), others = entry.terms.filter(t => t.fee?.kind !== DEPOSIT).reverse();
+  let spare = entry.bookedAmount - linked;
+  if (linked > net) for (const refund of entry.refunds) {
+    let rest = -refund.bookedAmount;
+    const take = (terms: typeof held) => terms.reduce((all, t) => { const has = left.get(t.id)!, part = has < rest ? has : rest; left.set(t.id, has - part); rest -= part; return all + part; }, 0n);
+    const whole = held.reduce((all, t) => all + left.get(t.id)!, 0n) === rest, first = whole ? take(held) : 0n, free = spare < rest ? spare : rest;
+    spare -= free; rest -= free;
+    take(others); deposits.set(refund.id, first + take(held));
+  }
+  return { net, left, deposits, free: net - [...left.values()].reduce((all, amount) => all + amount, 0n) };
+}
+const kept = { deleted: false, refundOfId: null } satisfies Prisma.ExpenseWhereInput;
+/** Links of entries that are still in the ledger. */
+export const inLedger = { expense: kept } satisfies Prisma.TermPaymentWhereInput;
+/** Those that still stand, with what is left of each and what it was before. An entry that was refunded in full pays for nothing. */
+export const standing = <T extends { id: string; amount: bigint; expense: Refundable }>(links: T[]) => links.flatMap(l => { const { net, left } = afterRefunds(l.expense); return net > 0n ? [{ ...l, amount: left.get(l.id)!, before: l.amount }] : []; });
 
 /** What is known about the thing to be paid. */
 export async function targetFacts(tx: Tx, target: Target) {
@@ -102,19 +129,17 @@ export async function targetFacts(tx: Tx, target: Target) {
   const draft = JSON.parse(plan.draft) as Draft;
   return { direction: "收入", entityId: plan.entityId, contract: plan.contract, title: draft.otherName, currency: draft.currency, expected: planExpected(plan, target.due, plan.bills[0], plan.contract?.fees ?? []), cardId: null as string | null, first: target.due === (plan.firstDue ?? plan.nextDue), plan, returnable: false };
 }
-const sum = (list: { amount: bigint }[]) => list.reduce((all, x) => all + x.amount, 0n);
-
 /** The fees that are paid together with the first period and are still open. Of several plans of a contract, only the first to bill them asks for them. */
 export async function firstFees(tx: Tx, contractId: string | null | undefined, direction: string, currency: string, planId?: string) {
   if (!contractId) return [];
-  const open = await tx.contractFee.findMany({ where: { contractId, direction, currency, dueOn: null, payments: { none: paying } }, orderBy: { createdAt: "asc" } });
+  const open = (await tx.contractFee.findMany({ where: { contractId, direction, currency, dueOn: null }, include: { payments: { where: inLedger, include: { expense: { select: withRefunds } } } }, orderBy: { createdAt: "asc" } })).filter(f => !standing(f.payments).length);
   if (!planId || !open.length) return open;
   const asked = new Set((await tx.billLine.findMany({ where: { bill: { status: { not: "已作废" }, plan: { contractId, id: { not: planId } } } }, select: { description: true } })).map(l => l.description));
   return open.filter(f => !asked.has(f.title));
 }
 /** What is still to be paid for something or, where the money goes the other way, what is still held of a deposit. */
 async function openAmount(tx: Tx, target: Target, facts: { direction: string; currency: string; expected: bigint }, kind: string, except?: string) {
-  const links = await tx.termPayment.findMany({ where: { ...target, ...paying, ...(except && { id: { not: except } }) }, include: { expense: { select: { kind: true, bookedCurrency: true } } } });
+  const links = standing(await tx.termPayment.findMany({ where: { ...target, ...inLedger, ...(except && { id: { not: except } }) }, include: { expense: { select: { ...withRefunds, kind: true, bookedCurrency: true } } } }));
   const there = links.filter(l => l.expense.kind === facts.direction), back = links.filter(l => l.expense.kind !== facts.direction), same = (l: typeof links[number]) => l.expense.bookedCurrency === facts.currency;
   if (kind === facts.direction) return facts.expected - sum(there.filter(same));
   return (there.length && there.every(same) ? sum(there) : facts.expected) - sum(back.filter(same));
@@ -125,14 +150,15 @@ async function openAmount(tx: Tx, target: Target, facts: { direction: string; cu
  * and income only up to what is asked. A deposit never takes more than what is due or, going back, than what is held: the rest counts. What the first payment brings beyond that settles the deposit and other fees that go with it.
  */
 export async function linkPayment(tx: Tx, target: Target, expenseId: string, amountText: string, today = todayLocal()) {
-  const [facts, entry] = await Promise.all([targetFacts(tx, target), tx.expense.findFirst({ where: { id: expenseId, deleted: false, refundOfId: null, refunds: { none: { deleted: false } } }, include: { terms: true } })]);
+  const [facts, entry] = await Promise.all([targetFacts(tx, target), tx.expense.findFirst({ where: { id: expenseId, ...kept }, include: { terms: { include: { fee: true }, orderBy: { createdAt: "asc" } }, refunds: withRefunds.refunds } })]);
   if (!facts) throw new InvalidRecord("找不到这一期或这项费用，请刷新核对");
-  if (!entry) throw new InvalidRecord("找不到这笔收支，它可能已被移除或退款");
+  const { net, free } = entry ? afterRefunds(entry) : { net: 0n, free: 0n };
+  if (!entry || net <= 0n) throw new InvalidRecord("找不到这笔收支，它可能已被移除或全额退款");
   if (!["待确认", "已入账"].includes(entry.status)) throw new InvalidRecord("只能关联待确认或已入账的收支");
   if (entry.kind !== facts.direction && !facts.returnable) throw new InvalidRecord(`这里只能关联${facts.direction}`);
   if (![entry.ownerId, entry.payerId].includes(facts.entityId)) throw new InvalidRecord("这笔收支属于其他主体，不能关联");
   if (entry.terms.some(t => Object.entries(target).every(([key, value]) => t[key as "due"] === value))) throw new InvalidRecord("已经关联过这笔收支");
-  const free = entry.bookedAmount - sum(entry.terms), same = entry.bookedCurrency === facts.currency;
+  const same = entry.bookedCurrency === facts.currency;
   if (free <= 0n) throw new InvalidRecord("这笔收支的金额已全部关联到其他期次或费用");
   const returning = entry.kind !== facts.direction, still = same && facts.expected !== null ? await openAmount(tx, target, { ...facts, expected: facts.expected }, entry.kind) : null;
   if (facts.returnable && still !== null && still <= 0n && (returning || !amountText)) throw new InvalidRecord(returning ? "这项押金已全部退还，请核对" : "这项押金已付清。如需再关联，请填写用于本项的金额");
@@ -162,7 +188,7 @@ export async function settleLinked(tx: Tx, expenseId: string, today = todayLocal
   if (!entry) return;
   for (const term of entry.terms) {
     if (term.recurringId && term.due) for (let due: string | undefined = term.due; due;) {
-      if (!await tx.termPayment.count({ where: { recurringId: term.recurringId, due, ...paying } }) || !await finishItem(tx, term.recurringId, due, today)) break;
+      if (!standing(await tx.termPayment.findMany({ where: { recurringId: term.recurringId, due, ...inLedger }, include: { expense: { select: withRefunds } } })).length || !await finishItem(tx, term.recurringId, due, today)) break;
       due = (await tx.recurringItem.findUnique({ where: { id: term.recurringId } }))?.nextDue;
     }
     if (term.planId && term.due) await settleBill(tx, term.planId, term.due, today);
@@ -174,8 +200,9 @@ async function settleBill(tx: Tx, planId: string, due: string, today: string) {
   if (!bill || bill.status === "已作废" || (bill.status === "已付" && bill.closeNote !== LINKED_NOTE)) return;
   // Fees count towards the first bill where they are written on it.
   const first = bill.plan?.firstDue === due && bill.plan.contractId ? [{ fee: { contractId: bill.plan.contractId, title: { in: bill.lines.map(l => l.description) }, dueOn: null, direction: "收入" } }] : [];
-  const links = await tx.termPayment.findMany({ where: { OR: [{ planId, due }, ...first], expense: { ...paying.expense, kind: "收入", status: "已入账", bookedCurrency: bill.currency } }, include: { expense: { select: { date: true } } } });
-  const covered = links.length > 0 && sum(links) >= billTotals(bill.lines, bill.taxRate).total, on = links.map(l => l.expense.date).sort().at(-1);
+  // A bill that was paid stays so when a part is given back later. Only a full refund opens it again.
+  const links = standing(await tx.termPayment.findMany({ where: { OR: [{ planId, due }, ...first], expense: { ...kept, kind: "收入", status: "已入账", bookedCurrency: bill.currency } }, include: { expense: { select: { ...withRefunds, date: true } } } }));
+  const covered = links.length > 0 && links.reduce((all, l) => all + l.before, 0n) >= billTotals(bill.lines, bill.taxRate).total, on = links.map(l => l.expense.date).sort().at(-1);
   if (covered && bill.status === "未付") await setBillStatus(tx, bill.id, "已付", on! > today ? today : on!, LINKED_NOTE, today);
   if (!covered && bill.status === "已付") await setBillStatus(tx, bill.id, "未付", "", "", today);
 }
@@ -230,12 +257,15 @@ export async function deleteFee(tx: Tx, id: string) {
 }
 
 /**
- * How much of an entry is a deposit, which is neither income nor spending: it is owed back. Refunding such an entry takes back the same part.
+ * How much of an entry is a deposit, which is neither income nor spending: it is owed back. A refund of such an entry has the part of the deposit it gave back.
  */
 export async function depositShares(reader: Tx) {
-  const held = new Map<string, bigint>();
-  for (const t of await reader.termPayment.findMany({ where: { fee: { kind: DEPOSIT } }, select: { expenseId: true, amount: true } })) held.set(t.expenseId, (held.get(t.expenseId) ?? 0n) + t.amount);
-  return (entry: { id: string; refundOfId: string | null }) => held.get(entry.id) ?? (entry.refundOfId ? -(held.get(entry.refundOfId) ?? 0n) : 0n);
+  const shares = new Map<string, bigint>();
+  for (const entry of await reader.expense.findMany({ where: { terms: { some: { fee: { kind: DEPOSIT } } } }, select: withRefunds })) {
+    shares.set(entry.id, sum(entry.terms.filter(t => t.fee?.kind === DEPOSIT)));
+    for (const [refund, part] of afterRefunds(entry).deposits) shares.set(refund, -part);
+  }
+  return (entry: { id: string }) => shares.get(entry.id) ?? 0n;
 }
 
 export type LinkedContract = Pick<Contract, "id" | "title" | "number" | "startsOn" | "expiresOn" | "status">;

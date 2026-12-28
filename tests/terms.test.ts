@@ -12,7 +12,7 @@ process.env.DATABASE_URL = "file:" + join(root, "ledger.db")
 process.env.TZ = "Asia/Shanghai"
 const TODAY = "2026-04-15"
 let db: PrismaClient
-let lib: typeof import("../lib/terms") & typeof import("../lib/term-view") & typeof import("../lib/bill-plans") & typeof import("../lib/reports") & typeof import("../lib/imports")
+let lib: typeof import("../lib/terms") & typeof import("../lib/term-view") & typeof import("../lib/bill-plans") & typeof import("../lib/reports") & typeof import("../lib/imports") & typeof import("../lib/due-items") & typeof import("../lib/business")
 const form = (values: Record<string, string>) => { const data = new FormData(); for (const [key, value] of Object.entries(values)) data.set(key, value); return data }
 let made = 0
 const entry = (kind: string, date: string, amount: bigint, more: object = {}) => db.expense.create({ data: { id: "e" + ++made, kind, date, status: "已入账", ownerId: "a", payerId: "a", cardId: "bank", categoryId: kind === "收入" ? "cat-in-other" : "cat-other", counterparty: "示例", originalAmount: amount, originalCurrency: "USD", bookedAmount: amount, bookedCurrency: "USD", ...more } })
@@ -22,7 +22,7 @@ before(async () => {
   writeFileSync(join(root, "ledger.db"), "")
   execFileSync("npx", ["prisma", "migrate", "deploy"], { env: process.env, stdio: "pipe" })
   ;({ db } = await import("../lib/db"))
-  lib = { ...await import("../lib/terms"), ...await import("../lib/term-view"), ...await import("../lib/bill-plans"), ...await import("../lib/reports"), ...await import("../lib/imports") }
+  lib = { ...await import("../lib/terms"), ...await import("../lib/term-view"), ...await import("../lib/bill-plans"), ...await import("../lib/reports"), ...await import("../lib/imports"), ...await import("../lib/due-items"), ...await import("../lib/business") }
   for (const [id, name] of [["a", "甲"], ["b", "乙"]]) await db.entity.create({ data: { id, type: "公司", name } })
   await db.card.create({ data: { id: "bank", entityId: "a", type: "银行账户", name: "账户", currency: "USD" } })
   await db.customer.create({ data: { id: "c", name: "客户" } })
@@ -136,8 +136,50 @@ test("押金只写进一份首期账单，退还时多付的部分照常算支�
   await assert.rejects(link("fee." + fee.id, back.id, "250"), /还没有退还的押金 200/); await link("fee." + fee.id, back.id); assert.equal(await held(back.id), 20000n)
   await assert.rejects(link("fee." + fee.id, (await entry("支出", "2026-11-11", 100n)).id), /已全部退还/)
   await assert.rejects(link("fee." + fee.id, (await entry("收入", "2026-11-11", 100n)).id), /已付清/)
-  const share = await lib.depositShares(db); assert.equal(share({ id: back.id, refundOfId: null }), 20000n)
+  const share = await lib.depositShares(db); assert.equal(share({ id: back.id }), 20000n)
   // Sent back in two parts, the second raised afterwards beyond what was held.
   await db.termPayment.deleteMany({ where: { expenseId: back.id } }); const part = await entry("支出", "2026-11-12", 15000n), rest = await entry("支出", "2026-11-13", 5000n)
   await link("fee." + fee.id, part.id); await link("fee." + fee.id, rest.id); await db.$transaction(async tx => { await tx.expense.update({ where: { id: rest.id }, data: { bookedAmount: 9000n } }); await lib.refitLinks(tx, rest.id, rest) }); assert.equal(await held(rest.id), 5000n)
+})
+
+test("部分退款只扣退回的部分，押金最后扣，账单保持已付", async () => {
+  await db.contract.create({ data: { id: "part", title: "part", entityId: "b", customerId: "c", ourName: "乙", otherName: "客户", currency: "USD", expiresOn: "2026-12-31" } })
+  const fee = await db.contractFee.create({ data: { contractId: "part", direction: "收入", kind: "押金", title: "押金", amount: 20000n, currency: "USD" } })
+  const { plan, issued } = await db.$transaction(tx => lib.savePlan(tx, "", form({ type: "账单", language: "zh", entityId: "b", customerId: "c", contractId: "part", currency: "USD", ourName: "乙", otherName: "客户", taxRate: "0", lines: JSON.stringify([{ description: "租金", quantity: "1", unitPrice: "100" }]), payDay: "20", cycleMonths: "1", month: "2026-04", leadDays: "10" }), TODAY))
+  const mine = { ownerId: "b", payerId: "b" }, target = `plan.${plan.id}.2026-04-20`, paid = await entry("收入", "2026-04-14", 30000n, mine); await link(target, paid.id)
+  const refund = async (amount: bigint) => { const made = await entry("收入", "2026-04-15", -amount, { ...mine, status: "已退款", refundOfId: paid.id }); await db.$transaction(tx => lib.settleLinked(tx, paid.id, TODAY)); return made }
+  const undo = async (id: string) => { await db.expense.update({ where: { id }, data: { deleted: true } }); await db.$transaction(tx => lib.releaseEntries(tx, [id], TODAY)) }
+  const now = async () => {
+    const view = (await lib.scheduleView(db, "plan", plan.id, TODAY))!, r = await lib.getReport(lib.reportOptions({ period: "自定义", start: "2026-04-01", end: "2026-12-31", subject: "b" }))
+    return [view.rows[0].paid, view.rows[0].state, view.fees[0].state, (await db.bill.findUniqueOrThrow({ where: { id: issued[0].id } })).status, r.totals[0]?.income ?? 0n, r.deposits.received[0]?.amount ?? 0n]
+  }
+  const before = await now(); assert.deepEqual(before, [10000n, "已收款", "已收款", "已付", 10000n, 20000n])
+  const some = await refund(5000n); assert.deepEqual(await now(), [5000n, "部分退款", "已收款", "已付", 5000n, 20000n])
+  // More than the rent goes into the deposit.
+  const more = await refund(7000n); assert.deepEqual(await now(), [0n, "已退款", "部分退还", "已付", 0n, 18000n]); await undo(more.id)
+  // Linked again, it can only be for what is left.
+  const rent = await db.termPayment.findFirstOrThrow({ where: { planId: plan.id } }); await db.$transaction(tx => lib.unlinkPayment(tx, rent.id, TODAY))
+  await assert.rejects(link(target, paid.id, "60"), /不能超过/); await link(target, paid.id); assert.deepEqual((await now()).slice(0, 2), [5000n, "部分收款"]); await undo(some.id)
+  await db.termPayment.updateMany({ where: { planId: plan.id }, data: { amount: 10000n } }); await db.$transaction(tx => lib.settleLinked(tx, paid.id, TODAY)); assert.deepEqual(await now(), before)
+  // Just the deposit is given back.
+  const deposit = await refund(20000n); assert.deepEqual(await now(), [10000n, "已收款", "已退还", "已付", 10000n, 0n]); await undo(deposit.id)
+  await refund(30000n); const all = await now(); assert.deepEqual([all[0], all[3], all[4], all[5]], [0n, "未付", 0n, 0n])
+  await assert.rejects(link("fee." + fee.id, paid.id), /全额退款/)
+})
+
+test("合同提前终止后，之后的期次不再提醒，恢复后继续", async () => {
+  await db.contract.create({ data: { id: "stop", title: "stop", entityId: "a", ourName: "甲", otherName: "对方", currency: "USD", startsOn: "2026-01-01", expiresOn: "2027-12-31" } })
+  // Each month is paid on the first of the next.
+  await db.recurringItem.create({ data: { id: "s", type: "其他", title: "机柜", entityId: "a", contractId: "stop", amount: 100n, currency: "USD", frequency: "每月", anchorDay: 1, firstDue: "2026-02-01", nextDue: "2026-04-01", coversFrom: "2026-01-01" } })
+  const dues = async () => (await lib.dueEvents(TODAY, 60)).filter(e => e.id === "s").map(e => e.date)
+  assert.deepEqual(await dues(), ["2026-04-01", "2026-05-01", "2026-06-01"])
+  await db.$transaction(tx => lib.endContract(tx, "stop", "2026-04-10", "", TODAY))
+  // March and the days of April are still owed.
+  assert.deepEqual(await dues(), ["2026-04-01", "2026-05-01"]); assert.equal((await lib.scheduleView(db, "item", "s", TODAY))!.status, "有效")
+  await db.recurringItem.update({ where: { id: "s" }, data: { nextDue: "2026-06-01" } })
+  assert.deepEqual(await dues(), []); assert.equal((await lib.scheduleView(db, "item", "s", TODAY))!.status, "已结束")
+  // Nor is a charge written by itself.
+  const { runDaily } = await import("../lib/reminders"), written = () => db.expense.count({ where: { recurringId: "s" } })
+  await db.recurringItem.update({ where: { id: "s" }, data: { autoGenerate: true, cardId: "bank" } }); await runDaily("2026-06-02"); assert.equal(await written(), 0)
+  await db.contract.update({ where: { id: "stop" }, data: { status: "有效", endedOn: null } }); assert.deepEqual(await dues(), ["2026-06-01"]); await runDaily("2026-06-02"); assert.equal(await written(), 1)
 })

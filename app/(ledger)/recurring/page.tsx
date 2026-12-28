@@ -14,6 +14,7 @@ import { ENDED_STATUSES } from "@/lib/recurring-lifecycle"
 import { billTotals } from "@/lib/bill-terms"
 import { readDraft } from "@/lib/bill-plans"
 import { cycleName } from "@/lib/business-terms"
+import { endedBefore } from "@/lib/terms"
 import { scheduleView } from "@/lib/term-view"
 import { ScheduleDrawer } from "./schedule-drawer"
 import { ItemHandling } from "./item-handling"
@@ -30,8 +31,8 @@ export default async function RecurringPage({ searchParams }: { searchParams: Pr
   const income = q.view === "income" || opened?.income === true
   const managed = q.manage && !edit && !q.new ? await db.recurringItem.findUnique({ where: { id: q.manage },
     include: { logs: true, expenses: { where: { deleted: false } } } }) : null
-  const isEnded = (i: { status: string }) => ENDED_STATUSES.includes(i.status)
-  const ended = q.ended === "1" || Boolean(opened && !opened.income && ENDED_STATUSES.includes(opened.status)), shown = items.filter(i => isEnded(i) === ended)
+  const isOver = (i: typeof items[number]) => i.status === "有效" && endedBefore(i, i.nextDue), isEnded = (i: { id: string; status: string }) => ENDED_STATUSES.includes(i.status) || items.some(x => x.id === i.id && isOver(x))
+  const ended = q.ended === "1" || Boolean(opened && !opened.income && [...ENDED_STATUSES, "已结束"].includes(opened.status)), shown = items.filter(i => isEnded(i) === ended)
   const showForm = Boolean(q.new || edit)
   const options = showForm ? await Promise.all([
     db.entity.findMany({ where: { OR: [{archived:false}, {id: edit?.entityId ?? ""}] }, orderBy: {name:"asc"} }),
@@ -88,11 +89,11 @@ export default async function RecurringPage({ searchParams }: { searchParams: Pr
       <span key="actions" className="row-actions"><Link href={"/recurring?plan=" + p.id} scroll={false}>每期明细</Link><Link href={"/bills?view=plans&plan=" + p.id}>编辑</Link></span>]; })}/></section>
     : <section className="panel flush"><DataTable headers={["事项","所属主体",ended ? "结束日期" : "下次到期","周期","状态","预计金额","操作"]} numeric={[5]} empty={ended ? "没有已取消或已完成的事项" : "还没有进行中的周期事项"} rows={shown.map(i => [
       <span key="title"><Link href={"/recurring?open=" + i.id} scroll={false}><strong>{i.title}</strong></Link><small>{i.contract?.title ?? i.type}</small></span>, i.entity.name,
-      <span key="due">{ended ? i.logs[0]?.date ?? i.nextDue : i.nextDue}{i.status === "有效" && !i.autoGenerate && i.nextDue < today && <><br/><span className="badge bad">{dueLabel(daysBetween(today, i.nextDue))}</span></>}</span>,
+      <span key="due">{isOver(i) ? i.contract!.endedOn : ended ? i.logs[0]?.date ?? i.nextDue : i.nextDue}{i.status === "有效" && !isOver(i) && !i.autoGenerate && i.nextDue < today && <><br/><span className="badge bad">{dueLabel(daysBetween(today, i.nextDue))}</span></>}</span>,
       i.frequency === "每 N 月" ? `每 ${i.intervalMonths} 月` : i.frequency,
-      <Badge key="status">{i.status}</Badge>, i.amount != null && i.currency ? formatMoney(i.amount,i.currency) + " " + i.currency : "—",
-      <span key="actions" className="row-actions"><Link href={"/recurring?open="+i.id} scroll={false}>每期明细</Link><Link href={"/recurring?edit="+i.id} scroll={false}>编辑</Link><Link href={"/recurring?manage="+i.id} scroll={false}>{ended ? "历史" : i.status === "暂停" ? "恢复或取消" : "暂停或取消"}</Link>
-        {i.status === "有效" && !i.autoGenerate && <form action={finishOccurrence}><input type="hidden" name="id" value={i.id}/><input type="hidden" name="priorDue" value={i.nextDue}/><button className="link">完成本期</button></form>}</span>,
+      <span key="status"><Badge>{isOver(i) ? "已结束" : i.status}</Badge>{isOver(i) && <small>合同已终止</small>}</span>, i.amount != null && i.currency ? formatMoney(i.amount,i.currency) + " " + i.currency : "—",
+      <span key="actions" className="row-actions"><Link href={"/recurring?open="+i.id} scroll={false}>每期明细</Link><Link href={"/recurring?edit="+i.id} scroll={false}>编辑</Link><Link href={"/recurring?manage="+i.id} scroll={false}>{ended && !isOver(i) ? "历史" : i.status === "暂停" ? "恢复或取消" : "暂停或取消"}</Link>
+        {i.status === "有效" && !isOver(i) && !i.autoGenerate && <form action={finishOccurrence}><input type="hidden" name="id" value={i.id}/><input type="hidden" name="priorDue" value={i.nextDue}/><button className="link">完成本期</button></form>}</span>,
     ])}/></section>}
   </>
 }

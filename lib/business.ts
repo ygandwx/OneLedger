@@ -5,6 +5,7 @@ import { InvalidRecord } from "./invalid-record";
 import { isCurrency, toMinor } from "./money";
 import { countSubnets, freeBlocks, networksOverlap, networkTree, nextSubnets, readBlock, readNetwork, subnetPrefixes } from "./network";
 import { settleNotices } from "./notices";
+import { endedBefore } from "./terms";
 
 type Tx = Prisma.TransactionClient;
 export const LEASE_NOTICE = "租用到期", CONTRACT_NOTICE = "合同到期", RELEASE_NOTICE = "自动退租";
@@ -317,6 +318,7 @@ export async function endContract(tx: Tx, id: string, on: string, reason: string
   const ended = await tx.contract.updateMany({ where: { id, status: "有效" }, data: { status: "已终止", endedOn: on, endReason: reason } });
   if (!ended.count) throw new InvalidRecord("这份合同已终止，请刷新核对");
   await settleNotices(tx, CONTRACT_NOTICE, id);
+  for (const item of await tx.recurringItem.findMany({ where: { contractId: id }, include: { contract: true } })) if (endedBefore(item, item.nextDue)) await settleNotices(tx, "周期事项", item.id);
 }
 
 /** Records with history are archived instead of deleted. */

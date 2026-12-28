@@ -1,4 +1,4 @@
-import { coverStart, expectedOf } from "@/lib/terms"
+import { coverStart, endedBefore, expectedOf } from "@/lib/terms"
 import type { Prisma } from "@prisma/client"
 import { db } from "@/lib/db"
 import { accountCurrency } from "@/lib/account-currencies"
@@ -55,10 +55,10 @@ async function deliverBatches() {
 
 async function generateDue(today: string) {
   const items = await db.recurringItem.findMany({ where: { autoGenerate: true, status: "有效", nextDue: { lte: today } },
-    include: { entity: true, card: true, account: true } })
+    include: { entity: true, card: true, account: true, contract: true } })
   for (const item of items) {
     let due: string | null = item.nextDue
-    while (due && due <= today) {
+    while (due && due <= today && !endedBefore(item, due)) {
       const current: string = due
       const next: string | null = followingDue(current, item.frequency, item.intervalMonths, item.anchorDay)
       const currency = item.currency || item.entity.currency
