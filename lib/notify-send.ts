@@ -2,14 +2,24 @@ import { createTransport } from "nodemailer"
 
 export type MailConfig = { host: string; port: number; security: "ssl" | "starttls"; username: string; from: string; to: string[] }
 
+/** Whether a request failed before there was a connection, so that nothing can have arrived. */
+function neverConnected(error: unknown) {
+  const cause = (error as { cause?: { code?: string; syscall?: string; errors?: unknown[] } }).cause
+  return Boolean(cause && (cause.errors || cause.syscall === "connect" || cause.syscall === "getaddrinfo" || cause.code === "UND_ERR_CONNECT_TIMEOUT"))
+}
+
 // Errors never carry the address of the request, because Telegram authenticates through its path.
 async function callTelegram(token: string, method: string, body: object, timeout = 12000) {
-  let response: Response
-  try {
+  let response: Response | undefined
+  for (let attempt = 1; !response; attempt++) try {
     response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
       method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store", body: JSON.stringify(body), signal: AbortSignal.timeout(timeout),
     })
-  } catch { throw Error("连不上 Telegram，无法确认消息是否送达，请检查服务器网络") }
+  } catch (error) {
+    if (!neverConnected(error)) throw Error("连不上 Telegram，无法确认消息是否送达，请检查服务器网络")
+    if (attempt === 3) throw Error("连不上 Telegram，消息没有发出，请检查服务器网络")
+    await new Promise(done => setTimeout(done, attempt * 500))
+  }
   const answer = await response.json().catch(() => null) as { ok?: boolean; result?: unknown } | null
   if (response.ok && answer?.ok) return answer.result
   throw Error(response.status === 401 || response.status === 404 ? "Telegram 不认识这个机器人令牌，请核对"

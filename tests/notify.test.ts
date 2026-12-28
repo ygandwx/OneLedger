@@ -283,3 +283,13 @@ test("到点检查并发送报告，每期一次；失败后半小时再试", as
   assert.match(message, /【收支合计】\nHKD 收入 500.00，支出 620.00，净额 -120.00/); assert.match(message, /香港公司：HKD 收入 500.00/); assert.match(message, /【租用变动】\n没有$/)
   assert.deepEqual([splitText("aa\nbb\ncc", 5), splitText("abcdef", 4)], [["aa\nbb", "cc"], ["abcd", "ef"]])
 })
+
+test("还没连上 Telegram 就失败时马上重试；可能已送达的不重复发送", async () => {
+  const fail = (cause: object) => { throw Object.assign(new TypeError("fetch failed"), { cause }) }
+  reply = () => calls.length < 3 ? fail({ code: "ETIMEDOUT", errors: [] }) : Response.json({ ok: true, result: {} })
+  await send.sendTelegram(token, "1", "x"); assert.equal(calls.length, 3)
+  calls = []; reply = () => fail({ code: "ENOTFOUND", syscall: "getaddrinfo" })
+  await assert.rejects(send.sendTelegram(token, "1", "x"), /没有发出/); assert.equal(calls.length, 3)
+  calls = []; reply = () => fail({ code: "ECONNRESET", syscall: "read" })
+  await assert.rejects(send.sendTelegram(token, "1", "x"), /无法确认/); assert.equal(calls.length, 1)
+})
