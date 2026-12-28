@@ -747,3 +747,41 @@ model EntityLoan {
 
   @@index([fromId, toId])
 }
+
+/// Written by triggers in the database, see lib/audit.ts.
+model AuditLog {
+  id       Int      @id @default(autoincrement())
+  at       DateTime @default(now())
+  model    String
+  recordId String
+  action   String
+  title    String   @default("")
+  changes  String
+
+  @@index([at])
+  @@index([model, recordId])
+}
+
+model OffsiteBackup {
+  id          Int       @id @default(1)
+  enabled     Boolean   @default(false)
+  kind        String
+  config      String
+  secret      String
+  passphrase  String
+  savedAt     DateTime  @default(now())
+  lastAt      DateTime?
+  lastName    String    @default("")
+  lastSize    BigInt    @default(0)
+  lastError   String    @default("")
+  lastErrorAt DateTime?
+}
+
+model OffsiteUpload {
+  id         String   @id @default(cuid())
+  place      String
+  name       String
+  uploadedAt DateTime @default(now())
+
+  @@unique([place, name])
+}

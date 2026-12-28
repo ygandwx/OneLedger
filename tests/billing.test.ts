@@ -1,5 +1,6 @@
 import { after, before, test } from "node:test"
 import assert from "node:assert/strict"
+import { inflateSync } from "node:zlib"
 import { execFileSync } from "node:child_process"
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -12,6 +13,7 @@ const root = mkdtempSync(join(tmpdir(), "oneledger-billing-"))
 process.env.DATA_DIR = root
 process.env.DATABASE_URL = "file:" + join(root, "ledger.db")
 process.env.TZ = "Asia/Shanghai"
+const noFont = { skip: !existsSync(process.env.PDF_FONT || "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc") && "没有安装中文字体" }
 const TODAY = "2026-12-24"
 let db: PrismaClient
 let lib: typeof import("../lib/bills") & typeof import("../lib/contracts-draft") & typeof import("../lib/due-items") & typeof import("../lib/business") & typeof import("../lib/pdf")
@@ -90,7 +92,7 @@ test("合同按模板填写，签订后正文不能再改", async () => {
   await assert.rejects(db.$transaction(tx => lib.saveContractBody(tx, contract.id, form({ body: "再改" }))), /已签订/)
 })
 
-test("PDF 含中文和分页", { skip: !existsSync(process.env.PDF_FONT || "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc") && "没有安装中文字体" }, async () => {
+test("PDF 含中文和分页", noFont, async () => {
   const long = await bill({ number: "INV-2026-0003", type: "形式发票", payTo: "收款方：示例", notes: "备注", lines: JSON.stringify(Array.from({ length: 60 }, (_, i) => ({ description: `第 ${i + 1} 项 ` + "较长的说明".repeat(8), quantity: "1", unitPrice: "1" }))) })
   const file = await lib.billPdf(await db.bill.findUniqueOrThrow({ where: { id: long.id }, include: { lines: true } }))
   assert.equal(file.subarray(0, 5).toString(), "%PDF-")
@@ -101,4 +103,14 @@ test("PDF 含中文和分页", { skip: !existsSync(process.env.PDF_FONT || "/usr
     const contract = await db.$transaction(tx => lib.draftContract(tx, form({ templateId, leaseId: lease.id })))
     assert.ok((await lib.contractPdf(contract)).length > 5000)
   }
+})
+
+test("表单换行（\\r\\n）不会在 PDF 里多画字符", noFont, async () => {
+  // What is drawn on the pages, without the dates and random names elsewhere in the file.
+  const drawn = (file: Buffer) => [...file.toString("latin1").matchAll(/stream\n([\s\S]*?)\nendstream/g)].flatMap(([, data]) => { try { return [inflateSync(Buffer.from(data, "latin1")).toString("latin1")] } catch { return [] } }).filter(text => text.includes("BT\n")).join("")
+  const bill = await db.bill.findFirstOrThrow({ include: { lines: true } })
+  const render = async (end: string) => { const text = ["第一行", "", "Line 2", "第三行"].join(end); return drawn(await lib.billPdf({ ...bill, payTo: text, notes: text, ourAddress: text, otherAddress: text, lines: bill.lines.map(l => ({ ...l, description: text })) })) }
+  const expected = await render("\n")
+  assert.ok(expected.length > 500)
+  assert.equal(await render("\r\n"), expected)
 })
