@@ -39,22 +39,23 @@ export async function POST(request: Request) {
     revalidatePath("/", "layout");
     return toLibrary({manage:renewOf,notice:"已续期，以往各期仍可查看"});
   }
-  // Attachments added from a transaction or a contract return to it. Only those are accepted, never another address.
+  // Attachments added from a transaction, a contract or a resource return to it. Only those are accepted, never another address.
   const back = String(form.get("back") ?? "");
   const entryPage = /^\/expenses\?[^#\\]*$/.test(back) ? new URLSearchParams(back.slice(back.indexOf("?"))) : null;
   const toEntry = (params: Record<string,string>) => {
     for (const [key, value] of Object.entries(params)) entryPage!.set(key, value);
     return new Response(null, {status:303, headers:{Location: "/expenses?" + entryPage, "Cache-Control":"no-store"}});
   };
-  const contractId = String(form.get("contractId") ?? "");
-  const toContract = (params: Record<string,string>) => new Response(null, {status:303, headers:{Location: "/contracts?" + new URLSearchParams({open:contractId,...params}), "Cache-Control":"no-store"}});
+  const contractId = String(form.get("contractId") ?? ""), resourceId = String(form.get("resourceId") ?? "");
+  const owner = contractId ? ["/contracts", contractId] : resourceId ? ["/resources", resourceId] : null;
+  const toOwner = (params: Record<string,string>) => new Response(null, {status:303, headers:{Location: owner![0] + "?" + new URLSearchParams({open:owner![1],...params}), "Cache-Control":"no-store"}});
   try {
     const file = await storeUpload(form);
-    if (contractId) { revalidatePath("/", "layout"); return toContract({notice:"文件已上传"}); }
+    if (owner) { revalidatePath("/", "layout"); return toOwner({notice:"文件已上传"}); }
     if (entryPage) return toEntry({preview:file.id, fileNotice:"文件已上传"});
     return toLibrary({notice:"文件已上传", ...(file.expenseId ? {expenseId:file.expenseId} : {entityId:file.entityId})});
   } catch (error) {
-    if (error instanceof FileInputError && contractId) return toContract({error:error.message});
+    if (error instanceof FileInputError && owner) return toOwner({error:error.message});
     if (error instanceof FileInputError && entryPage) return toEntry({fileError:error.message});
     if (error instanceof FileInputError) return toLibrary({new:"1",error:error.message});
     throw error;

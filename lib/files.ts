@@ -8,7 +8,8 @@ import { checkRenewal, startNextPeriod } from "@/lib/file-periods";
 import { InvalidRecord } from "@/lib/invalid-record";
 import { withUploadsLock } from "@/lib/uploads-lock";
 
-export const FILE_CATEGORIES = ["营业执照", "章程", "年报", "合同", INVOICE_CATEGORY, "其他"];
+export const LOA_CATEGORY = "LOA 授权书";
+export const FILE_CATEGORIES = ["营业执照", "章程", "年报", "合同", LOA_CATEGORY, INVOICE_CATEGORY, "其他"];
 export const MAX_FILE = 25 * 1024 * 1024;
 const root = () => resolve(process.env.DATA_DIR || "/data");
 export const uploadDirectory = () => join(root(), "uploads");
@@ -28,6 +29,8 @@ export async function fileMetadata(form: FormData, currentEntityId?: string) {
   const reminderDays = [...new Set(days.map(Number))].sort((a, b) => b - a).join(",");
   const contractId = field(form, "contractId");
   if (contractId && !await db.contract.count({ where: { id: contractId, entityId } })) throw new FileInputError("合同与文件所属主体不匹配。");
+  const resourceId = field(form, "resourceId");
+  if (resourceId && !await db.resource.count({ where: { id: resourceId, entityId } })) throw new FileInputError("资源与文件所属主体不匹配。");
   if (expenseId && recurringId) throw new FileInputError("一份文件可关联一笔收支或一个周期事项。");
   const entity = await db.entity.findUnique({ where: {id: entityId} });
   if (!entity || (entity.archived && entityId !== currentEntityId)) throw new FileInputError("请选择有效的所属主体。");
@@ -39,7 +42,7 @@ export async function fileMetadata(form: FormData, currentEntityId?: string) {
   let invoice;
   try { invoice = readInvoice(form, category); }
   catch (error) { throw error instanceof InvoiceInputError ? new FileInputError(error.message) : error; }
-  return {entityId, category, title, startsOn, expiresOn, reminderDays, expenseId, recurringId, ...(contractId && {contractId}), ...invoice};
+  return {entityId, category, title, startsOn, expiresOn, reminderDays, expenseId, recurringId, ...(contractId && {contractId}), ...(resourceId && {resourceId}), ...invoice};
 }
 function detectType(b: Buffer) {
   if (b.subarray(0,5).toString("ascii") === "%PDF-") return "application/pdf";

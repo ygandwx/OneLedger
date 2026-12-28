@@ -56,6 +56,8 @@ export async function saveResource(tx: Tx, id: string, form: FormData) {
   if (!data.name) throw new InvalidRecord("请填写资源名称");
   if (network) await checkUnique(tx, id, data.address);
   const saved = id ? await tx.resource.update({ where: { id }, data }) : await tx.resource.create({ data });
+  // Letters of authorisation belong to whichever subject holds the addresses.
+  if (old && old.entityId !== entityId) await tx.storedFile.updateMany({ where: { OR: [{ resourceId: id }, { renewalOf: { resourceId: id } }] }, data: { entityId } });
   if (id && await tx.resourceUse.count({ where: { resourceId: id, releasedOn: null } })) await checkOverlap(tx, [saved]);
   return saved;
 }
@@ -89,7 +91,7 @@ export async function splitResource(tx: Tx, id: string, form: FormData) {
 
 /** Undoes a split. Only parts that are exactly as a split makes them are removed; anything a person filled in is archived. */
 export async function mergeResource(tx: Tx, id: string) {
-  const active = await tx.resource.findMany({ where: { type: "IP 地址", archived: false }, include: { uses: true, contracts: true } });
+  const active = await tx.resource.findMany({ where: { type: "IP 地址", archived: false }, include: { uses: true, contracts: true, _count: { select: { files: true, abuse: true } } } });
   const tree = networkTree(active), parts = tree.within(id), block = active.find(r => r.id === id);
   if (!block || !parts.length) throw new InvalidRecord("这个地址段没有拆分，请刷新核对");
   // The tree goes by address alone, so it can hold blocks recorded under another subject.
@@ -98,7 +100,7 @@ export async function mergeResource(tx: Tx, id: string) {
   const rented = parts.filter(r => r.uses.some(u => !u.releasedOn));
   if (rented.length) throw new InvalidRecord("还有租用中的子网，退租后才能合并：" + rented.slice(0, 5).map(r => r.name).join("、") + (rented.length > 5 ? ` 等 ${rented.length} 个` : ""));
   const untouched = (r: Resource) => { const above = tree.parent.get(r.id)!; return r.name === r.address && !r.notes && !r.spec && (["asn", "location", "supplier"] as const).every(key => r[key] === above[key]); };
-  const kept = parts.filter(r => r.uses.length || r.contracts.length || !untouched(r)).map(r => r.id);
+  const kept = parts.filter(r => r.uses.length || r.contracts.length || r._count.files || r._count.abuse || !untouched(r)).map(r => r.id);
   await tx.resource.updateMany({ where: { id: { in: kept } }, data: { archived: true } });
   await tx.resource.deleteMany({ where: { id: { in: parts.map(r => r.id).filter(part => !kept.includes(part)) } } });
   return { merged: parts.length, archived: kept.length };
@@ -291,7 +293,7 @@ export async function deleteBusiness(tx: Tx, kind: "customer" | "resource" | "co
   }
   if (kind === "resource") {
     const { _count: n } = await tx.resource.findUniqueOrThrow({ where: { id }, select: { _count: true } });
-    if (n.uses + n.contracts) throw new InvalidRecord("该资源已有租用记录或合同，需保留历史，请改用归档");
+    if (n.uses + n.contracts + n.files + n.abuse) throw new InvalidRecord("该资源已有租用记录、合同、文件或投诉，需保留历史，请改用归档");
     return (await tx.resource.delete({ where: { id } })).name;
   }
   if (await tx.storedFile.count({ where: { contractId: id } })) throw new InvalidRecord("该合同已上传文件，请改用归档。确实要删除时，先在「文件与发票」归档并永久删除这些文件");

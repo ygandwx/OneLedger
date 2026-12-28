@@ -16,6 +16,7 @@ export async function updateMetadata(form: FormData) {
   if (!saved) redirect("/files?error=" + encodeURIComponent("找不到文件"));
   try {
     const metadata = await fileMetadata(form, saved.entityId);
+    if (saved.resourceId && metadata.entityId !== saved.entityId) throw new FileInputError("这份文件属于一项资源，请在资源里更改主体。");
     if (saved.contractId && metadata.entityId !== saved.entityId) throw new FileInputError("这份文件属于一份合同，请在合同里更改主体。");
     await db.$transaction(async tx => {
       await tx.storedFile.update({where:{id},data:metadata});

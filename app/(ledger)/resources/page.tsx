@@ -10,9 +10,10 @@ import { RESOURCE_TYPES } from "@/lib/business-terms";
 import { db } from "@/lib/db";
 import { SPLIT_LIMIT } from "@/lib/business";
 import { blockText, countSubnets, freeBlocks, networkTree, readBlock, sizeText, subnetPrefixes, totalSize } from "@/lib/network";
+import { NetworkPanel } from "./network-panel";
 import { ResourceFields } from "./fields";
 
-type Query = { open?: string; edit?: string; type?: string; owner?: string; use?: string; q?: string; archived?: string; notice?: string };
+type Query = { open?: string; edit?: string; type?: string; owner?: string; use?: string; q?: string; archived?: string; notice?: string; error?: string; abuse?: string; preview?: string };
 
 export default async function Resources({ searchParams }: { searchParams: Promise<Query> }) {
   await requireUser();
@@ -22,7 +23,7 @@ export default async function Resources({ searchParams }: { searchParams: Promis
   const [entities, all, record] = await Promise.all([
     db.entity.findMany({ select: { id: true, name: true, archived: true }, orderBy: [{ type: "asc" }, { name: "asc" }] }),
     db.resource.findMany({ where: { archived }, include: { entity: true, uses: { where: { releasedOn: null }, include: { lease: { include: { customer: true } } } } }, orderBy: [{ type: "asc" }, { name: "asc" }] }),
-    id ? db.resource.findUnique({ where: { id }, include: { entity: true, contracts: true, uses: { include: { lease: { include: { customer: true } } }, orderBy: [{ startsOn: "desc" }, { id: "desc" }] } } }) : null,
+    id ? db.resource.findUnique({ where: { id }, include: { entity: true, contracts: true, check: true, abuse: { orderBy: [{ receivedOn: "desc" }, { createdAt: "desc" }] }, files: { where: { archived: false }, orderBy: { uploadedAt: "desc" } }, uses: { include: { lease: { include: { customer: true } } }, orderBy: [{ startsOn: "desc" }, { id: "desc" }] } } }) : null,
   ]);
   const owner = entities.find(e => e.id === query.owner)?.id ?? "";
   const scoped = all.filter(r => (!owner || r.entityId === owner) && (!search || [r.name, r.address, r.location, r.spec, r.asn, r.supplier].some(text => text.toLowerCase().includes(search.toLowerCase()))));
@@ -66,6 +67,7 @@ export default async function Resources({ searchParams }: { searchParams: Promis
       {record && <ArchiveOrDelete kind="resource" id={record.id} name={record.name} archived={record.archived} note="下架或到期不再使用时请归档，租用历史会完整保留。没有任何记录的资源可以删除。"/>}
     </Drawer>}
     {query.open && !editing && record && <Drawer key={"open" + record.id} wide title={record.name} description={record.type + " · " + record.entity.name} closeHref={at()}>
+      {query.error && <p className="notice" role="alert">{query.error}</p>}
       <section><Facts items={[["状态", <Badge key="state">{record.archived ? "已归档" : open ? "租用中" : net?.parts.length ? "已拆分" : "空闲"}</Badge>], ["上级地址段", above && <Link key="above" href={at({ open: above.id })} scroll={false}>{above.name}</Link>], ["地址", record.address], ["地址数量", size(record)], ["已出租", net?.parts.length ? net.rented : ""], ["未出租", net?.parts.length ? net.unlet : ""], ["ASN", record.asn], ["配置", record.spec], ["机房或地区", record.location], ["供应商", record.supplier], ["备注", record.notes && <Notes>{record.notes}</Notes>]]}/>
         <p className="row-actions"><Link href={at({ edit: record.id })} scroll={false}>编辑资源</Link>{!open && !record.archived && !net?.parts.length && <Link href={"/leases?edit=new&resource=" + record.id}>登记租用</Link>}</p></section>
       {net && net.parts.length > 0 && <section><h3>子网（{net.parts.length} 个）</h3><DataTable headers={["子网", "状态", "租用用户"]} rows={net.parts.map(p => { const lease = p.uses[0]?.lease; return [
@@ -77,6 +79,7 @@ export default async function Resources({ searchParams }: { searchParams: Promis
         <label>数量<input name="count" type="number" min={1} max={SPLIT_LIMIT} defaultValue={1}/></label></div>
         <p className="muted">从最前面的空闲地址开始拆，一次最多 {SPLIT_LIMIT} 个。数量留空则拆完剩余地址。要指定某一段，请用「添加资源」直接填写该地址段，会自动归到这里。</p></BusinessForm></section>}
       {net && net.parts.length > 0 && <section><h3>合并子网</h3><p className="muted">撤销拆分，恢复为整段。下面的子网都退租后才能合并。有租用历史、合同，或改过名称、机房、备注等资料的子网会归档保留，其余直接移除。含有其他主体的地址段时不能合并。</p><ConfirmBusiness kind="resource" op="merge" id={record.id} label="合并全部子网" question={`合并「${record.name}」下的全部子网？没有历史和资料的子网会被移除。`}/></section>}
+      {record.type === "IP 地址" && <NetworkPanel resource={record} abuse={query.abuse} preview={query.preview} at={changes => at({ open: record.id, ...changes })}/>}
       <section><h3>租用历史</h3><DataTable headers={["用户", "开始", "释放", "状态"]} empty="还没有租出过。" rows={record.uses.map(u => [
         <Link key="lease" href={"/leases?open=" + u.leaseId}>{u.lease.customer.name}</Link>, u.startsOn, u.releasedOn ?? "—", <Badge key="state">{u.releasedOn ? "已释放" : "租用中"}</Badge>])}/></section>
       <section><h3>相关合同</h3><DataTable headers={["合同", "对方", "状态"]} empty="没有关联合同。" rows={record.contracts.map(c => [<Link key="contract" href={"/contracts?open=" + c.id}>{c.title}</Link>, c.otherName, <Badge key="state">{c.status}</Badge>])}/></section>
