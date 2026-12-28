@@ -364,6 +364,9 @@ dl.facts dd { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .joint-leases .pick { display: flex; gap: 10px; align-items: flex-start; align-self: center; font-weight: 400; overflow-wrap: anywhere; }
 .joint-leases .pick input { width: 18px; height: 18px; margin: 2px 0 0; flex: none; }
 .joint-leases .pick small { display: block; }
+.part-row { background: var(--head); }
+.along { margin-top: 14px; }
+.along h4 { margin: 0 0 6px; font-size: 13px; }
 .invoice-picks { border: 1px solid var(--line-strong); border-radius: 6px; margin: 0 0 14px; padding: 4px 12px 8px; min-width: 0; }
 .invoice-picks ul { list-style: none; margin: 0; padding: 0; }
 .invoice-picks li + li, .invoice-picks details li { border-top: 1px solid var(--line); }

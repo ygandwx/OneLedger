@@ -47,8 +47,8 @@ export function amountText(value: unknown) {
 }
 
 export type InvoiceLine = { text: string; amount: string; from?: string; to?: string };
-/** An invoice a lease can be renewed with. `total` includes the credit used on it, and `usedBy` holds the leases it already renewed. */
-export type RenewalInvoice = { id: string; name: string; currency: string; total: string; credit: string; refunded: string; paidOn: string; state: "已入账" | "待入账" | "余额支付"; open: boolean; usedBy: string[]; lines: InvoiceLine[] };
+/** An invoice a lease can be renewed with. `total` includes the credit used on it, `net` leaves out the fee for the way of paying, and `used` holds the renewals it already paid for. */
+export type RenewalInvoice = { id: string; name: string; currency: string; total: string; credit: string; refunded: string; paidOn: string; state: "已入账" | "待入账" | "余额支付"; open: boolean; net: string; used: { leaseId: string; name: string; amount: string; currency: string }[]; lines: InvoiceLine[] };
 type Outcome = { status: string; gone: boolean; currency: string; credit: string; received: string; refunded: string };
 export const paidBack = (i: Pick<Outcome, "status" | "received" | "refunded">) => i.status === "Refunded" || (Number(i.refunded) > 0 && new MoneyDecimal(i.refunded).gte(i.received));
 /** What became of an invoice after a lease was renewed with it, when that calls the renewal into question. */
@@ -74,6 +74,20 @@ export function fitInvoice(lease: { expiresOn: string; amount: string; currency:
   const due = invoice.lines.filter(l => l.from && l.to && l.to > lease.expiresOn && (l.from === next || l.from === lease.expiresOn));
   const exact = due.find(l => same && lease.amount && Number(l.amount) === Number(lease.amount)), line = exact ?? due[0];
   return line ? { expiresOn: line.from === next ? line.to! : addDays(line.to!, 1), amount: same && !exact && due.length === 1 ? line.amount : lease.amount, exact: Boolean(exact) } : null;
+}
+type Priced = { amount: string; currency: string };
+export const usedFor = (invoice: Pick<RenewalInvoice, "used">, leaseId: string) => invoice.used.some(u => u.leaseId === leaseId);
+/** How the chosen renewals add up against what an invoice has left for them. Nothing when currencies differ or an amount is still being typed. */
+export function compareShare(invoice: Pick<RenewalInvoice, "currency" | "net" | "used">, chosen: Priced[]) {
+  if ([...invoice.used, ...chosen].some(r => r.currency !== invoice.currency)) return null;
+  const add = (rows: Priced[]) => rows.reduce((all, r) => all.plus(amountText(r.amount)), new MoneyDecimal(0));
+  try { const taken = add(invoice.used), sum = add(chosen); return { taken: taken.toFixed(), sum: sum.toFixed(), gap: new MoneyDecimal(invoice.net).minus(taken).minus(sum).toFixed() }; } catch { return null; }
+}
+/** The leases an invoice carries on: all of them when their prices add up to it, else those whose price it names, else every one with the right days. */
+export function leasesFor<T extends { id: string; expiresOn: string } & Priced>(invoice: RenewalInvoice, leases: T[]) {
+  const fits = leases.flatMap(l => { const fit = usedFor(invoice, l.id) ? null : fitInvoice(l, invoice); return fit ? [{ id: l.id, amount: l.amount, currency: l.currency, exact: fit.exact }] : []; });
+  const even = fits.length > 0 && Number(compareShare(invoice, fits)?.gap ?? 1) === 0, exact = fits.filter(f => f.exact);
+  return { ids: (even || !exact.length ? fits : exact).map(f => f.id), even };
 }
 /** Whether everything an invoice covers was over by the time the lease ends. */
 export const paidBefore = (expiresOn: string, invoice: Pick<RenewalInvoice, "lines">) => { const ends = invoice.lines.flatMap(l => l.to ?? []); return ends.length > 0 && ends.every(to => to <= expiresOn); };

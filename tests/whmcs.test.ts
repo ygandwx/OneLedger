@@ -8,7 +8,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { PrismaClient } from "@prisma/client"
 import { ACTIONS, dayOf, listOf, plain, siteUrl, transport } from "../lib/whmcs-api"
-import { amountText, chargedFee, fitInvoice, invoiceState, invoiceTrouble, left, linePeriod, oddFee, paidBefore, ratedFee, readLog, sumAmounts, unexplained } from "../lib/whmcs-terms"
+import { amountText, chargedFee, compareShare, fitInvoice, invoiceState, invoiceTrouble, leasesFor, left, linePeriod, oddFee, paidBefore, ratedFee, readLog, sumAmounts, unexplained } from "../lib/whmcs-terms"
 import { balances } from "../lib/intercompany"
 import { mockStripe, mockWhmcs } from "./whmcs-mock"
 
@@ -459,4 +459,17 @@ test("续费用过的账单不随起始日期移走，之后退款会提示", as
   assert.deepEqual((await here()).map(i => i.id === used.id), [true, false])
   const now = { status: "Paid", gone: false, currency: "USD", credit: "0", received: "100", refunded: "0" }
   assert.deepEqual([{}, { refunded: "100" }, { status: "Refunded" }, { gone: true }, { status: "Cancelled" }, { status: "Unpaid", received: "0" }, { refunded: "20" }, { received: "0", credit: "100" }].map(x => invoiceTrouble({ ...now, ...x })), ["", "已全额退款", "已全额退款", "已在 WHMCS 删除", "已在 WHMCS 取消", "已变回未付", "已退款 20.00 USD", ""])
+})
+
+test("一份账单续几份租用，合计与账单金额核对", () => {
+  const line = (amount: string, from = "2027-01-01", to = "2027-01-31") => ({ text: "", amount, from, to })
+  const invoice = { id: "i", name: "#1", currency: "USD", total: "160", credit: "0", refunded: "0", paidOn: "2026-12-20", state: "已入账" as const, open: false, net: "150", used: [] as { leaseId: string; name: string; amount: string; currency: string }[], lines: [line("100"), line("50"), { text: "Payment Processing Fee", amount: "10" }] }
+  const lease = (id: string, amount: string, extra = {}) => ({ id, amount, currency: "USD", expiresOn: "2026-12-31", ...extra })
+  // Two prices that together make up the invoice, though neither is one of its lines.
+  assert.deepEqual(leasesFor(invoice, [lease("a", "120"), lease("b", "30"), lease("late", "50", { expiresOn: "2027-03-31" })]), { ids: ["a", "b"], even: true })
+  assert.deepEqual(leasesFor(invoice, [lease("a", "100"), lease("b", "30")]), { ids: ["a"], even: false })
+  assert.deepEqual(leasesFor(invoice, [lease("a", "70"), lease("b", "30")]), { ids: ["a", "b"], even: false })
+  const used = { ...invoice, used: [{ leaseId: "a", name: "", amount: "100", currency: "USD" }] }
+  assert.deepEqual(leasesFor(used, [lease("a", "100"), lease("b", "50")]), { ids: ["b"], even: true })
+  assert.deepEqual([compareShare(used, [lease("b", "30")]), compareShare(invoice, [lease("b", "1,000")])!.gap, compareShare(invoice, [lease("b", "x")]), compareShare(invoice, [lease("b", "30", { currency: "EUR" })]), compareShare(invoice, [lease("b", "")])!.sum], [{ taken: "100", sum: "30", gap: "20" }, "-850", null, null, "0"])
 })

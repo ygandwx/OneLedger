@@ -12,11 +12,11 @@ import { leaseTitle } from "@/lib/business";
 import { todayLocal } from "@/lib/calendar";
 import { db } from "@/lib/db";
 import { listWindow } from "@/lib/list-window";
-import { formatMoney } from "@/lib/money";
+import { formatMoney, fromMinor, MoneyDecimal } from "@/lib/money";
 import { accountName, isWallet } from "@/lib/payment";
 import { bookedPayments, chargedFees, countedAs, firstDay, methodOf, receivingAccounts, suggestPayments, waitingPayments } from "@/lib/whmcs";
 import { ACTIONS } from "@/lib/whmcs-api";
-import { FEE_SOURCES, INTERVALS, invoiceState, left, OPEN_STATES, readLog, showAmount, sumAmounts, unexplained } from "@/lib/whmcs-terms";
+import { chargedFee, compareShare, FEE_SOURCES, INTERVALS, invoiceState, left, OPEN_STATES, readLog, showAmount, sumAmounts, unexplained } from "@/lib/whmcs-terms";
 import { FeeFields, PaymentReview, WhmcsButton, WhmcsForm } from "./forms";
 
 type Query = { view?: string; source?: string; gateway?: string; q?: string; page?: string; open?: string; edit?: string; log?: string; notice?: string; problem?: string };
@@ -113,10 +113,12 @@ export default async function Whmcs({ searchParams }: { searchParams: Promise<Qu
     const invoice = await db.whmcsInvoice.findUnique({ where: { id }, include: { site: { include: { entity: true } }, renewals: { include: { lease: { include: { customer: true, uses: { include: { resource: true } } } } } } } });
     if (!invoice) return <Drawer title="找不到这份账单" closeHref={at()}><p>它可能不在同步范围内了，请返回列表核对。</p></Drawer>;
     const [payments, client, customers] = await Promise.all([db.whmcsPayment.findMany({ where: { siteId: invoice.siteId, invoiceId: invoice.remoteId }, include: { expense: true }, orderBy: { date: "asc" } }), db.whmcsClient.findUnique({ where: { siteId_remoteId: { siteId: invoice.siteId, remoteId: invoice.clientId } }, include: { customer: true } }), db.customer.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true, company: true, archived: true } })]);
+    const total = new MoneyDecimal(invoice.total).plus(invoice.credit).toFixed(), net = new MoneyDecimal(total).minus(chargedFee(invoice.items, invoice.site.feeItem, total, total, invoice.currency)).toFixed();
+    const share = compareShare({ currency: invoice.currency, net, used: invoice.renewals.map(r => ({ leaseId: r.leaseId, name: "", amount: r.amount === null ? "0" : fromMinor(r.amount, r.currency ?? invoice.currency), currency: r.currency ?? invoice.currency })) }, []);
     const items: { text: string; amount: string }[] = invoice.items ? JSON.parse(invoice.items) : [], here = new URLSearchParams([...new URLSearchParams(back), ["open", id]]).toString();
     return <Drawer key={"open" + id} wide title={"账单 " + (invoice.number || "#" + invoice.remoteId)} description={client?.company || client?.name} closeHref={at()}>
       <section><Facts items={[["状态", <Badge key="state">{invoice.gone ? "WHMCS 已删除" : invoiceState(invoice, today)}</Badge>], ["应付金额", showAmount(invoice.total, invoice.currency)], ["已收", Number(invoice.received) ? showAmount(invoice.received, invoice.currency) : ""], ["已退", Number(invoice.refunded) ? showAmount(invoice.refunded, invoice.currency) : ""], ["用余额抵扣", Number(invoice.credit) ? showAmount(invoice.credit, invoice.currency) : ""],
-          ["归属主体", invoice.site.entity.name], ["已用来续费", invoice.renewals.length > 0 && <span key="renewals">{invoice.renewals.map(r => <span key={r.id} style={{ display: "block" }}><Link href={"/leases?open=" + r.leaseId}>{leaseTitle(r.lease)}</Link>，至 {r.expiresOn}</span>)}</span>], ["站点", invoice.site.name], ["账单日期", invoice.issuedOn], ["付款期限", invoice.dueOn], ["付款日期", invoice.paidOn], ["支付方式", names.get(invoice.siteId + " " + (paidBy.get(key(invoice, invoice.remoteId)) ?? invoice.gateway))]]}/>
+          ["归属主体", invoice.site.entity.name], ["已用来续费", invoice.renewals.length > 0 && <span key="renewals">{invoice.renewals.map(r => <span key={r.id} style={{ display: "block" }}><Link href={"/leases?open=" + r.leaseId}>{leaseTitle(r.lease)}</Link>，至 {r.expiresOn}{r.amount !== null && r.currency && `，${formatMoney(r.amount, r.currency)} ${r.currency}`}</span>)}{share && <small>已续合计 {showAmount(share.taken, invoice.currency)}，账单不含手续费 {showAmount(net, invoice.currency)}{Number(share.gap) > 0 && `，还有 ${showAmount(share.gap, invoice.currency)} 没有对应的租用`}</small>}</span>], ["站点", invoice.site.name], ["账单日期", invoice.issuedOn], ["付款期限", invoice.dueOn], ["付款日期", invoice.paidOn], ["支付方式", names.get(invoice.siteId + " " + (paidBy.get(key(invoice, invoice.remoteId)) ?? invoice.gateway))]]}/>
         {unexplained(invoice) && <p className="notice warning">WHMCS 已标为付清，但缺少 {showAmount(left(invoice), invoice.currency)} 的付款记录，这部分不会入账。请在 WHMCS 的账单里用「添加付款」补上，再同步一次。</p>}
         <p className="row-actions"><a href={`${invoice.site.url}/viewinvoice.php?id=${invoice.remoteId}`} target="_blank" rel="noreferrer">在 WHMCS 打开</a></p></section>
       <section><h3>明细</h3><DataTable headers={["内容", "金额"]} numeric={[1]} empty={invoice.itemStamp ? "没有明细。" : "明细会在下次同步时取回。"} rows={items.map(i => [<span key="text" style={{ whiteSpace: "pre-line" }}>{i.text}</span>, showAmount(i.amount, invoice.currency)])}/></section>
