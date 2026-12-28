@@ -3,7 +3,7 @@ import { refresh, revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 import { requireUser } from "@/lib/auth"
 import { db } from "@/lib/db"
-import { deliverMail, readMail, readMailForm, saveMail } from "@/lib/notify-channels"
+import { activeChannels, deliver, deliverMail, readMail, readMailForm, saveMail } from "@/lib/notify-channels"
 import { saveRateSettings } from "@/lib/rate-schedule"
 import { recentChats } from "@/lib/notify-send"
 import { defaultTemplate, renderSummary, sampleDay, sampleEvents, templateProblem, type Template } from "@/lib/notify-template"
@@ -127,6 +127,14 @@ export const checkNow = async () => backToNotify(async () => {
   await runDaily()
   const count = await sent() - before
   return count ? `已检查，发出 ${count} 条消息` : "已检查，没有需要发送的新提醒"
+})
+/** The sample message, worded as the reminders are, through one channel. */
+export const sendTest = async (form: FormData) => backToNotify(async () => {
+  const id = String(form.get("channel")), channel = (await activeChannels()).find(c => c.id === id)
+  if (!channel) throw Error("这种通知方式还没有启用，请先完成设置")
+  const { subject, text } = await testMessage()
+  await deliver(channel, subject, text)
+  return `测试消息已发到${id === "Telegram" ? " Telegram" : "邮箱"}，请查收`
 })
 export const sendReport = async (form: FormData) => backToNotify(async () => {
   const kind = String(form.get("kind"))

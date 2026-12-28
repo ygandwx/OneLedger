@@ -9,7 +9,7 @@ import { activeChannels } from "@/lib/notify-channels"
 import { reportPlan, writeReport } from "@/lib/notify-reports"
 import { clockAt, isReport, latestPeriod, OVERDUE, PARTS, readCheck, readReports, readRules, REPORTS, type ReportKind, TOPICS } from "@/lib/notify-settings"
 import { SUMMARY } from "@/lib/reminders"
-import { checkNow, saveNotifyReports, saveNotifyRules, sendReport } from "../actions"
+import { checkNow, saveNotifyReports, saveNotifyRules, sendReport, sendTest } from "../actions"
 import { showTime, zone } from "../channel-state"
 
 const HEADERS = ["事项", "提前几天", "逾期后", "Telegram", "邮件"], WEEK = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
@@ -20,11 +20,16 @@ export default async function NotifyPage({ searchParams }: { searchParams: Promi
   const { notice, failed, preview } = await searchParams, clock = clockAt(new Date())
   const [check, rules, reports, active, sent] = await Promise.all([readCheck(), readRules(), readReports(), activeChannels(),
     db.notification.findMany({ where: { channel: { not: "站内" } }, orderBy: [{ dueDate: "desc" }, { sentAt: "desc" }, { itemId: "desc" }], take: 200 })])
-  const on = (id: string) => active.some(c => c.id === id), shown = preview && isReport(preview) ? await reportPlan(preview) : null
+  const shown = preview && isReport(preview) ? await reportPlan(preview) : null
   const text = shown && await writeReport(shown.kind, shown.parts, latestPeriod(shown.kind, 1, "00:00", clock), clock.today)
   return <><PageHead title="通知设置" description="选择哪些事项发到 Telegram 和邮件、提前几天，以及定期发送的报告。站内通知始终保留全部提醒。"/>
     {notice && <p className={"notice" + (failed ? " error" : "")} role={failed ? "alert" : "status"}>{notice}</p>}
-    {(["Telegram", "邮件"] as const).map(id => !on(id) && <p key={id} className="notice">{id === "Telegram" ? <Link href="/settings/telegram">Telegram</Link> : <Link href="/settings/mail">邮件</Link>}还没有启用，下面勾选的{id}会在启用后生效。</p>)}
+
+    <section className="panel" id="channels"><h2>发送方式</h2><ul className="bots">{(["Telegram", "邮件"] as const).map(id => { const channel = active.find(c => c.id === id), page = id === "Telegram" ? "/settings/telegram" : "/settings/mail"; return <li key={id}>
+      <div className="bot"><strong>{id}</strong><span className={"badge" + (channel ? " good" : "")}>{channel ? "已启用" : "未启用"}</span>
+        <small>{!channel ? `下面勾选的${id}会在启用后生效` : channel.id === "Telegram" ? `由 ${channel.bot.name || "默认机器人"} 发送到 ${channel.bot.chat || "会话 " + channel.bot.chatId}` : "发送到 " + channel.config.to.join("、")}</small></div>
+      <div className="channel-foot">{channel && <form action={sendTest}><input type="hidden" name="channel" value={id}/><button className="secondary">发送测试消息</button></form>}<Link href={page} aria-label={(channel ? "修改" : "去设置") + id}>{channel ? "修改" : "去设置"}</Link></div></li> })}</ul>
+      <p className="muted">测试消息使用当前的通知模板和示例数据，不影响正式提醒。</p></section>
 
     <section className="panel flush" id="daily"><form action={saveNotifyRules}>
       <div className="panel-pad"><h2>每天的提醒</h2><p className="muted">每天检查一次，把当天要提醒的事项合成一条消息。当天没有事项时不发送。新加的事项如果错过了提前提醒的日子，会在下一次检查时补上。</p>
