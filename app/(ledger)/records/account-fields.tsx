@@ -1,12 +1,13 @@
 "use client";
 
+import { SiteOptions } from "@/components/site-options";
 import { NotesField } from "@/components/notes-field";
 import { useState } from "react";
 import { accountStatuses } from "@/lib/records";
 
 type Option = { id: string; label: string };
 export function AccountFields({ websites, entities, cards, initial }: {
-  websites: Option[]; entities: Option[]; cards: Option[];
+  websites: { id: string; name: string; category: string }[]; entities: Option[]; cards: Option[];
   initial: { websiteId: string; identifier: string; entityId: string; cardId: string; status: string; notes: string };
 }) {
   const [website, setWebsite] = useState(initial.websiteId || (websites.length ? "" : "new"));
@@ -14,7 +15,7 @@ export function AccountFields({ websites, entities, cards, initial }: {
     <section className="form-section"><h3>账号信息</h3><div className="grid">
       <label className="wide"><span className="required">所属网站</span><select name="websiteId" required value={website} onChange={e => setWebsite(e.target.value)}>
         <option value="" disabled>请选择</option>
-        {websites.map(w => <option key={w.id} value={w.id}>{w.label}</option>)}
+        <SiteOptions sites={websites}/>
         <option value="new">＋ 添加新网站</option>
       </select></label>
       {website === "new" && <>

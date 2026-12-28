@@ -36,7 +36,7 @@ export async function recordReferences(db: Prisma.TransactionClient, tab: Record
     }
     case "websites": {
       const { _count } = await db.website.findUniqueOrThrow({ where, select: { _count: true } });
-      return { 账号: _count.accounts, 收支: _count.expenses, 周期事项: _count.recurringItems, "WHMCS 站点": _count.whmcsSites };
+      return { 账号: _count.accounts, 收支: _count.expenses, 周期事项: _count.recurringItems, "WHMCS 站点": _count.whmcsSites, 注册代理的公司: _count.agentFor };
     }
     case "accounts": {
       const { _count } = await db.account.findUniqueOrThrow({ where, select: { _count: true } });

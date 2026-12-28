@@ -14,6 +14,7 @@ import { ENDED_STATUSES } from "@/lib/recurring-lifecycle"
 import { billTotals } from "@/lib/bill-terms"
 import { readDraft } from "@/lib/bill-plans"
 import { cycleName } from "@/lib/business-terms"
+import { SiteOptions } from "@/components/site-options"
 import { endedBefore } from "@/lib/terms"
 import { scheduleView } from "@/lib/term-view"
 import { ScheduleDrawer } from "./schedule-drawer"
@@ -73,7 +74,7 @@ export default async function RecurringPage({ searchParams }: { searchParams: Pr
         <label>调整后的金额<input name="laterAmount" inputMode="decimal" defaultValue={edit?.laterAmount != null && edit.currency ? fromMinor(edit.laterAmount, edit.currency) : ""}/></label>
       </div></section>
       <section className="form-section"><h3>扣款</h3><div className="grid">
-        <label>网站<select name="websiteId" defaultValue={edit?.websiteId || ""}><option value="">未指定</option>{options[1].map(e => <option key={e.id} value={e.id}>{e.name}</option>)}</select></label>
+        <label>网站<select name="websiteId" defaultValue={edit?.websiteId || ""}><option value="">未指定</option><SiteOptions sites={options[1]}/></select></label>
         <label>账号<select name="accountId" defaultValue={edit?.accountId || ""}><option value="">未指定</option>{options[2].map(e => <option key={e.id} value={e.id}>{e.website.name} · {e.identifier}</option>)}</select></label>
         <label className="wide">支付账户<select name="cardId" defaultValue={edit?.cardId || ""}><option value="">未指定</option>{options[3].map(e => <option key={e.id} value={e.id}>{accountName(e)}{e.last4 && " · 尾号 " + e.last4} · {e.currency}</option>)}</select></label>
         <label className="wide"><input type="checkbox" name="autoGenerate" defaultChecked={edit?.autoGenerate}/>到期时自动生成一笔待确认支出</label>

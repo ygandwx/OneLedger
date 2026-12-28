@@ -43,7 +43,7 @@ test("注册州只用于美国，且不算作历史资料", () => {
   assert.equal(readState("美国", "新墨西哥州"), "新墨西哥州")
   assert.equal(readState("英国", "新墨西哥州"), "")
   assert.throws(() => readState("美国", "不存在"), /列表/)
-  const blank = { entityId: "x", fullName: "A", jurisdiction: "美国", state: "科罗拉多州", registrationNumber: "", incorporationDate: null, registeredAddress: "", officeAddress: "", fiscalYearEnd: null, directors: "", shareholders: "", secretaryCompany: "", agentExpiresOn: null, ein: "", asn: "", arinOrg: "", arinInfo: "", notes: "" }
+  const blank = { entityId: "x", fullName: "A", jurisdiction: "美国", state: "科罗拉多州", registrationNumber: "", agentSiteId: null, agentFee: null, agentCurrency: "USD", incorporationDate: null, registeredAddress: "", officeAddress: "", fiscalYearEnd: null, directors: "", shareholders: "", secretaryCompany: "", agentExpiresOn: null, ein: "", asn: "", arinOrg: "", arinInfo: "", notes: "" }
   assert.ok(isBareProfile(blank, "A"))
 })
 

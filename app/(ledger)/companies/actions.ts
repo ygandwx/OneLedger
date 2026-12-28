@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 import { InvalidRecord } from "@/lib/invalid-record";
 import { readState } from "@/lib/jurisdictions";
 import { isLedgerDate } from "@/lib/expense-date";
+import { isCurrency, toMinor } from "@/lib/money";
 
 export async function saveProfile(_error: string, form: FormData): Promise<string> {
   await requireUser();
@@ -16,6 +17,11 @@ export async function saveProfile(_error: string, form: FormData): Promise<strin
   const incorporationDate = field("incorporationDate") || null;
   const fiscalYearEnd = field("fiscalYearEnd") || null;
   const agentExpiresOn = field("agentExpiresOn") || null;
+  const agentSiteId = field("agentSiteId") || null, agentCurrency = field("agentCurrency") || "USD";
+  if (!isCurrency(agentCurrency)) return "请选择注册代理费用的币种";
+  let agentFee: bigint | null = null;
+  try { if (field("agentFee")) agentFee = toMinor(field("agentFee").replaceAll(",", ""), agentCurrency); } catch (error) { return "注册代理费用：" + (error instanceof Error ? error.message : "金额无效"); }
+  if (agentFee !== null && agentFee < 0n) return "注册代理费用不能是负数";
   if (!fullName) return "请填写公司全称";
   if (incorporationDate && !isLedgerDate(incorporationDate)) return "请输入有效的成立日期";
   if (agentExpiresOn && !isLedgerDate(agentExpiresOn)) return "请输入有效的注册代理到期日";
@@ -32,7 +38,7 @@ export async function saveProfile(_error: string, form: FormData): Promise<strin
     directors: field("directors"),
     shareholders: field("shareholders"),
     secretaryCompany: field("secretaryCompany"),
-    agentExpiresOn, ein: field("ein"), asn: field("asn"), arinOrg: field("arinOrg"), arinInfo: field("arinInfo"),
+    agentSiteId, agentExpiresOn, agentFee, agentCurrency, ein: field("ein"), asn: field("asn"), arinOrg: field("arinOrg"), arinInfo: field("arinInfo"),
     notes: field("notes"),
   };
   let saved: boolean;

@@ -20,6 +20,7 @@ import { accountName } from "@/lib/payment";
 import { describeReferences, recordReferences } from "@/lib/record-references";
 import { balancesOf, drawsOnAccount, owes } from "@/lib/balances";
 import { editRecord, saveBalance, saveRecord } from "./actions";
+import { SITE_CATEGORIES, siteGroups, UNFILED } from "@/lib/site-categories";
 import { AccountFields } from "./account-fields";
 import { CardFields } from "./card-fields";
 import { CardHandling } from "./card-handling";
@@ -50,10 +51,10 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
   const handle = tab === "cards" ? param("handle") : "";
   const edit = param("edit") || handle, remove = param("remove"), owner = param("owner");
   const selected = remove || edit;
-  const showArchived = param("archived") === "1";
+  const showArchived = param("archived") === "1", category = tab === "websites" ? param("category") : "";
   const [entities, websites, accounts, cards, bindings, banks] = await Promise.all([
     db.entity.findMany({include:{profile:{select:{fullName:true,jurisdiction:true,state:true}},_count:{select:{cards:{where:{archived:false}},accounts:{where:{archived:false}}}}},orderBy:[{type:"asc"},{name:"asc"}]}),
-    db.website.findMany({orderBy:{name:"asc"}}),
+    db.website.findMany({include:{_count:{select:{accounts:{where:{archived:false}}}}},orderBy:{name:"asc"}}),
     db.account.findMany({include:{website:true,entity:true},orderBy:{identifier:"asc"}}),
     db.card.findMany({include:{entity:true,replacement:{include:{bank:true}},bank:true},orderBy:[{bank:{name:"asc"}},{name:"asc"}]}),
     db.binding.findMany({include:{account:{include:{website:true}},card:{include:{bank:true}}},orderBy:[{startDate:"desc"},{id:"desc"}]}),
@@ -83,12 +84,12 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
 
   /** Keeps the list as the reader left it, whichever record is opened over it. */
   const href = (target: RecordType, changes: Record<string,string> = {}) => "/records?" + new URLSearchParams({
-    tab:target, ...(owner && {owner}), ...(showArchived && {archived:"1"}), ...(focus && {bank:focus.id}), ...changes });
+    tab:target, ...(owner && {owner}), ...(showArchived && {archived:"1"}), ...(focus && {bank:focus.id}), ...(category && target === "websites" && {category}), ...changes });
   const listHref = href(tab);
   const accountLabel = (a:typeof accounts[number] | typeof bindings[number]["account"]) => a.website.name + " · " + a.identifier;
   const cardLabel = (c:{name:string;last4:string|null;bank?:{name:string}|null}) => accountName(c) + (c.last4 ? "（" + c.last4 + "）" : "");
   const entityOptions = entities.filter(x=>!x.archived || x.id === account?.entityId).map(x=>({id:x.id,label:x.name}));
-  const websiteOptions = websites.filter(x=>!x.archived || x.id === account?.websiteId).map(x=>({id:x.id,label:x.name}));
+  const websiteOptions = websites.filter(x=>!x.archived || x.id === account?.websiteId).map(({id,name,category})=>({id,name,category}));
   const currentCard = new Map(bindings.filter(b=>!b.endDate).map(b=>[b.accountId,b.card]));
   const boundCard = account && currentCard.get(account.id);
   const usable = (keep?: string) => cards.filter(x=>(!x.archived && x.status === "正常") || x.id === keep).map(x=>({id:x.id,label:cardLabel(x)+" · "+x.entity.name}));
@@ -155,13 +156,18 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
       accountLabel(x.account),cardLabel(x.card),x.startDate,x.endDate || <Badge key="now">使用中</Badge>,
       <span key="actions" className="row-actions">{editLink("bindings",x.id)}<Link className="danger-link" href={href("bindings",{remove:x.id})} scroll={false}>删除</Link></span>])}
       empty="还没有扣款绑定。在账号里选择默认扣款账户后，会自动出现在这里。"/></section>;
+  } else if (tab === "websites") {
+    const shown = siteGroups(websites.filter(visible)).filter(g=>!category || g.name === category).flatMap(g=>g.sites);
+    list = <section className="panel flush"><DataTable headers={["网站","分类","网址","账号","操作"]} rows={shown.map(w=>[
+      <strong key="name">{w.name}</strong>, w.category || <span key="category" className="muted">{UNFILED}</span>,
+      w.url ? <a key="url" href={w.url} target="_blank" rel="noreferrer">{w.url.replace(/^https?:\/\/(www\.)?/,"").replace(/\/$/,"")}</a> : "—", `${w._count.accounts} 个`,
+      <span key="actions" className="row-actions">{!w.archived && <Link href={href("accounts",{edit:"new",site:w.id})} scroll={false}>添加账号</Link>}{editLink("websites",w.id)}</span>])}
+      empty={showArchived ? "没有已归档的网站。" : category ? "这个分类下没有网站。" : "把常用的平台、供应商和机构记在这里，按分类查看，记账时可以直接选择。"}/></section>;
   } else {
     const shown = accounts.filter(x=>visible(x) && owned(x));
-    const groups: RowGroup[] = websites.filter(w=>(visible(w) && !owner) || shown.some(a=>a.websiteId===w.id))
-      .sort((a,b)=>Number(shown.some(x=>x.websiteId===b.id)) - Number(shown.some(x=>x.websiteId===a.id))).map(w=>({
-      id:w.id, title:<><strong>{w.name}</strong>{w.url && <> <a href={w.url} target="_blank" rel="noreferrer"><small style={{display:"inline"}}>{w.url.replace(/^https?:\/\//,"")}</small></a></>}</>,
+    const groups: RowGroup[] = websites.filter(w=>shown.some(a=>a.websiteId===w.id)).map(w=>({
+      id:w.id, title:<><strong>{w.name}</strong>{w.category && <> <small style={{display:"inline"}}>{w.category}</small></>}{w.url && <> <a href={w.url} target="_blank" rel="noreferrer"><small style={{display:"inline"}}>{w.url.replace(/^https?:\/\//,"")}</small></a></>}</>,
       aside:<span className="row-actions">{!w.archived && <Link href={href("accounts",{edit:"new",site:w.id})} scroll={false}>添加账号</Link>}<Link href={href("websites",{edit:w.id})} scroll={false}>编辑网站</Link></span>,
-      empty:"还没有账号",
       rows:shown.filter(a=>a.websiteId===w.id).map(a=>{
         const pays = currentCard.get(a.id);
         return {id:a.id,cells:[a.identifier,a.entity.name,
@@ -170,7 +176,7 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
       }),
     }));
     list = <section className="panel flush">{groups.length ? <GroupedTable headers={["登录账号","所属主体","默认扣款账户","状态","操作"]} groups={groups}/>
-      : <div className="empty"><h2>{showArchived ? "没有已归档的网站或账号" : "还没有网站账号"}</h2>{!showArchived && "把云服务、广告、电商等平台的登录账号记在这里，记账时会自动带出主体和扣款账户。"}</div>}</section>;
+      : <div className="empty"><h2>{showArchived ? "没有已归档的账号" : "还没有网站账号"}</h2>{!showArchived && "把云服务、广告、电商等平台的登录账号记在这里，记账时会自动带出主体和扣款账户。"}</div>}</section>;
   }
 
   const recordName = entity?.name || website?.name || bank?.name || (account && accountLabel(account)) || (card && cardLabel(card))
@@ -178,7 +184,7 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
   const references = remove && record ? describeReferences(await recordReferences(db,tab,record.id)) : "";
   const currentBindings = card ? bindings.filter(x=>x.cardId===card.id && !x.endDate) : [];
   const cardUnit = card && existingTermsCurrency(card);
-  const heading = sites ? { title:"网站与账号", description:"各平台的登录账号、归属和默认扣款账户。" }
+  const heading = sites ? { title:"网站与账号", description:"常用的平台、供应商和机构，以及登录账号、归属和默认扣款账户。" }
     : onBanks ? { title:"银行与账户", description:"每家银行的卡片和账户，以及微信、支付宝和虚拟货币钱包。" }
     : { title:"个人与公司", description:"收支归属的主体，也就是本人和各家公司。" };
   const alert = param("error") && <p className="notice" role="alert">{param("error")}</p>;
@@ -189,12 +195,13 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
         : onBanks ? <>{!focus && <Link className="btn secondary" href={href("cards",{edit:"new",kind:"other"})} scroll={false}>添加其他账户</Link>}<Link className="btn" href={href("banks",{edit:"new"})} scroll={false}>添加银行</Link></>
         : <Link className="btn" href={href(tab,{edit:"new"})} scroll={false}>添加{recordTypes[tab]}</Link>}
     </PageHead>
-    {sites && <Tabs label="网站与账号" links={[{href:"/records?tab=accounts",text:"账号列表",active:tab!=="bindings"},{href:"/records?tab=bindings",text:"扣款绑定历史",active:tab==="bindings"}]}/>}
+    {sites && <Tabs label="网站与账号" links={[{href:"/records?tab=websites",text:"网站",active:tab==="websites"},{href:"/records?tab=accounts",text:"账号列表",active:tab==="accounts"},{href:"/records?tab=bindings",text:"扣款绑定历史",active:tab==="bindings"}]}/>}
     {tab === "entities" && <Tabs label="个人与公司" links={[{href:"/records?tab=entities",text:"全部主体",active:true},{href:"/companies",text:"公司档案",active:false}]}/>}
     {param("notice") && <p className="notice" role="status">{param("notice")}</p>}
     {!selected && alert}
     {tab !== "bindings" && <div className="toolbar">
-      <div className="chips">{tab !== "entities" && [{id:"",name:"全部主体"},...entities.filter(x=>!x.archived && (!onBanks || x.id === owner || cards.some(c=>c.entityId===x.id) || banks.some(b=>b.entities.some(e=>e.id===x.id))))].map(x=>
+      <div className="chips">{tab === "websites" ? [{name:"",count:websites.filter(visible).length},...siteGroups(websites.filter(visible)).map(g=>({name:g.name,count:g.sites.length}))].map(g=>
+        <Link key={g.name} href={"/records?"+new URLSearchParams({tab,...(g.name && {category:g.name}),...(showArchived && {archived:"1"})})} aria-current={category===g.name}>{g.name || "全部分类"} {g.count}</Link>) : tab !== "entities" && [{id:"",name:"全部主体"},...entities.filter(x=>!x.archived && (!onBanks || x.id === owner || cards.some(c=>c.entityId===x.id) || banks.some(b=>b.entities.some(e=>e.id===x.id))))].map(x=>
         <Link key={x.id} href={"/records?"+new URLSearchParams({tab,...(x.id && {owner:x.id}),...(showArchived && {archived:"1"})})} aria-current={owner===x.id}>{x.name}</Link>)}</div>
       <Link href={"/records?"+new URLSearchParams({tab,...(owner && {owner}),...(!showArchived && {archived:"1"})})}>{showArchived ? "返回使用中" : "查看已归档"}</Link>
     </div>}
@@ -256,6 +263,8 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
             currencies:{currency:entity?.currency || "CNY",extras:entity ? accountCurrencies(entity).slice(1) : []},notes:entity?.notes ?? ""}}/>}
           {tab === "websites" && <div className="grid">
             <label className="wide"><span className="required">网站名称</span><input name="name" required defaultValue={website?.name} placeholder="例如 阿里云"/></label>
+            <label className="wide">分类<input name="category" list="site-categories" maxLength={40} defaultValue={website ? website.category : category === UNFILED ? "" : category} placeholder="选择或输入新分类"/>
+              <datalist id="site-categories">{[...new Set([...SITE_CATEGORIES,...websites.flatMap(w=>w.category || [])])].map(c=><option key={c} value={c}/>)}</datalist><small>没有合适的可以直接输入新名称，保存后就会出现在分类里。</small></label>
             <label className="wide">网址<input name="url" type="url" placeholder="https://" defaultValue={website?.url}/></label>
             <NotesField initial={website?.notes}/>
           </div>}

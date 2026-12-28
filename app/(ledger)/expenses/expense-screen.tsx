@@ -29,7 +29,7 @@ export async function ExpenseScreen({ id, copy, preview = "", kind: requested, t
   const keep = (...existing: (string | null | undefined)[]) => ({ OR: [{ archived: false }, ...(id ? existing.flatMap(e => e ? [{ id: e }] : []) : [])] });
   const [entities, websites, cards, accounts, categories, recurring, history] = await Promise.all([
     db.entity.findMany({ where: { OR: [{ archived: false }, { id: { in: id && source ? [source.ownerId, source.payerId] : [] } }] }, orderBy: { name: "asc" }, select: { id: true, name: true, currency: true, extraCurrencies: true } }),
-    db.website.findMany({ where: keep(source?.websiteId), orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    db.website.findMany({ where: keep(source?.websiteId), orderBy: { name: "asc" }, select: { id: true, name: true, category: true } }),
     db.card.findMany({ where: keep(source?.cardId, source?.walletId), orderBy: [{ bank: { name: "asc" } }, { name: "asc" }], select: { id: true, name: true, entityId: true, currency: true, extraCurrencies: true, type: true, status: true, last4: true, bank: { select: { name: true } } } }),
     db.account.findMany({ where: keep(source?.accountId), orderBy: { identifier: "asc" }, include: { website: true, entity: true,
       bindings: { where: { endDate: null, startDate: { lte: today }, card: { archived: false } }, orderBy: { startDate: "desc" }, take: 1 } } }),

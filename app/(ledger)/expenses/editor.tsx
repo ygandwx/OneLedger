@@ -1,5 +1,6 @@
 "use client";
 
+import { SiteOptions } from "@/components/site-options";
 import { NotesField } from "@/components/notes-field";
 import { useActionState, useState } from "react";
 import Link from "next/link";
@@ -96,7 +97,7 @@ export function ExpenseEditor({ kind, id, initial, options, generated, preserveC
     <section className="panel"><h2>{income ? "来源与收款" : "用途与付款"}</h2>
       <div className="grid">
         <label>网站账号<select name="accountId" value={draft.accountId} onChange={e => selectAccount(e.target.value)}><option value="">无账号</option>{items(options.accounts)}</select><small>{income ? "选择后自动填入网站和归属主体。" : "选择后自动填入网站、主体和扣款账户。"}</small></label>
-        <label>{income ? "来源网站" : "网站"}<select name="websiteId" required={!income && !generated && !draft.counterparty.trim()} value={draft.websiteId} onChange={e => set({ websiteId: e.target.value, accountId: "" })}><option value="">未指定</option>{items(options.websites)}</select></label>
+        <label>{income ? "来源网站" : "网站"}<select name="websiteId" required={!income && !generated && !draft.counterparty.trim()} value={draft.websiteId} onChange={e => set({ websiteId: e.target.value, accountId: "" })}><option value="">未指定</option><SiteOptions sites={options.websites}/></select></label>
         <label>{income ? "付款方" : "收款方"}<input name="counterparty" maxLength={200} placeholder={income ? "客户或平台名称" : "例如 餐厅、房东或供应商"} value={draft.counterparty} onChange={e => set({ counterparty: e.target.value })} />{!income && <small>没有对应网站时填写这里。</small>}</label>
         <label>{required("归属主体")}<select name="ownerId" required value={draft.ownerId} onChange={e => setContext({ ownerId: e.target.value })}><option value="">请选择</option>{items(options.entities)}</select><small>{income ? "这笔收入属于谁。" : "这笔支出算在谁的账上。"}</small></label>
       </div>

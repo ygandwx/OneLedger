@@ -74,6 +74,11 @@ model CompanyProfile {
   shareholders       String  @default("")
   secretaryCompany   String  @default("")
   agentExpiresOn     String?
+  /// The registered agent that is paid, which may act under another name in the register.
+  agentSiteId        String?
+  agentSite          Website? @relation(fields: [agentSiteId], references: [id], onDelete: SetNull)
+  agentFee           BigInt?
+  agentCurrency      String  @default("USD")
   ein                String  @default("")
   asn                String  @default("")
   arinOrg            String  @default("")
@@ -175,12 +180,14 @@ model Website {
   id             String          @id @default(cuid())
   name           String
   url            String          @default("")
+  category       String          @default("")
   notes          String          @default("")
   archived       Boolean         @default(false)
   accounts       Account[]
   expenses       Expense[]
   recurringItems RecurringItem[]
   whmcsSites     WhmcsSite[]
+  agentFor       CompanyProfile[]
 }
 
 model Account {

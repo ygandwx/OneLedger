@@ -1,3 +1,4 @@
+import { siteGroups } from "../lib/site-categories"
 import assert from "node:assert/strict";
 import test from "node:test";
 import { contractStatus, sortCustomers } from "../lib/business-terms";
@@ -45,3 +46,11 @@ test("合同状态", () => {
   const s = (x: object) => contractStatus({ status: "有效", expiresOn: null, body: "", signedOn: null, ...x }, "2026-12-27");
   assert.deepEqual([s({}), s({ body: "正文" }), s({ expiresOn: "2026-12-26" }), s({ expiresOn: "2027-01-26" }), s({ expiresOn: "2027-01-27" }), s({ status: "已终止" })], ["有效", "待签字", "已过期", "即将到期", "有效", "已终止"]);
 });
+
+test("网站按分类排列，没有分类的放在最后，指定的分类可以排在最前", () => {
+  const sites = [{ id: "1", category: "" }, { id: "2", category: "注册代理机构" }, { id: "3", category: "AI网站" }, { id: "4", category: "注册代理机构" }]
+  const names = (first?: string) => siteGroups(sites, first).map(g => [g.name, g.sites.map(s => s.id).join()])
+  assert.deepEqual(names("注册代理机构"), [["注册代理机构", "2,4"], ["AI网站", "3"], ["未分类", "1"]])
+  assert.equal(names().at(-1)![0], "未分类")
+  assert.deepEqual(siteGroups([]), [])
+})

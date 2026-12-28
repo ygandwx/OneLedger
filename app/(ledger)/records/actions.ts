@@ -119,7 +119,7 @@ async function save(tx: Tx, tab: RecordType, id: string, data: FormData) {
   }
   if (tab === "websites") {
     const url = webAddress(val("url"));
-    const row = {name:required(name, "网站名称"), url, notes};
+    const row = {name:required(name, "网站名称"), url, category:val("category").slice(0,40), notes};
     return id ? tx.website.update({where:{id},data:row}) : tx.website.create({data:row});
   }
   if (tab === "banks") {
