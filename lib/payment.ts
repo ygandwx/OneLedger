@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { PETTY_TYPE } from "./records";
 
 /** Tools that hold their own balance and can also charge a linked card. */
 export const WALLET_TYPES = ["微信", "支付宝", "PayPal"];
@@ -6,7 +7,7 @@ export const isWallet = (type?: string | null) => Boolean(type && WALLET_TYPES.i
 
 /** Exchange accounts and self-custody wallets hold coins and cannot be bound to a payment app. */
 export const isCoinAccount = (type?: string | null) => type === "交易所账户" || type === "链上钱包";
-export const canFundWallet = (type?: string | null) => Boolean(type) && !isWallet(type) && !isCoinAccount(type);
+export const canFundWallet = (type?: string | null) => Boolean(type) && !isWallet(type) && !isCoinAccount(type) && type !== PETTY_TYPE;
 
 export const FUNDING_FILTERS = { balance: "钱包余额", card: "钱包绑定卡", unspecified: "钱包（未区分）" } as const;
 

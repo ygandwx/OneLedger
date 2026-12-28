@@ -49,7 +49,7 @@ test("迁移保留已有支出，筛选、引用和报表按实际扣款账户�
     for (const name of migrations.slice(added)) await migrate(name)
     // Prisma caches the column list per statement, so the second read has its own text.
     const after = await db.$queryRawUnsafe<object[]>(`SELECT * /* migrated */ FROM "Expense" ORDER BY "id"`)
-    assert.deepEqual(after.map(row => ({ ...row })), before.map(row => ({ ...row, walletId: null, kind: "支出", counterparty: "" })))
+    assert.deepEqual(after.map(row => ({ ...row })), before.map(row => ({ ...row, walletId: null, kind: "支出", counterparty: "", claimedOn: null, claimTransferId: null, claimNote: "" })))
 
     await db.website.create({ data: { id: "site", name: "站点" } })
     await db.account.create({ data: { id: "acc", websiteId: "site", entityId: "me", identifier: "a" } })

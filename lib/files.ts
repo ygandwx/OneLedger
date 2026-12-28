@@ -98,8 +98,9 @@ async function storeAhead(form: FormData, file: File, term: string) {
   return keepOriginal(file, stored => db.$transaction(async tx => {
     const saved = await tx.storedFile.create({ data: { ...metadata, ...stored, ...await fileOwner(tx, target), term: targetText(target) } });
     const paid = await tx.termPayment.findFirst({ where: { ...target, ...inLedger }, orderBy: { createdAt: "asc" } });
-    if (paid) await filesToEntry(tx, target, paid.expenseId);
-    return paid ? { ...saved, expenseId: paid.expenseId } : saved;
+    const expenseId = paid?.expenseId ?? ("recurringId" in target ? (await tx.expense.findFirst({ where: { recurringId: target.recurringId, occurrenceDate: target.due, ...inLedger.expense } }))?.id : undefined);
+    if (expenseId) await filesToEntry(tx, target, expenseId);
+    return expenseId ? { ...saved, expenseId } : saved;
   }));
 }
 /** Starts the next period of a document. A new file is optional, since many contracts renew by themselves. */

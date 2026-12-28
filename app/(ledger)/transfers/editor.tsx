@@ -5,10 +5,11 @@ import { useActionState, useState } from "react";
 import Link from "next/link";
 import { CurrencyOptions } from "@/components/currency-options";
 import { accountCurrencies, accountCurrency } from "@/lib/account-currencies";
-import { TRANSFER_PURPOSES, TRANSFER_TYPES, type TransferDraft } from "@/lib/transfer";
+import { PETTY_TYPE } from "@/lib/records";
+import { FUND_KINDS, TRANSFER_PURPOSES, TRANSFER_TYPES, type TransferDraft } from "@/lib/transfer";
 import { removeTransfer, saveTransfer } from "./actions";
 
-type Account = { id: string; name: string; currency: string; extraCurrencies: string; entityId: string };
+type Account = { id: string; type: string; name: string; currency: string; extraCurrencies: string; entityId: string };
 
 export function TransferEditor({ id, initial, accounts }: { id: string | null; initial: TransferDraft; accounts: Account[] }) {
   const [draft, setDraft] = useState(initial);
@@ -42,6 +43,7 @@ export function TransferEditor({ id, initial, accounts }: { id: string | null; i
         : <label>到账金额（{draft.toCurrency}）<input name="toAmount" inputMode="decimal" required value={draft.toAmount} onChange={e => set({ toAmount: e.target.value })} /></label>}
       <label>手续费（{draft.fromCurrency}）<input name="fee" inputMode="decimal" value={draft.fee} onChange={e => set({ fee: e.target.value })} /></label>
       {from && to && from.entityId !== to.entityId && <label>往来用途<select name="purpose" value={draft.purpose} onChange={e => set({ purpose: e.target.value })}><option value="">待归类</option>{TRANSFER_PURPOSES.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select><small>两个账户属于不同主体，用于计算谁欠谁。</small></label>}
+      {[from, to].some(a => a?.type === PETTY_TYPE) && <label>备用金事项<select name="fundKind" value={draft.fundKind || FUND_KINDS[0][0]} onChange={e => set({ fundKind: e.target.value })}>{FUND_KINDS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select><small>用于「备用金与借款」页面。</small></label>}
       <label>流水号或链上哈希<input name="reference" value={draft.reference} onChange={e => set({ reference: e.target.value })} /></label>
       <NotesField initial={draft.notes} onChange={notes => set({ notes })} />
     </div>

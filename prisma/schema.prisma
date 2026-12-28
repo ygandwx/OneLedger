@@ -266,6 +266,11 @@ model Expense {
   occurrenceDate   String?
   invoiceStatus    String         @default("未取得")
   settled          Boolean        @default(false)
+  /// For spending from an account of type 备用金: the day it was accepted, the transfer that paid it back, or why it was sent back.
+  claimedOn        String?
+  claimTransferId  String?
+  claimTransfer    Transfer?      @relation(fields: [claimTransferId], references: [id], onDelete: SetNull)
+  claimNote        String         @default("")
   rateOverride     String?
   notes            String         @default("")
   deleted          Boolean        @default(false)
@@ -278,6 +283,7 @@ model Expense {
 
   @@unique([recurringId, occurrenceDate])
   @@index([date, deleted, status])
+  @@index([claimTransferId])
 }
 
 // Money moved between two accounts in the ledger. Only the fee is spending.
@@ -296,6 +302,9 @@ model Transfer {
   fee          BigInt   @default(0)
   reference    String   @default("")
   purpose      String   @default("")
+  /// 备用金, 借款 or 报销款 when one side is an account of type 备用金.
+  fundKind     String   @default("")
+  claims       Expense[]
   notes        String   @default("")
   deleted      Boolean  @default(false)
   createdAt    DateTime @default(now())

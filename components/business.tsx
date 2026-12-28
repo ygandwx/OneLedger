@@ -3,7 +3,7 @@ import { submitBusiness } from "@/app/(ledger)/business-actions";
 import { ActionForm } from "./action-form";
 import { DeleteRecord } from "./delete-record";
 
-type Kind = "customer" | "resource" | "lease" | "contract" | "domain" | "abuse" | "compliance" | "bill" | "plan" | "template" | "loan" | "term" | "fee";
+type Kind = "customer" | "resource" | "lease" | "contract" | "domain" | "abuse" | "compliance" | "bill" | "plan" | "template" | "loan" | "term" | "fee" | "fund";
 
 /** A form about one business record. `op` says what to do with it. */
 export function BusinessForm({ kind, op, id = "", submitLabel, cancelHref, inline, children }: {

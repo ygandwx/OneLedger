@@ -8,6 +8,8 @@ import { listWindow } from "@/lib/list-window";
 import { isLedgerDate } from "@/lib/expense-date";
 import { formatMoney } from "@/lib/money";
 import { ENTRY_KINDS, ENTRY_STATUSES, entryNet, type Option } from "@/lib/expense-form";
+import { claimState } from "@/lib/petty-cash";
+import { PETTY_TYPE } from "@/lib/records";
 import { accountName, describePayment, FUNDING_FILTERS, fundingFilter, isWallet, walletFilter } from "@/lib/payment";
 import { DataTable } from "@/components/data-table";
 import { PageFoot } from "@/components/paging";
@@ -86,7 +88,7 @@ export default async function Expenses({ searchParams }: { searchParams: Promise
         <span key="date" style={{ whiteSpace: "nowrap" }}>{e.date}</span>,
         <span key="site">{e.website?.name || e.counterparty || noteTitle(e.notes) || "—"}<small>{[e.account?.identifier, e.website && e.counterparty !== e.website.name && e.counterparty].filter(Boolean).join(" · ")}</small></span>,
         <span key="entity">{e.owner.name}{e.payerId !== e.ownerId && <small>{e.payer.name}{income ? "代收" : "垫付"}</small>}</span>,
-        <span key="payment">{payment.tool}{!income && payment.source && <small>{payment.source}</small>}</span>, <span key="category" style={{ whiteSpace: "nowrap" }}>{e.category.name}</span>, <Badge key="status">{e.status}</Badge>,
+        <span key="payment">{payment.tool}{!income && payment.source && <small>{payment.source}</small>}</span>, <span key="category" style={{ whiteSpace: "nowrap" }}>{e.category.name}</span>, <span key="status"><Badge>{e.status}</Badge>{e.card?.type === PETTY_TYPE && !income && !e.refundOfId && e.status !== "待确认" && <small>{claimState(e)}</small>}</span>,
         <span key="amount"><strong className={income === entryNet(e) >= 0n ? "amount-in" : undefined}>{income === entryNet(e) >= 0n ? "+" : "−"}{formatMoney(entryNet(e), e.bookedCurrency).replace(/^-/, "")} {e.bookedCurrency}</strong>
           {(e.originalCurrency !== e.bookedCurrency || e.originalAmount !== e.bookedAmount) && <small>原币 {formatMoney(e.originalAmount, e.originalCurrency)} {e.originalCurrency}</small>}
           {e.fee !== 0n && <small>{income ? "已扣手续费" : "含手续费"} {formatMoney(e.fee, e.bookedCurrency)}</small>}</span>,

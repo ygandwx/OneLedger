@@ -9,11 +9,14 @@ export const recordTypes = {
 
 export type RecordType = keyof typeof recordTypes;
 export { CURRENCIES as currencies } from "@/lib/money";
+/** Money of a company in the hands of a person, kept as an account of its own. */
+export const PETTY_TYPE = "备用金";
 export const cardGroups = [
   { name: "银行卡", types: ["信用卡", "借记卡", "虚拟卡"], example: "例如 招行信用卡" },
   { name: "银行账户", types: ["银行账户"], example: "例如 公司基本户" },
   { name: "移动支付", types: ["微信", "支付宝", "PayPal"], example: "例如 我的微信" },
   { name: "虚拟货币", types: ["交易所账户", "链上钱包"], example: "例如 冷钱包" },
+  { name: "备用金与借款", types: [PETTY_TYPE], example: "例如 备用金 · 张三" },
   { name: "其他", types: ["其他"], example: "例如 现金" },
 ];
 /** These are kept under a bank; the other groups stand on their own. */

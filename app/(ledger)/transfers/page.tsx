@@ -33,9 +33,9 @@ export default async function Transfers({ searchParams }: { searchParams: Promis
   const transfers = await db.transfer.findMany({ where, orderBy: [{ date: "desc" }, { createdAt: "desc" }, { id: "desc" }], skip, take,
     include: { fromCard: { include: { entity: true, bank: true } }, toCard: { include: { entity: true, bank: true } } } });
   const label = (c: typeof cards[number]) => [accountName(c), c.last4 && "尾号 " + c.last4, currencyNote(c), c.network, c.entity.name].filter(Boolean).join(" · ");
-  const accounts = cards.filter(c => !c.archived || c.id === edit?.fromCardId || c.id === edit?.toCardId).map(c => ({ id: c.id, name: label(c), currency: c.currency, extraCurrencies: c.extraCurrencies, entityId: c.entityId }));
+  const accounts = cards.filter(c => !c.archived || c.id === edit?.fromCardId || c.id === edit?.toCardId).map(c => ({ id: c.id, type: c.type, name: label(c), currency: c.currency, extraCurrencies: c.extraCurrencies, entityId: c.entityId }));
   const initial: TransferDraft = edit ? { ...edit, fromAmount: fromMinor(edit.fromAmount, edit.fromCurrency), toAmount: fromMinor(edit.toAmount, edit.toCurrency), fee: fromMinor(edit.fee, edit.fromCurrency) }
-    : { date: ledgerToday(), type: "", fromCardId: "", toCardId: "", fromAmount: "", fromCurrency: "CNY", toAmount: "", toCurrency: "CNY", fee: "0", reference: "", purpose: "", notes: "" };
+    : { date: ledgerToday(), type: "", fromCardId: "", toCardId: "", fromAmount: "", fromCurrency: "CNY", toAmount: "", toCurrency: "CNY", fee: "0", reference: "", purpose: "", fundKind: "", notes: "" };
   const listHref = "/transfers";
   return <><PageHead title="转账记录" description="自己账户之间的往来。本金不计入收支，手续费计入支出。"><Link className="btn" href="/transfers?new=1" scroll={false}>记转账</Link></PageHead>
     {field("notice") && <p className="notice" role="status">{field("notice")}</p>}
@@ -50,7 +50,7 @@ export default async function Transfers({ searchParams }: { searchParams: Promis
       </div>{Boolean(start || end || card || type) && <div className="actions" style={{ marginTop: 14 }}><Link className="btn secondary" href="/transfers">清空条件</Link></div>}</FilterForm>
     <section className="panel flush"><h2>全部转账 <small>{count} 笔</small></h2>
       <DataTable whole headers={["日期", "类型", "转出", "转入", "手续费", "流水号与备注", "操作"]} numeric={[4]} rows={transfers.map(t => [
-        t.date, <span key="type">{t.type}{t.fromCard.entityId !== t.toCard.entityId && <small>{t.purpose || "用途待归类"}</small>}</span>,
+        t.date, <span key="type">{t.type}{t.fromCard.entityId !== t.toCard.entityId && <small>{t.purpose || "用途待归类"}</small>}{t.fundKind && <small>{t.fundKind}</small>}</span>,
         <span key="from">{formatMoney(t.fromAmount, t.fromCurrency)} {t.fromCurrency}<small>{accountName(t.fromCard)} · {t.fromCard.entity.name}</small></span>,
         <span key="to">{formatMoney(t.toAmount, t.toCurrency)} {t.toCurrency}<small>{accountName(t.toCard)} · {t.toCard.entity.name}</small></span>,
         t.fee ? formatMoney(t.fee, t.fromCurrency) + " " + t.fromCurrency : "—",

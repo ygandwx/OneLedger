@@ -223,5 +223,10 @@ test("没有收支记录的期次和费用可以先上传附件，关联后跟�
   // A charge written by the program takes them too.
   await db.recurringItem.update({ where: { id: "w" }, data: { nextDue: "2026-04-01", autoGenerate: true } })
   const { runDaily } = await import("../lib/reminders"); await runDaily("2026-04-02")
-  assert.equal((await at(april))[0], (await db.expense.findFirstOrThrow({ where: { recurringId: "w", occurrenceDate: "2026-04-01" } })).id)
+  const made = (await db.expense.findFirstOrThrow({ where: { recurringId: "w", occurrenceDate: "2026-04-01" } })).id
+  assert.equal((await at(april))[0], made)
+  // One uploaded for that period later goes there at once, and all come back when the charge is removed.
+  const after = await upload("item.w.2026-04-01", "补传"); assert.equal((await at(after))[0], made)
+  await db.expense.update({ where: { id: made }, data: { deleted: true } }); await db.$transaction(tx => lib.releaseEntries(tx, [made], TODAY))
+  assert.deepEqual([await at(april), await at(after)], [[null, "w", null], [null, "w", null]])
 })

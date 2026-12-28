@@ -14,12 +14,13 @@ import { reviewFilings } from "@/lib/compliance";
 import { checkDomain, closeDomain, saveDomain } from "@/lib/domains";
 import { saveLoan, settleAdvances, sortTransfer } from "@/lib/intercompany";
 import { InvalidRecord } from "@/lib/invalid-record";
+import { markClaims, saveFund, savePerson } from "@/lib/petty-cash";
 import { checkNetwork, saveAbuse } from "@/lib/network-check";
 import { isBack } from "@/lib/back";
 import { forgetTerm } from "@/lib/term-files";
 import { deleteFee, linkPayment, readTarget, saveFee, undoFinish, unlinkPayment } from "@/lib/terms";
 
-const pages = { customer: "/customers", resource: "/resources", lease: "/leases", contract: "/contracts", domain: "/domains", abuse: "/resources", compliance: "/compliance", bill: "/bills", plan: "/bills", template: "/contracts/templates", loan: "/intercompany", term: "/recurring", fee: "/contracts" } as const;
+const pages = { customer: "/customers", resource: "/resources", lease: "/leases", contract: "/contracts", domain: "/domains", abuse: "/resources", compliance: "/compliance", bill: "/bills", plan: "/bills", template: "/contracts/templates", loan: "/intercompany", term: "/recurring", fee: "/contracts", fund: "/petty-cash" } as const;
 type Kind = keyof typeof pages;
 
 /** Every form of the business pages. Returns the problem to show beside the form, or goes back to the list with the record open. */
@@ -69,6 +70,11 @@ export async function submitBusiness(_previous: string, form: FormData): Promise
         else if (op === "sort") { await sortTransfer(tx, id, value("purpose")); notice = "已归类"; }
         else if (op === "delete") { await tx.entityLoan.delete({ where: { id } }); notice = "已删除这条往来记录"; }
         else throw new InvalidRecord("无效操作");
+      } else if (kind === "fund") {
+        open = "";
+        if (op === "person") { open = (await savePerson(tx, form)).id; notice = "已添加，可以登记领用或借款"; }
+        else if (op === "move") { open = (await saveFund(tx, form, today)).id; notice = "已登记，转账记录里也会显示这一笔"; }
+        else { const count = await markClaims(tx, op, form.getAll("ids").map(String), { on: value("on"), transferId: value("transferId"), note: value("note").slice(0, 200) }, today); notice = `已将 ${count} 笔${op === "accept" ? "标为已报销" : op === "reject" ? "退回，不再计入支出" : "恢复为待报销"}`; }
       } else if (kind === "template") {
         if (op === "save") { await saveTemplate(tx, id, form); notice = "模板已保存"; }
         else if (op === "delete") notice = "已删除「" + (await tx.contractTemplate.delete({ where: { id } })).name + "」";
