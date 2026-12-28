@@ -5,10 +5,10 @@ import { useActionState, useState } from "react";
 import Link from "next/link";
 import { CurrencyOptions } from "@/components/currency-options";
 import { accountCurrencies, accountCurrency } from "@/lib/account-currencies";
-import { TRANSFER_TYPES, type TransferDraft } from "@/lib/transfer";
+import { TRANSFER_PURPOSES, TRANSFER_TYPES, type TransferDraft } from "@/lib/transfer";
 import { removeTransfer, saveTransfer } from "./actions";
 
-type Account = { id: string; name: string; currency: string; extraCurrencies: string };
+type Account = { id: string; name: string; currency: string; extraCurrencies: string; entityId: string };
 
 export function TransferEditor({ id, initial, accounts }: { id: string | null; initial: TransferDraft; accounts: Account[] }) {
   const [draft, setDraft] = useState(initial);
@@ -41,6 +41,7 @@ export function TransferEditor({ id, initial, accounts }: { id: string | null; i
       {sameCurrency ? <p className="muted wide">同币种转账的到账金额与转出金额相同，差额请填入手续费。</p>
         : <label>到账金额（{draft.toCurrency}）<input name="toAmount" inputMode="decimal" required value={draft.toAmount} onChange={e => set({ toAmount: e.target.value })} /></label>}
       <label>手续费（{draft.fromCurrency}）<input name="fee" inputMode="decimal" value={draft.fee} onChange={e => set({ fee: e.target.value })} /></label>
+      {from && to && from.entityId !== to.entityId && <label>往来用途<select name="purpose" value={draft.purpose} onChange={e => set({ purpose: e.target.value })}><option value="">待归类</option>{TRANSFER_PURPOSES.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select><small>两个账户属于不同主体，用于计算谁欠谁。</small></label>}
       <label>流水号或链上哈希<input name="reference" value={draft.reference} onChange={e => set({ reference: e.target.value })} /></label>
       <NotesField initial={draft.notes} onChange={notes => set({ notes })} />
     </div>

@@ -3,9 +3,12 @@ import { isCurrency, toMinor } from "./money";
 
 export const TRANSFER_TYPES = ["充值", "提现", "信用卡还款", "买卖虚拟货币", "换汇", "主体间往来", "其他"] as const;
 
+/** Why money moved between two subjects. Only lending and repaying changes what they owe each other. */
+export const TRANSFER_PURPOSES = [["借还款", "借款或还款（计入往来）"], ["结清垫付", "结清垫付或代收"], ["不计往来", "其他，例如投资款或分红"]] as const;
+
 export type TransferDraft = {
   date: string; type: string; fromCardId: string; toCardId: string; fromAmount: string; fromCurrency: string;
-  toAmount: string; toCurrency: string; fee: string; reference: string; notes: string;
+  toAmount: string; toCurrency: string; fee: string; reference: string; purpose: string; notes: string;
 };
 
 /** The fee is charged in the outgoing currency on top of fromAmount. */

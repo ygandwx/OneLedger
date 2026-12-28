@@ -325,3 +325,21 @@ dl.facts dd { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* One item of a bill */
 .bill-line { display: grid; grid-template-columns: minmax(0, 1fr) 90px 130px auto; gap: 10px; align-items: end; margin-bottom: 10px; }
 @media (max-width: 640px) { .bill-line { grid-template-columns: 1fr 1fr auto; } .bill-line > label:first-child { grid-column: 1 / -1; } }
+
+/* Statement rows waiting to be confirmed */
+.panel > div > .form-foot { background: var(--paper); }
+.import-rows { list-style: none; margin: 0; padding: 0; }
+.import-rows li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 14px; align-items: start; padding: 12px 0; border-top: 1px solid var(--line); }
+.import-rows .off .what, .import-rows .off .sum { opacity: .55; }
+.import-rows .pick { padding: 2px 4px 8px 0; }
+.import-rows .pick input { width: 18px; height: 18px; }
+.import-rows .what { min-width: 0; overflow-wrap: anywhere; }
+.import-rows .what small { display: block; color: var(--muted); }
+.import-rows .what .badge { margin-top: 4px; white-space: normal; }
+.import-rows .sum { white-space: nowrap; }
+.import-rows .fill { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
+.import-rows .fill select { width: 180px; max-width: 100%; }
+.raw-table { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; }
+.raw-table table { border-collapse: collapse; font-size: 12px; }
+.raw-table th, .raw-table td { padding: 5px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; text-align: left; }
+.hints { padding-left: 18px; display: grid; gap: 4px; }

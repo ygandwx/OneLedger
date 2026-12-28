@@ -5,10 +5,10 @@ import { revalidatePath } from "next/cache";
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
-import { readTransfer } from "@/lib/transfer";
+import { readTransfer, TRANSFER_PURPOSES } from "@/lib/transfer";
 
 function transferChanged() {
-  for (const path of ["/transfers", "/reports", "/"]) revalidatePath(path);
+  for (const path of ["/transfers", "/intercompany", "/reports", "/"]) revalidatePath(path);
 }
 
 export async function saveTransfer(id: string | null, _: string, form: FormData) {
@@ -24,8 +24,10 @@ export async function saveTransfer(id: string | null, _: string, form: FormData)
         const card = cards.find(c => c.id === cardId);
         if (!card || (card.archived && !kept.includes(cardId))) throw new Error("请选择可用的账户");
       }
-      if (id) await tx.transfer.update({ where: { id }, data });
-      else await tx.transfer.create({ data });
+      const between = cards.some(c => c.entityId !== cards[0].entityId), wanted = String(form.get("purpose") ?? "");
+      const saved = { ...data, purpose: between && TRANSFER_PURPOSES.some(([key]) => key === wanted) ? wanted : "" };
+      if (id) await tx.transfer.update({ where: { id }, data: saved });
+      else await tx.transfer.create({ data: saved });
     });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError || error instanceof Prisma.PrismaClientValidationError) return "记录已变化或引用的数据无效，请刷新后重试";

@@ -1,0 +1,150 @@
+import { after, before, test } from "node:test"
+import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { deflateRawSync } from "node:zlib"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type { PrismaClient } from "@prisma/client"
+import { dateOrderOf, detectColumns, readAmount, readDay, readStatement } from "../lib/statement"
+import { decodeText, readCsv, readTable } from "../lib/table-file"
+import { balances, type Movement } from "../lib/intercompany"
+
+const root = mkdtempSync(join(tmpdir(), "oneledger-imports-"))
+process.env.DATA_DIR = root
+process.env.DATABASE_URL = "file:" + join(root, "ledger.db")
+process.env.TZ = "Asia/Shanghai"
+let db: PrismaClient
+let lib: typeof import("../lib/imports") & typeof import("../lib/intercompany")
+function form(values: Record<string, string>) { const data = new FormData(); for (const [key, value] of Object.entries(values)) data.set(key, value); return data }
+
+before(async () => {
+  writeFileSync(join(root, "ledger.db"), "")
+  execFileSync("npx", ["prisma", "migrate", "deploy"], { env: process.env, stdio: "pipe" })
+  ;({ db } = await import("../lib/db"))
+  lib = { ...await import("../lib/imports"), ...await import("../lib/intercompany") }
+  await db.entity.createMany({ data: [{ id: "me", type: "个人", name: "本人" }, { id: "co", type: "公司", name: "甲" }, { id: "old", type: "公司", name: "旧", archived: true }] })
+  await db.bank.createMany({ data: [{ id: "w", name: "支付宝" }, { id: "b", name: "示例银行" }] })
+  await db.card.createMany({ data: [{ id: "ali", bankId: "w", entityId: "me", type: "支付宝", name: "支付宝", currency: "CNY" }, { id: "debit", bankId: "b", entityId: "me", type: "借记卡", name: "借记卡", last4: "1234", currency: "CNY" }, { id: "corp", bankId: "b", entityId: "co", type: "银行账户", name: "对公户", currency: "USD", extraCurrencies: "EUR" }] })
+  await db.website.create({ data: { id: "mt", name: "美团", url: "https://example.com" } })
+})
+after(async () => { await db.$disconnect(); rmSync(root, { recursive: true, force: true }) })
+
+const ALIPAY = `------------------------------------------------------------------------------------
+导出信息：
+姓名：测试
+支付宝账户：user@example.com
+------------------------支付宝（中国）网络技术有限公司  电子客户回单------------------------
+交易时间,交易分类,交易对方,对方账号,商品说明,收/支,金额,收/付款方式,交易状态,交易订单号,商家订单号,备注,
+2026-12-01 12:30:00,餐饮美食,示例餐厅,abc***,午餐,支出,35.50,示例银行储蓄卡(1234),交易成功,2026120100001\t,M1\t,,
+2026-12-02 09:00:00,日用百货,美团,abc***,"买菜, 水果",支出,20.00,余额宝,交易成功,2026120200002\t,M2\t,,
+2026-12-03 09:00:00,转账红包,张三,abc***,转账,收入,100.00,,交易成功,2026120300003\t,,,
+2026-12-04 09:00:00,投资理财,余额宝,abc***,转入,不计收支,500.00,余额,交易成功,2026120400004\t,,,
+2026-12-05 09:00:00,餐饮美食,示例餐厅,abc***,晚餐,支出,60.00,示例银行储蓄卡(1234),交易关闭,2026120500005\t,,,
+2026-12-06 09:00:00,退款,示例商店,abc***,退款-商品,不计收支,12.00,余额,退款成功,2026120600006\t,,,
+`
+/** The smallest workbook Excel would open: one sheet, shared strings, deflated parts. */
+function workbook(rows: (string | number)[][]) {
+  const strings = [...new Set(rows.flat().filter(c => typeof c === "string"))] as string[]
+  const files: Record<string, string> = {
+    "xl/workbook.xml": `<workbook><sheets><sheet name="a" sheetId="1" r:id="rId7"/></sheets></workbook>`,
+    "xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId7" Type="x" Target="worksheets/sheet9.xml"/></Relationships>`,
+    "xl/sharedStrings.xml": `<sst>${strings.map(s => `<si><t xml:space="preserve">${s.replaceAll("&", "&amp;")}</t></si>`).join("")}</sst>`,
+    "xl/worksheets/sheet9.xml": `<worksheet><sheetData>${rows.map((r, i) => `<row r="${i + 1}">${r.map((c, n) => c === "" ? "" : `<c r="${String.fromCharCode(65 + n)}${i + 1}" ${typeof c === "string" ? `t="s"><v>${strings.indexOf(c)}` : `><v>${c}`}</v></c>`).join("")}</row>`).join("")}</sheetData></worksheet>`,
+  }
+  const local: Buffer[] = [], central: Buffer[] = []; let at = 0
+  for (const [name, text] of Object.entries(files)) {
+    const data = deflateRawSync(Buffer.from(text)), head = Buffer.alloc(30), entry = Buffer.alloc(46)
+    head.writeUInt32LE(0x04034b50, 0); head.writeUInt16LE(8, 8); head.writeUInt16LE(name.length, 26)
+    entry.writeUInt32LE(0x02014b50, 0); entry.writeUInt16LE(8, 10); entry.writeUInt32LE(data.length, 20); entry.writeUInt16LE(name.length, 28); entry.writeUInt32LE(at, 42)
+    local.push(head, Buffer.from(name), data); central.push(entry, Buffer.from(name)); at += 30 + name.length + data.length
+  }
+  const directory = Buffer.concat(central), end = Buffer.alloc(22)
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(central.length / 2, 10); end.writeUInt32LE(at, 16)
+  return Buffer.concat([...local, directory, end])
+}
+
+test("识别支付宝流水的标题行、方向和不计收支", () => {
+  const table = readCsv(ALIPAY), settings = { ...detectColumns(table), currency: "CNY" }, { rows, unreadable } = readStatement(table, settings)
+  assert.equal(table[settings.header][0], "交易时间")
+  assert.deepEqual(rows.map(r => [r.date, r.kind, r.amount, r.note, r.state]), [["2026-12-01", "支出", 3550n, "", "待处理"], ["2026-12-02", "支出", 2000n, "", "待处理"], ["2026-12-03", "收入", 10000n, "", "待处理"], ["2026-12-04", "收入", 50000n, "不计收支", "已忽略"], ["2026-12-05", "支出", 6000n, "交易关闭", "已忽略"], ["2026-12-06", "收入", 1200n, "不计收支", "已忽略"]])
+  assert.deepEqual([rows[1].description, rows[0].orderNumber, unreadable], ["买菜, 水果", "2026120100001", 0])
+})
+
+test("读取 GB18030、分号分隔、借贷两列和 Excel 文件", () => {
+  const gbk = Buffer.concat([Buffer.from([0xc8, 0xd5, 0xc6, 0xda]), Buffer.from(",x")])
+  assert.equal(decodeText(gbk), "日期,x")
+  const bank = readCsv("Account;1\nBooking Date;Details;Debit;Credit;Currency\n25/12/2026;Hosting;1.234,50;;EUR\n26/12/2026;Client;;99,00;EUR\n;Total;1.234,50;99,00;\n27/12/2026;Broken;;;EUR\n")
+  const read = readStatement(bank, { ...detectColumns(bank), currency: "USD" })
+  assert.deepEqual([read.rows.map(r => [r.date, r.kind, r.amount, r.currency]), read.unreadable, read.unsureDates], [[["2026-12-25", "支出", 123450n, "EUR"], ["2026-12-26", "收入", 9900n, "EUR"]], 1, false])
+  const wechat = readTable(workbook([["微信支付账单明细", ""], ["交易时间", "交易类型", "交易对方", "商品", "收/支", "金额(元)", "支付方式", "当前状态", "交易单号"], [46357.5, "商户消费", "A&B", "x", "支出", 12.300000000000001, "零钱", "支付成功", "100000000000000000000000001"], ["2026-12-02 10:00:00", "转账", "李四", "/", "收入", "¥1,000.00", "/", "已存入零钱", "2"]]))
+  const rows = readStatement(wechat, { ...detectColumns(wechat), currency: "CNY" }).rows
+  assert.deepEqual(rows.map(r => [r.date, r.counterparty, r.kind, r.amount, r.orderNumber, r.method, r.description]), [["2026-12-01", "A&B", "支出", 1230n, "100000000000000000000000001", "零钱", "x"], ["2026-12-02", "李四", "收入", 100000n, "2", "", ""]])
+  assert.throws(() => readTable(Buffer.from("%PDF-1.4")), /PDF/)
+  assert.throws(() => readTable(Buffer.from("504b030400000000", "hex")), /解压/)
+  assert.throws(() => readTable(Buffer.concat([Buffer.from("504b0304", "hex"), Buffer.from("xl/ broken")])), /无法读取/)
+})
+
+test("日期和金额的各种写法", () => {
+  assert.deepEqual(["2026/1/2 10:00", "20260102", "20260102153000", "2026年1月2日", "02-Jan-26", "Jan 2, 2026", "2026-13-01", "合计"].map(d => readDay(d, "")), ["2026-01-02", "2026-01-02", "2026-01-02", "2026-01-02", "2026-01-02", "2026-01-02", "", ""])
+  assert.deepEqual([readDay("03/04/2026", "mdy"), readDay("03/04/2026", "dmy")], ["2026-03-04", "2026-04-03"])
+  assert.deepEqual([dateOrderOf(["03/04/2026", "03/14/2026"]), dateOrderOf(["03/04/2026"])], [{ order: "mdy", unsure: false }, { order: "", unsure: true }])
+  assert.deepEqual(["1,234.50", "-12", "(12.00)", "12.00-", "¥8", "USD 5.10", "1.234,56", "+3.1000", "", "-", "1.234"].map(a => readAmount(a, "USD")), [123450n, -1200n, -1200n, -1200n, 800n, 510n, 123456n, 310n, null, null, null])
+  assert.equal(readAmount("1200", "JPY"), 1200n)
+})
+
+test("核对入账：资金来源、重复提示、只入一次，可撤销", async () => {
+  await db.expense.create({ data: { date: "2026-11-30", payerId: "me", ownerId: "co", cardId: "debit", walletId: "ali", categoryId: "cat-other", counterparty: "示例餐厅", originalAmount: 3550n, originalCurrency: "CNY", bookedAmount: 3550n, bookedCurrency: "CNY", status: "已入账" } })
+  const { id } = await lib.createBatch({ name: "a.csv", bytes: Buffer.from(ALIPAY) }, "ali")
+  assert.deepEqual(await lib.createBatch({ name: "b.csv", bytes: Buffer.from(ALIPAY) }, "ali"), { id, repeated: true })
+  const card = await db.card.findUniqueOrThrow({ where: { id: "ali" } }), pending = () => db.importRow.findMany({ where: { batchId: id, state: "待处理" }, orderBy: { position: "asc" } })
+  const rows = await pending(), hints = await lib.suggestRows(db, card, rows)
+  assert.deepEqual(rows.map(r => { const h = hints.get(r.id)!; return [h.source, h.ownerId, h.websiteId, Boolean(h.duplicate)] }), [["debit", "co", null, true], ["ali", "me", "mt", false], ["ali", "me", null, false]])
+  const choose = (row: typeof rows[number], changes = {}) => ({ id: row.id, categoryId: row.kind === "收入" ? "cat-in-other" : "cat-other", ownerId: "me", source: "ali", ...changes })
+  const run = (choices: ReturnType<typeof choose>[]) => db.$transaction(tx => lib.importRows(tx, id, choices))
+  await assert.rejects(run([choose(rows[1], { categoryId: "cat-in-other" })]), /支出分类/)
+  await assert.rejects(run([choose(rows[1], { ownerId: "old" })]), /归属主体/)
+  await assert.rejects(run([choose(rows[1], { source: "" })]), /资金来源/)
+  assert.equal(await run([choose(rows[1]), choose(rows[2])]), 2)
+  await assert.rejects(run([choose(rows[1])]), /刚刚处理过/)
+  const made = await db.expense.findMany({ where: { orderNumber: { not: "" } }, orderBy: { date: "asc" } })
+  assert.deepEqual(made.map(e => [e.kind, e.cardId, e.walletId, e.websiteId, e.counterparty, e.bookedAmount]), [["支出", "ali", "ali", "mt", "美团", 2000n], ["收入", "ali", "ali", null, "张三", 10000n]])
+  await assert.rejects(db.$transaction(tx => lib.applySettings(tx, id, { header: 0, columns: { date: 0, amount: 1 }, dateOrder: "", currency: "CNY" })), /已有入账/)
+  await db.$transaction(tx => lib.setRowState(tx, id, [rows[0].id], "已忽略"))
+  assert.equal((await db.importBatch.findUniqueOrThrow({ where: { id } })).table, "")
+  assert.deepEqual(await db.$transaction(tx => lib.undoImport(tx, id)), { undone: 2, kept: 0 })
+  assert.deepEqual([(await pending()).length, await db.expense.count({ where: { deleted: false } })], [2, 1])
+})
+
+test("转账和相同流水号也算重复，不支持的币种不能入账", async () => {
+  await db.transfer.create({ data: { date: "2026-12-10", type: "提现", fromCardId: "corp", toCardId: "debit", fromAmount: 5000n, fromCurrency: "USD", toAmount: 35000n, toCurrency: "CNY", fee: 100n } })
+  const { id } = await lib.createBatch({ name: "bank.csv", bytes: Buffer.from("Date,Description,Amount,Currency\n2026-12-11,Transfer,-51.00,USD\n2026-12-11,Fee,-1,CHF\n2026-12-12,Client,10,\n") }, "corp")
+  const card = await db.card.findUniqueOrThrow({ where: { id: "corp" } }), rows = await db.importRow.findMany({ where: { batchId: id }, orderBy: { position: "asc" } })
+  assert.deepEqual(rows.map(r => [r.state, r.note]), [["待处理", ""], ["已忽略", "币种 CHF 不支持"], ["待处理", ""]])
+  assert.match((await lib.suggestRows(db, card, [rows[0]])).get(rows[0].id)!.duplicate, /转账记录/)
+  await assert.rejects(db.$transaction(tx => lib.setRowState(tx, id, [rows[1].id], "待处理")), /不能恢复/)
+  const odd = await lib.createBatch({ name: "odd.csv", bytes: Buffer.from("a,b,c\n2026-12-01,x,5\n") }, "corp")
+  assert.equal(await db.importRow.count({ where: { batchId: odd.id } }), 0)
+  await db.$transaction(tx => lib.applySettings(tx, odd.id, lib.settingsFrom(form({ header: "1", "column:date": "0", "column:amount": "2", "column:description": "1", currency: "EUR" }), card, 3, 2)))
+  assert.deepEqual((await db.importRow.findMany({ where: { batchId: odd.id } })).map(r => [r.amount, r.currency]), [[500n, "EUR"]])
+})
+
+test("公司间往来：垫付、代收、借还款相抵，结清后不再计算", async () => {
+  const move = (creditorId: string, debtorId: string, amount: bigint, currency = "USD"): Movement => ({ id: "", source: "loan", date: "", creditorId, debtorId, amount, currency, label: "" })
+  assert.deepEqual(balances([move("a", "b", 100n), move("b", "a", 130n), move("a", "b", 5n, "EUR"), move("a", "c", 7n), move("c", "a", 7n)]), [{ creditorId: "b", debtorId: "a", currency: "USD", amount: 30n }, { creditorId: "a", debtorId: "b", currency: "EUR", amount: 5n }])
+  const today = "2026-12-24", state = async () => balances((await lib.movements(db)).list).map(b => [b.debtorId, b.creditorId, b.amount, b.currency])
+  // The lunch the person paid for the company in the test above.
+  assert.deepEqual(await state(), [["co", "me", 3550n, "CNY"]])
+  const { unsorted } = await lib.movements(db)
+  assert.equal(unsorted.length, 1)
+  await db.$transaction(tx => lib.sortTransfer(tx, unsorted[0].id, "借还款"))
+  assert.deepEqual((await state()).sort(), [["co", "me", 3550n, "CNY"], ["me", "co", 5000n, "USD"]])
+  const loan = (values: Record<string, string>) => db.$transaction(tx => lib.saveLoan(tx, "", form({ type: "还款", date: today, fromId: "me", toId: "co", amount: "50", currency: "USD", ...values }), today))
+  await assert.rejects(loan({ toId: "me" }), /不同的主体/)
+  await assert.rejects(loan({ amount: "0" }), /大于零/)
+  await loan({})
+  const lunch = await db.expense.findFirstOrThrow({ where: { deleted: false } })
+  assert.equal(await db.$transaction(tx => lib.settleAdvances(tx, [lunch.id])), 1)
+  await assert.rejects(db.$transaction(tx => lib.settleAdvances(tx, [lunch.id])), /请勾选/)
+  assert.deepEqual(await state(), [])
+})
