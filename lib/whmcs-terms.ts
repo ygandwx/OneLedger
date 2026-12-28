@@ -47,8 +47,18 @@ export function amountText(value: unknown) {
 }
 
 export type InvoiceLine = { text: string; amount: string; from?: string; to?: string };
-/** An invoice a lease can be renewed with. `usedBy` holds the leases it already renewed. */
-export type RenewalInvoice = { id: string; name: string; currency: string; total: string; paidOn: string; booked: boolean; open: boolean; usedBy: string[]; lines: InvoiceLine[] };
+/** An invoice a lease can be renewed with. `total` includes the credit used on it, and `usedBy` holds the leases it already renewed. */
+export type RenewalInvoice = { id: string; name: string; currency: string; total: string; credit: string; refunded: string; paidOn: string; state: "已入账" | "待入账" | "余额支付"; open: boolean; usedBy: string[]; lines: InvoiceLine[] };
+type Outcome = { status: string; gone: boolean; currency: string; credit: string; received: string; refunded: string };
+export const paidBack = (i: Pick<Outcome, "status" | "received" | "refunded">) => i.status === "Refunded" || (Number(i.refunded) > 0 && new MoneyDecimal(i.refunded).gte(i.received));
+/** What became of an invoice after a lease was renewed with it, when that calls the renewal into question. */
+export function invoiceTrouble(i: Outcome) {
+  if (paidBack(i)) return "已全额退款";
+  if (i.gone) return "已在 WHMCS 删除";
+  if (i.status === "Cancelled") return "已在 WHMCS 取消";
+  if (i.status !== "Paid" && !Number(i.received) && !Number(i.credit)) return "已变回未付";
+  return Number(i.refunded) > 0 ? "已退款 " + showAmount(i.refunded, i.currency) : "";
+}
 /** The days a line covers, written by WHMCS as (08/01/2027 - 07/02/2027) in the order of day, month and year chosen there. Nothing when that order cannot be told. */
 export function linePeriod(text: string): { from: string; to: string } | null {
   const day = String.raw`(\d{1,4})[-/.](\d{1,2})[-/.](\d{1,4})`, found = new RegExp(String.raw`\(${day} - ${day}\)`).exec(text)?.slice(1);

@@ -13,6 +13,7 @@ import { cycleName, leaseState, periodEnd, RESOURCE_TYPES, vlansOf } from "@/lib
 import { addDays, todayLocal } from "@/lib/calendar";
 import { db } from "@/lib/db";
 import { invoiceName, leaseInvoices } from "@/lib/lease-invoices";
+import { invoiceTrouble } from "@/lib/whmcs-terms";
 import { addressMatches, networkTree } from "@/lib/network";
 import { formatMoney, fromMinor } from "@/lib/money";
 import { LeaseFields } from "./fields";
@@ -28,13 +29,16 @@ export default async function Leases({ searchParams }: { searchParams: Promise<Q
   const search = typeof query.q === "string" ? query.q.trim().slice(0, 100) : "", wantedVlan = /^vlan\s*(\S+)$/i.exec(search)?.[1];
   const type = RESOURCE_TYPES.find(t => t === query.type) ?? "", customer = typeof query.customer === "string" ? query.customer : "";
   const id = query.edit && query.edit !== "new" ? query.edit : query.open;
-  const [leases, customers, available, record, blocks] = await Promise.all([
+  const [leases, customers, available, record, blocks, paid] = await Promise.all([
     db.lease.findMany({ include: { customer: true, entity: true, uses: { include: { resource: true } } }, orderBy: [{ status: "desc" }, { expiresOn: "asc" }] }),
     query.edit ? db.customer.findMany({ where: { archived: false }, orderBy: { name: "asc" } }) : [],
     query.edit ? db.resource.findMany({ where: { archived: false, purpose: { not: "自用" }, uses: { none: { releasedOn: null, leaseId: { not: query.edit } } } }, include: { entity: true }, orderBy: [{ type: "asc" }, { name: "asc" }] }) : [],
     id ? db.lease.findUnique({ where: { id }, include: { customer: true, entity: true, uses: { include: { resource: true }, orderBy: { startsOn: "asc" } }, logs: { include: { invoice: true }, orderBy: [{ createdAt: "desc" }] }, bills: { orderBy: { issuedOn: "desc" } } } }) : null,
     query.edit ? db.resource.findMany({ where: { type: "IP 地址", archived: false } }) : [],
+    db.leaseLog.findMany({ where: { action: "续费", invoiceId: { not: null }, lease: { status: "租用中" } }, include: { invoice: true, lease: { select: { expiresOn: true } } } }),
   ]);
+  // Renewed until the day it ends now with an invoice that no longer stands.
+  const troubles = new Map(paid.flatMap(l => { const text = l.expiresOn === l.lease.expiresOn && invoiceTrouble(l.invoice!); return text ? [[l.leaseId, `续费账单 ${invoiceName(l.invoice!)} ${text}`]] : []; }));
   const tree = networkTree(blocks), resources = available.filter(r => !tree.children(r.id).length || record?.uses.some(u => u.resourceId === r.id && !u.releasedOn));
   const state = (lease: { status: string; expiresOn: string }) => leaseState(lease, today);
   const inView = (lease: typeof leases[number], name: string) => !name || (name === "ended" ? lease.status === "已退租" : name === "current" ? lease.status === "租用中" : ["待续费", "即将到期"].includes(state(lease)));
@@ -62,7 +66,7 @@ export default async function Leases({ searchParams }: { searchParams: Promise<Q
       <span key="resources">{held(l).slice(0, 3).map(u => <span key={u.id} style={{ display: "block" }}><Words>{u.resource.name}</Words></span>)}{held(l).length > 3 && <small>共 {held(l).length} 项</small>}{l.customerIps && <small>自带 IP：{l.customerIps.split("\n").slice(0, 2).join("、")}{l.customerIps.split("\n").length > 2 && ` 等 ${l.customerIps.split("\n").length} 段`}</small>}</span>,
       l.entity.name, <span key="price">{price(l.amount, l.currency)}<small>{cycleName(l.cycleMonths)}</small></span>,
       l.status === "租用中" ? <span key="end">{l.expiresOn}{l.expiresOn < today && l.graceDays !== null && <small>{addDays(l.expiresOn, l.graceDays + 1)} 自动退租</small>}</span> : <span key="end">{l.endedOn}<small>退租</small></span>,
-      <span key="state"><Badge>{state(l)}</Badge>{l.status === "租用中" && l.contractState === "未签" && <small>合同未签</small>}</span>, <span key="actions" className="row-actions"><Link href={at({ open: l.id })} scroll={false}>{l.status === "租用中" ? "续费或退租" : "查看历史"}</Link>{l.status === "租用中" && <Link href={at({ edit: l.id })} scroll={false}>编辑</Link>}</span>])}/></section>
+      <span key="state"><Badge>{state(l)}</Badge>{l.status === "租用中" && l.contractState === "未签" && <small>合同未签</small>}{troubles.has(l.id) && <small className="bad-text">{troubles.get(l.id)}</small>}</span>, <span key="actions" className="row-actions"><Link href={at({ open: l.id })} scroll={false}>{l.status === "租用中" ? "续费或退租" : "查看历史"}</Link>{l.status === "租用中" && <Link href={at({ edit: l.id })} scroll={false}>编辑</Link>}</span>])}/></section>
     {query.together && joint.length > 0 && <Drawer key={"together" + query.together} wide title={joint[0].customer.name + "的租用"} description={`租用中 ${joint.length} 份`} closeHref={at()}>
       <Together payable={payable} customerId={query.together} closeHref={at()} leases={joint.map(l => ({ id: l.id, name: held(l).map(u => u.resource.name).slice(0, 3).join("、") + (held(l).length > 3 ? ` 等 ${held(l).length} 项` : ""), entityId: l.entityId, entity: l.entity.name, currency: l.currency, expiresOn: l.expiresOn,
         next: periodEnd(l.startsOn, l.cycleMonths, l.expiresOn), amount: l.amount === null ? "" : fromMinor(l.amount, l.currency) }))}/></Drawer>}
@@ -80,6 +84,7 @@ export default async function Leases({ searchParams }: { searchParams: Promise<Q
       {record && !record.logs.some(l => !["开通", "变更"].includes(l.action)) && <section><h3>删除</h3><p className="muted">登记错误时可以删除。正常结束请办理退租，以保留历史。</p><DeleteRecord kind="lease" id={record.id} name={record.customer.name + "的租用"}/></section>}
     </Drawer>}
     {id && !editing && record && <Drawer key={"open" + record.id + record.status} wide title={record.customer.name} description={record.entity.name + " 出租"} closeHref={at()}>
+      {active && troubles.has(record.id) && <p className="notice warning">{troubles.get(record.id)}。到期日没有改动，仍是 {record.expiresOn}。如果这次续费不作数，请在下面「历史记录」里撤销。</p>}
       <section><Facts items={[["状态", <Badge key="state">{state(record)}</Badge>], ["起止日期", `${record.startsOn} 至 ${record.expiresOn}`], ["费用", `${price(record.amount, record.currency)}，${cycleName(record.cycleMonths)}`],
         ["押金", record.deposit !== null && price(record.deposit, record.currency)], ["合同", record.contractState && <Badge key="contract">{record.contractState}</Badge>], ["客户自带 IP", record.customerIps],
         ["未续费时", active && (record.graceDays === null ? "不自动退租" : `${addDays(record.expiresOn, record.graceDays + 1)} 自动退租`)], ["退租日期", record.endedOn], ["退租原因", record.endReason], ["备注", record.notes && <Notes>{record.notes}</Notes>]]}/>
@@ -94,7 +99,7 @@ export default async function Leases({ searchParams }: { searchParams: Promise<Q
         <p className="muted">原来的资源仍然空闲时，可以按原样恢复。</p></BusinessForm></section>}
       <section><h3>资源</h3><DataTable headers={["资源", "开始", "释放"]} rows={record.uses.map(u => [<Link key="resource" href={"/resources?open=" + u.resourceId}>{u.resource.name}<small>{u.resource.type}</small></Link>, u.startsOn, u.releasedOn ?? "使用中"])}/></section>
       {record.bills.length > 0 && <section><h3>账单</h3><DataTable headers={["编号", "日期", "付款期限", "状态"]} rows={record.bills.map(b => [<Link key="bill" href={"/bills?open=" + b.id}>{b.number}<small>{b.type}</small></Link>, b.issuedOn, b.dueOn ?? "—", <Badge key="state">{billState(b, today)}</Badge>])}/></section>}
-      <section><h3>历史记录</h3><DataTable headers={["日期", "操作", "租用期间", "金额", "说明"]} numeric={[3]} rows={record.logs.map(l => [l.date, l.action, l.startsOn && l.expiresOn ? `${l.startsOn} 至 ${l.expiresOn}` : l.expiresOn ? `至 ${l.expiresOn}` : "—", price(l.amount, l.currency), l.detail || l.invoice ? <span key="detail">{l.detail}{l.invoice && <> <Link href={"/whmcs?open=" + l.invoice.id}>查看账单</Link></>}</span> : "—"])}/>
+      <section><h3>历史记录</h3><DataTable headers={["日期", "操作", "租用期间", "金额", "说明"]} numeric={[3]} rows={record.logs.map(l => [l.date, l.action, l.startsOn && l.expiresOn ? `${l.startsOn} 至 ${l.expiresOn}` : l.expiresOn ? `至 ${l.expiresOn}` : "—", price(l.amount, l.currency), l.detail || l.invoice ? <span key="detail">{l.detail}{l.invoice && <> <Link href={"/whmcs?open=" + l.invoice.id}>查看账单</Link>{invoiceTrouble(l.invoice) && <small className="bad-text">{invoiceTrouble(l.invoice)}</small>}</>}</span> : "—"])}/>
         {renewal && <details><summary>续费点错了？</summary><BusinessForm kind="lease" op="undoRenew" id={record.id} submitLabel="撤销最近一次续费" inline><input type="hidden" name="log" value={renewal.id}/><p className="muted">到期日改回 {addDays(renewal.startsOn!, -1)}{renewal.invoice && `，账单 ${invoiceName(renewal.invoice)} 可以重新关联`}。</p></BusinessForm></details>}</section>
     </Drawer>}
   </>;

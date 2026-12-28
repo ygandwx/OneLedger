@@ -24,8 +24,8 @@ export function Renew({ lease, next, payable }: { lease: { id: string; expiresOn
     setChosen(id); setEnd(fit?.expiresOn ?? next); setAmount(fit?.amount ?? lease.amount);
   }
   const row = (i: typeof usable[number]) => <li key={i.id}><label className="pick"><input type="radio" name="invoiceId" value={i.id} checked={chosen === i.id} onChange={() => choose(i.id)}/>
-    <span><strong>{i.name}</strong> <Badge>{i.booked ? "已入账" : "待入账"}</Badge> {i.fit && <span className="badge good">{i.fit.exact ? "账期和金额相符" : "账期相符"}</span>} {i.open && <span className="badge warn">未付清</span>}
-      <small>{i.paidOn} 付款，共 {showAmount(i.total, i.currency)}{i.usedBy.length > 0 && `，已用于续费另外 ${i.usedBy.length} 份租用`}</small>
+    <span><strong>{i.name}</strong> <Badge>{i.state}</Badge> {i.fit && <span className="badge good">{i.fit.exact ? "账期和金额相符" : "账期相符"}</span>} {i.open && <span className="badge warn">未付清</span>} {Number(i.refunded) > 0 && <span className="badge bad">已退款 {showAmount(i.refunded, i.currency)}</span>}
+      <small>{i.paidOn} 付款，共 {showAmount(i.total, i.currency)}{Number(i.credit) > 0 && `，其中 WHMCS 余额抵扣 ${showAmount(i.credit, i.currency)}`}{i.usedBy.length > 0 && `，已用于续费另外 ${i.usedBy.length} 份租用`}</small>
       {i.lines.map((l, at) => <small key={at}>{l.text}，{showAmount(l.amount, i.currency)}</small>)}</span></label></li>;
   return <BusinessForm kind="lease" op="renew" id={lease.id} submitLabel={chosen ? `确认账单 ${usable.find(i => i.id === chosen)?.name ?? ""} 并续费` : "确认续费"} inline>
     <input type="hidden" name="prior" value={lease.expiresOn}/>

@@ -8,7 +8,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { PrismaClient } from "@prisma/client"
 import { ACTIONS, dayOf, listOf, plain, siteUrl, transport } from "../lib/whmcs-api"
-import { amountText, chargedFee, fitInvoice, invoiceState, left, linePeriod, oddFee, paidBefore, ratedFee, readLog, sumAmounts, unexplained } from "../lib/whmcs-terms"
+import { amountText, chargedFee, fitInvoice, invoiceState, invoiceTrouble, left, linePeriod, oddFee, paidBefore, ratedFee, readLog, sumAmounts, unexplained } from "../lib/whmcs-terms"
 import { balances } from "../lib/intercompany"
 import { mockStripe, mockWhmcs } from "./whmcs-mock"
 
@@ -440,4 +440,23 @@ test("账单明细里的账期，与租用到期日对得上时算出新到期�
   assert.deepEqual(fitInvoice({ ...lease, expiresOn: "2027-01-08" }, invoice(["2027-01-08", "2027-02-07", "60"], ["2027-01-08", "2027-04-07", "50.00"])), { expiresOn: "2027-04-08", amount: "50", exact: true })
   assert.equal(fitInvoice(lease, invoice(["2026-12-08", "2027-01-07", "50"])), null)
   assert.deepEqual([paidBefore("2027-01-07", invoice(["2026-12-08", "2027-01-07", "50"])), paidBefore("2027-01-07", invoice(["2027-01-20", "2027-02-19", "50"])), paidBefore("2027-01-07", { lines: [{ text: "", amount: "1" }] })], [true, false, false])
+})
+
+test("续费用过的账单不随起始日期移走，之后退款会提示", async () => {
+  await db.customer.create({ data: { id: "rc", name: "续费用户" } })
+  await db.lease.create({ data: { id: "rl", entityId: "co", customerId: "rc", startsOn: "2026-11-01", expiresOn: "2026-12-31", currency: "USD" } })
+  mock.invoice(9001, 1, "Paid", "50.00", { datepaid: "2026-12-05 10:00:00" }); mock.invoice(9002, 1, "Paid", "50.00", { datepaid: "2026-12-05 10:00:00" }); mock.payment(9001, 9001, "50.00")
+  const sync = async (startOn: string) => { await db.whmcsSite.update({ where: { id: site }, data: { startOn, stripeKey: "" } }); await lib.syncSite(site) }
+  const here = () => db.whmcsInvoice.findMany({ where: { siteId: site, remoteId: { in: [9001, 9002] } }, orderBy: { remoteId: "asc" }, include: { renewals: true } })
+  await sync("2026-12-01")
+  const [used, other] = await here(); assert.ok(other)
+  await db.leaseLog.create({ data: { leaseId: "rl", action: "续费", date: "2026-12-06", invoiceId: used.id } })
+  // Even outside the days read, what happens to it later is noticed.
+  mock.payment(9003, 9001, "0.00", { amountout: "50.00", refundid: "9001" }); await sync("2027-06-01")
+  const left = await here()
+  assert.deepEqual(left.map(i => [i.id, i.renewals.length, i.status, invoiceTrouble(i)]), [[used.id, 1, "Paid", "已全额退款"]])
+  await sync("2026-12-01")
+  assert.deepEqual((await here()).map(i => i.id === used.id), [true, false])
+  const now = { status: "Paid", gone: false, currency: "USD", credit: "0", received: "100", refunded: "0" }
+  assert.deepEqual([{}, { refunded: "100" }, { status: "Refunded" }, { gone: true }, { status: "Cancelled" }, { status: "Unpaid", received: "0" }, { refunded: "20" }, { received: "0", credit: "100" }].map(x => invoiceTrouble({ ...now, ...x })), ["", "已全额退款", "已全额退款", "已在 WHMCS 删除", "已在 WHMCS 取消", "已变回未付", "已退款 20.00 USD", ""])
 })

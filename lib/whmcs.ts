@@ -163,9 +163,8 @@ async function pull(site: WhmcsSite, deadline: number): Promise<Result> {
   }
   const invoiceCurrency = new Map<number, string>(), clientCurrency = new Map<number, string>();
   for (const i of invoices.rows) { const code = String(i.currencycode ?? "").toUpperCase(); invoiceCurrency.set(Number(i.id), code); if (!clientCurrency.has(Number(i.userid))) clientCurrency.set(Number(i.userid), code); }
-  const wantedInvoices = invoices.rows.map(i => ({ remoteId: Number(i.id), number: plain(i.invoicenum, 100), clientId: Number(i.userid) || 0, issuedOn: dayOf(i.date) ?? "", dueOn: dayOf(i.duedate), paidOn: dayOf(i.datepaid), status: String(i.status ?? ""), currency: invoiceCurrency.get(Number(i.id))!,
-    total: amountText(i.total), credit: amountText(i.credit), received: received.get(Number(i.id))?.in.toFixed() ?? "0", refunded: received.get(Number(i.id))?.out.toFixed() ?? "0", gateway: String(i.paymentmethod ?? ""), gone: false, stamp: stampOf(i, INVOICE_KEYS) }))
-    .filter(i => i.status !== "Draft" && (i.issuedOn >= start || OPEN_STATES.includes(i.status) || (i.paidOn !== null && i.paidOn >= start)));
+  const allInvoices = invoices.rows.map(i => ({ remoteId: Number(i.id), number: plain(i.invoicenum, 100), clientId: Number(i.userid) || 0, issuedOn: dayOf(i.date) ?? "", dueOn: dayOf(i.duedate), paidOn: dayOf(i.datepaid), status: String(i.status ?? ""), currency: invoiceCurrency.get(Number(i.id))!,
+    total: amountText(i.total), credit: amountText(i.credit), received: received.get(Number(i.id))?.in.toFixed() ?? "0", refunded: received.get(Number(i.id))?.out.toFixed() ?? "0", gateway: String(i.paymentmethod ?? ""), gone: false, stamp: stampOf(i, INVOICE_KEYS) }));
   const recent = payments.rows.filter(p => (dayOf(p.date) ?? "") >= start && (Number(p.amountin) || Number(p.amountout)));
   for (const clientid of new Set(recent.filter(p => !currencies.get(Number(p.currency)) && !invoiceCurrency.get(Number(p.invoiceid)) && !clientCurrency.get(Number(p.userid)) && Number(p.userid)).map(p => Number(p.userid)))) {
     const answer = await askWhmcs(site, "GetClientsDetails", { clientid }), client = (answer.client ?? answer) as Row;
@@ -179,6 +178,9 @@ async function pull(site: WhmcsSite, deadline: number): Promise<Result> {
   const added = await db.$transaction(async tx => {
     // The site can have been deleted while the answers were on their way.
     if (!await tx.whmcsSite.count({ where: { id: siteId } })) throw new InvalidRecord("这个站点已被删除");
+    // One that renewed a lease is followed whatever the start date, so that it is not used again and its refund is noticed.
+    const renewed = new Set((await tx.whmcsInvoice.findMany({ where: { siteId, renewals: { some: {} } }, select: { remoteId: true } })).map(i => i.remoteId));
+    const wantedInvoices = allInvoices.filter(i => renewed.has(i.remoteId) || (i.status !== "Draft" && (i.issuedOn >= start || OPEN_STATES.includes(i.status) || (i.paidOn !== null && i.paidOn >= start))));
     await saveGateways(tx, siteId, methods, [...new Set([...wantedPayments.map(p => p.gateway), ...wantedInvoices.map(i => i.gateway)])]);
     await storeClients(tx, siteId, clients.rows);
     const [oldInvoices, oldPayments] = [await tx.whmcsInvoice.findMany({ where: { siteId } }), await tx.whmcsPayment.findMany({ where: { siteId } })];

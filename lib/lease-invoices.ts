@@ -1,26 +1,26 @@
 import type { Prisma } from "@prisma/client";
 import { InvalidRecord } from "./invalid-record";
-import { linePeriod, OPEN_STATES, type RenewalInvoice } from "./whmcs-terms";
+import { MoneyDecimal } from "./money";
+import { linePeriod, OPEN_STATES, paidBack, type RenewalInvoice } from "./whmcs-terms";
 
 type Tx = Prisma.TransactionClient;
 export const invoiceName = (i: { number: string; remoteId: number }) => i.number || "#" + i.remoteId;
 
-/** What a customer paid through WHMCS and can renew with: invoices with a payment that is booked or waits to be. Null when no WHMCS client stands for the customer. */
+/** What a customer paid through WHMCS and can renew with: invoices with a payment that is booked or waits to be, or paid from the credit kept there. Those refunded in full are left out. Null when no WHMCS client stands for the customer. */
 export async function leaseInvoices(reader: Tx, customerId: string): Promise<{ invoices: RenewalInvoice[]; unpaid: number } | null> {
   const clients = await reader.whmcsClient.findMany({ where: { customerId } });
   if (!clients.length) return null;
-  const found = await reader.whmcsInvoice.findMany({ where: { gone: false, status: { notIn: ["Draft", "Cancelled", "Refunded"] }, OR: clients.map(c => ({ siteId: c.siteId, clientId: c.remoteId })) },
-    include: { renewals: { select: { leaseId: true } } }, orderBy: [{ issuedOn: "desc" }, { remoteId: "desc" }] });
+  const found = (await reader.whmcsInvoice.findMany({ where: { gone: false, status: { notIn: ["Draft", "Cancelled"] }, OR: clients.map(c => ({ siteId: c.siteId, clientId: c.remoteId })) },
+    include: { renewals: { select: { leaseId: true } } }, orderBy: [{ issuedOn: "desc" }, { remoteId: "desc" }] })).filter(i => !paidBack(i));
   const payments = await reader.whmcsPayment.findMany({ where: { state: { not: "已忽略" }, refundOf: 0, OR: [...new Set(found.map(i => i.siteId))].map(siteId => ({ siteId, invoiceId: { in: found.filter(i => i.siteId === siteId).map(i => i.remoteId) } })) }, include: { expense: { select: { deleted: true } } }, orderBy: { date: "asc" } });
-  const paidBy = (i: typeof found[number]) => payments.filter(p => p.siteId === i.siteId && p.invoiceId === i.remoteId && Number(p.amountIn) > 0);
-  return {
-    unpaid: found.filter(i => OPEN_STATES.includes(i.status) && !paidBy(i).length).length,
-    invoices: found.flatMap(i => {
-      const paid = paidBy(i);
-      return paid.length ? [{ id: i.id, name: invoiceName(i), currency: i.currency, total: i.total, paidOn: paid.at(-1)!.date, booked: paid.every(p => p.state === "已入账" && p.expense?.deleted === false), open: i.status !== "Paid", usedBy: i.renewals.map(r => r.leaseId),
-        lines: (JSON.parse(i.items || "[]") as { text: string; amount: string }[]).map(l => ({ text: l.text.split("\n")[0], amount: l.amount, ...linePeriod(l.text) })) }] : [];
-    }),
-  };
+  const invoices = found.flatMap((i): RenewalInvoice[] => {
+    const paid = payments.filter(p => p.siteId === i.siteId && p.invoiceId === i.remoteId && Number(p.amountIn) > 0), byCredit = i.status === "Paid" && Number(i.credit) > 0 && !Number(i.received);
+    if (!paid.length && !byCredit) return [];
+    return [{ id: i.id, name: invoiceName(i), currency: i.currency, total: new MoneyDecimal(i.total).plus(i.credit).toFixed(), credit: i.credit, refunded: i.refunded, paidOn: paid.at(-1)?.date ?? i.paidOn ?? i.issuedOn, open: i.status !== "Paid", usedBy: i.renewals.map(r => r.leaseId),
+      state: !paid.length ? "余额支付" : paid.every(p => p.state === "已入账" && p.expense?.deleted === false) ? "已入账" : "待入账",
+      lines: (JSON.parse(i.items || "[]") as { text: string; amount: string }[]).map(l => ({ text: l.text.split("\n")[0], amount: l.amount, ...linePeriod(l.text) })) }];
+  });
+  return { invoices, unpaid: found.filter(i => OPEN_STATES.includes(i.status) && !Number(i.received)).length };
 }
 
 /** The invoice someone chose to renew a lease with, checked again. */
