@@ -1,7 +1,7 @@
 import { dueLabel } from "./recurrence-dates"
 
 export type Template = { subject: string; body: string; item: string }
-export type TemplateEvent = { kind: string; date: string; title: string; entity: string; daysBefore: number }
+export type TemplateEvent = { kind: string; date: string; title: string; entity: string; daysBefore: number; label?: string }
 
 export const defaultTemplate: Template = {
   subject: "OneLedger 提醒 · {日期}",
@@ -16,7 +16,7 @@ const limits = { subject: 150, body: 2000, item: 300 }
 const fill = (text: string, values: Record<string, string>) => text.replace(/\{([^{}\n]+)\}/g, (whole, name: string) => values[name] ?? whole)
 
 export function renderItem(item: string, event: TemplateEvent) {
-  return fill(item, { 到期日: event.date, 状态: dueLabel(event.daysBefore), 主体: event.entity, 名称: event.title, 类型: event.kind })
+  return fill(item, { 到期日: event.date, 状态: dueLabel(event.daysBefore), 主体: event.entity, 名称: event.title, 类型: event.label ?? event.kind })
 }
 
 export function renderSummary(template: Template, events: TemplateEvent[], today: string, limit: number) {

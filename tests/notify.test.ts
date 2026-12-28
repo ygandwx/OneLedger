@@ -186,7 +186,7 @@ test("每日汇总使用保存的模板，站内通知不变", async () => {
   await store.saveTemplate({ subject: "{数量} 项", body: "您好 {日期}\n{事项列表}\n完", item: "[{类型}] {名称}" })
   reply = names(); await bots.addBot(token, "42"); calls = []
   await runDaily("2026-12-20")
-  assert.equal(calls[0].body.text, "您好 2026-12-20\n[周期事项] 年审\n完")
+  assert.equal(calls[0].body.text, "您好 2026-12-20\n[合规事项] 年审\n完")
   const saved = await db.notification.findMany({ orderBy: { channel: "asc" } })
   assert.deepEqual(saved.map(n => [n.channel, n.subject]).sort(), [["Telegram", "1 项"], ["站内", ""]])
   assert.equal(saved.find(n => n.channel === "站内")?.message, "2026-12-20（今天到期）香港公司 · 年审")

@@ -9,6 +9,7 @@ import { issueBills, resumePlan, savePlan, stopPlan } from "@/lib/bill-plans";
 import { todayLocal } from "@/lib/calendar";
 import { draftContract, saveContractBody, saveTemplate, signContract } from "@/lib/contracts-draft";
 import { db } from "@/lib/db";
+import { markNoCost } from "@/lib/recurring-lifecycle";
 import { reviewFilings } from "@/lib/compliance";
 import { checkDomain, closeDomain, saveDomain } from "@/lib/domains";
 import { saveLoan, settleAdvances, sortTransfer } from "@/lib/intercompany";
@@ -50,6 +51,7 @@ export async function submitBusiness(_previous: string, form: FormData): Promise
       } else if (kind === "term") {
         const target = readTarget(value("target"));
         if (op === "link" && target) { const { fees } = await linkPayment(tx, target, value("expenseId"), value("amount"), today); notice = "已关联" + (fees ? `，同时结清 ${fees} 项随首期支付的费用` : ""); }
+        else if (op === "nocost") { await markNoCost(tx, id, value("due")); notice = value("due") + " 这一期已标为没有支出"; }
         else if (op === "unlink") { await unlinkPayment(tx, id, today); notice = "已取消关联，收支记录保留"; }
         else throw new InvalidRecord("无效操作");
         open = "";
@@ -75,7 +77,7 @@ export async function submitBusiness(_previous: string, form: FormData): Promise
       else if (kind === "contract" && op === "sign") { await signContract(tx, id, value("on"), today); notice = "已标为已签订，请上传签好的合同"; }
       else if (kind === "compliance") {
         const added = await reviewFilings(tx, id, form, today);
-        notice = added ? `已加入 ${added} 项提醒，可在「周期事项」查看和修改` : "已保存"; open = "";
+        notice = added ? `已加入 ${added} 项提醒，可在下面的列表查看和修改` : "已保存"; open = "";
       } else if (kind === "domain") {
         if (op === "save") open = (await saveDomain(tx, id, form)).id;
         else if (op === "archive" || op === "restore") { await closeDomain(tx, id, false, op === "archive"); notice = op === "archive" ? "已归档" : "已恢复"; open = ""; }

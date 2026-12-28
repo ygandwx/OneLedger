@@ -7,9 +7,9 @@ import { CERTIFICATE_NOTICE, DOMAIN_NOTICE } from "@/lib/domains"
 import { accountName } from "@/lib/payment"
 import { closedCardStatuses } from "@/lib/records"
 import { endedBefore } from "@/lib/terms"
-import { daysBetween, followingDue, repaymentDates } from "@/lib/recurrence-dates"
+import { daysBetween, followingDue, isCompanyItem, itemPage, repaymentDates } from "@/lib/recurrence-dates"
 
-export type DueEvent = { kind: string; id: string; date: string; title: string; entity: string; entityId?: string; daysBefore: number; href: string; awaitingFinish?: boolean; handle?: boolean }
+export type DueEvent = { kind: string; id: string; date: string; title: string; entity: string; entityId?: string; daysBefore: number; href: string; awaitingFinish?: boolean; handle?: boolean; label?: string }
 export async function dueEvents(today: string, horizon: number, forReminder = false, reader: Prisma.TransactionClient = db): Promise<DueEvent[]> {
   const end = addDays(today, horizon)
   const [items, cards, files, leases, contracts, domains, certificates, bills] = await Promise.all([
@@ -24,10 +24,10 @@ export async function dueEvents(today: string, horizon: number, forReminder = fa
   ])
   type Owner = { id: string; name: string }
   const result: DueEvent[] = []
-  function push(kind: string, id: string, date: string, title: string, { name: entity, id: entityId }: Owner, href: string, leads = [7, 1], handle = false) {
+  function push(kind: string, id: string, date: string, title: string, { name: entity, id: entityId }: Owner, href: string, leads = [7, 1], handle = false, more: { label?: string } = {}) {
     if (date < today || date > end) return
     const daysBefore = daysBetween(today, date)
-    if (!forReminder || daysBefore === 0 || leads.includes(daysBefore)) result.push({ kind, id, date, title, entity, entityId, href, daysBefore, ...(handle && { handle }) })
+    if (!forReminder || daysBefore === 0 || leads.includes(daysBefore)) result.push({ kind, id, date, title, entity, entityId, href, daysBefore, ...(handle && { handle }), ...more })
   }
   // Cards and documents stay listed, and are announced daily, until someone says what happened to them.
   function pushExpiry(kind: string, id: string, date: string, title: string, { name: entity, id: entityId }: Owner, href: string, leads?: number[]) {
@@ -35,18 +35,18 @@ export async function dueEvents(today: string, horizon: number, forReminder = fa
     else push(kind, id, date, title, { name: entity, id: entityId }, href, leads, true)
   }
   for (const item of items) {
-    const leads = item.reminderDays.split(",").map(Number)
+    const leads = item.reminderDays.split(",").map(Number), href = itemPage(item.type) + "?open=" + item.id, label = isCompanyItem(item.type) ? { label: "合规事项" } : {}
     // Only the outstanding next occurrence is actionable until it has been processed.
     let date: string | null = item.nextDue
     // A reminder-only item stays listed, and is announced daily, until its occurrence is finished.
     if (!item.autoGenerate && date <= today && !endedBefore(item, date)) {
-      result.push({ kind: "周期事项", id: item.id, date, title: item.title, entity: item.entity.name, entityId: item.entityId, href: "/recurring?open=" + item.id,
-        daysBefore: daysBetween(today, date), awaitingFinish: true })
+      result.push({ kind: "周期事项", id: item.id, date, title: item.title, entity: item.entity.name, entityId: item.entityId, href,
+        daysBefore: daysBetween(today, date), awaitingFinish: true, ...label })
       date = followingDue(date, item.frequency, item.intervalMonths, item.anchorDay)
     }
     // Catch-up for auto-generated items runs separately; project dates inside the displayed horizon.
     while (date && date <= end && !endedBefore(item, date)) {
-      push("周期事项", item.id, date, item.title, item.entity, "/recurring?open=" + item.id, leads)
+      push("周期事项", item.id, date, item.title, item.entity, href, leads, false, label)
       date = followingDue(date, item.frequency, item.intervalMonths, item.anchorDay)
     }
   }

@@ -1,0 +1,30 @@
+import Link from "next/link"
+import type { Contract, Entity, Prisma, RecurringItem, RecurringLog } from "@prisma/client"
+import { DataTable } from "@/components/data-table"
+import { Badge } from "@/components/page"
+import { formatMoney } from "@/lib/money"
+import { daysBetween, dueLabel } from "@/lib/recurrence-dates"
+import { ENDED_STATUSES, unrecorded } from "@/lib/recurring-lifecycle"
+import { endedBefore, inLedger } from "@/lib/terms"
+import { finishOccurrence } from "./actions"
+
+export type ListedItem = RecurringItem & { entity: Entity; contract: Contract | null; logs: RecurringLog[]; payments: { due: string | null }[]; expenses: { occurrenceDate: string | null }[] }
+/** What the lists need besides the item itself: its contract, and the day it ended, and what was paid for each period. */
+export const listed = { entity: true, contract: true, logs: { where: { action: { in: ["取消", "完成"] } }, orderBy: { createdAt: "desc" } }, payments: { where: inLedger, select: { due: true } }, expenses: { where: inLedger.expense, select: { occurrenceDate: true } } } satisfies Prisma.RecurringItemInclude
+const isOver = (i: ListedItem) => i.status === "有效" && endedBefore(i, i.nextDue)
+export const isEnded = (i: ListedItem) => ENDED_STATUSES.includes(i.status) || isOver(i)
+const isLate = (i: ListedItem, today: string) => i.status === "有效" && !isOver(i) && !i.autoGenerate && i.nextDue < today
+/** Whether someone still has to do something: a period is overdue, or was finished without its payment. */
+export const isWaiting = (i: ListedItem, today: string) => isLate(i, today) || unrecorded(i).length > 0
+
+/** The items of one page. `keep` holds the filters to stay in place, and `soon` also marks what is due within that many days. */
+export function ItemTable({ items, page, keep = "", ended, today, soon = -1, empty }: { items: ListedItem[]; page: string; keep?: string; ended: boolean; today: string; soon?: number; empty: string }) {
+  return <DataTable headers={["事项","所属主体",ended ? "结束日期" : "下次到期","周期","状态","预计金额","操作"]} numeric={[5]} fit={[3]} empty={ended ? "没有已取消或已完成的事项" : empty} rows={items.map(i => { const days = daysBetween(today, i.nextDue), running = i.status === "有效" && !isOver(i), missing = unrecorded(i); return [
+      <span key="title"><Link href={page + "?open=" + i.id + keep} scroll={false}><strong>{i.title}</strong></Link><small>{i.contract?.title ?? i.type}</small></span>, i.entity.name,
+      <span key="due">{isOver(i) ? i.contract!.endedOn : ended ? i.logs[0]?.date ?? i.nextDue : i.nextDue}{running && (days < 0 ? !i.autoGenerate : days <= soon) && <><br/><span className={"badge " + (days < 0 ? "bad" : "warn")}>{dueLabel(days)}</span></>}</span>,
+      i.frequency === "每 N 月" ? `每 ${i.intervalMonths} 月` : i.frequency,
+      <span key="status">{!(running && missing.length) && <Badge>{isOver(i) ? "已结束" : isLate(i, today) ? "待处理" : i.status}</Badge>}{missing.length > 0 && <Link href={page + "?open=" + i.id + keep} scroll={false}><span className="badge warn">{missing.length > 1 ? `${missing.length} 期` : missing[0]} 未登记支出</span></Link>}{isOver(i) && <small>合同已终止</small>}</span>, i.amount != null && i.currency ? formatMoney(i.amount,i.currency) + " " + i.currency : "—",
+      <span key="actions" className="row-actions"><Link href={page + "?open=" + i.id + keep} scroll={false}>每期明细</Link><Link href={page + "?edit=" + i.id + keep} scroll={false}>编辑</Link><Link href={page + "?manage=" + i.id + keep} scroll={false}>{ended && !isOver(i) ? "历史" : i.status === "暂停" ? "恢复或取消" : "暂停或取消"}</Link>
+        {running && !i.autoGenerate && <form action={finishOccurrence}><input type="hidden" name="id" value={i.id}/><input type="hidden" name="priorDue" value={i.nextDue}/><button className="link">完成本期</button></form>}</span>,
+    ]; })}/>
+}

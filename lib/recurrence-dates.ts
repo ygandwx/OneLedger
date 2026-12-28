@@ -1,7 +1,14 @@
 import { addDays, dateInMonth } from "./calendar"
 
 export const FREQUENCIES = ["一次性", "每月", "每季", "每年", "每 N 月"] as const
-export const ITEM_TYPES = ["订阅", "年报", "年审", "税务申报", "地址续费", "秘书费", "其他"] as const
+/** Business income and spending, kept on the page of repeating items. */
+export const BUSINESS_TYPES = ["订阅", "其他"] as const
+/** What a company has to file or renew to stay registered, kept in the compliance calendar. */
+export const COMPANY_TYPES = ["年报", "年审", "税务申报", "地址续费", "秘书费", "会员年费"] as const
+export const ITEM_TYPES = [...BUSINESS_TYPES, ...COMPANY_TYPES] as const
+export const isCompanyItem = (type: string) => COMPANY_TYPES.some(t => t === type)
+/** The page an item is listed and handled on. */
+export const itemPage = (type: string) => isCompanyItem(type) ? "/compliance" : "/recurring"
 export function followingDue(date: string, frequency: string, intervalMonths: number, anchorDay: number) {
   if (frequency === "一次性") return null
   const monthly: Record<string, number> = { "每月": 1, "每季": 3, "每年": 12, "每 N 月": intervalMonths }

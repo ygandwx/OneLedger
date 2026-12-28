@@ -1,4 +1,4 @@
-import type { Prisma, RecurringItem } from "@prisma/client"
+import type { Prisma, RecurringItem, RecurringLog } from "@prisma/client"
 import { validDate } from "@/lib/calendar"
 import { InvalidRecord } from "@/lib/invalid-record"
 import { settleNotices } from "@/lib/notices"
@@ -6,6 +6,24 @@ import { followingDue } from "@/lib/recurrence-dates"
 
 type Tx = Prisma.TransactionClient
 export const ENDED_STATUSES = ["已取消", "已完成"]
+/** Written on a finished occurrence that cost nothing, so nobody is asked for its entry. */
+export const NO_COST = "没有支出"
+
+/** Whether an occurrence normally costs something: one with an expected amount does, a mere filing does not. */
+export const costs = (item: Pick<RecurringItem, "amount" | "type">) => item.amount !== null ? item.amount > 0n : !["年报", "税务申报"].includes(item.type)
+
+type Finished = Pick<RecurringItem, "amount" | "type"> & { logs: Pick<RecurringLog, "action" | "occurrence" | "reason">[]; payments: { due: string | null }[]; expenses: { occurrenceDate: string | null }[] }
+/** The occurrences that were finished without an entry of what was paid, oldest first. */
+export function unrecorded(item: Finished) {
+  if (!costs(item)) return []
+  const paid = new Set([...item.payments.map(p => p.due), ...item.expenses.map(e => e.occurrenceDate)])
+  return [...new Set(item.logs.flatMap(l => l.action === "完成" && l.reason !== NO_COST && l.occurrence && !paid.has(l.occurrence) ? [l.occurrence] : []))].sort()
+}
+
+/** Notes that a finished occurrence cost nothing. */
+export async function markNoCost(tx: Tx, id: string, due: string) {
+  if (!(await tx.recurringLog.updateMany({ where: { recurringId: id, action: "完成", occurrence: due }, data: { reason: NO_COST } })).count) throw new InvalidRecord("这一期还没有完成，请刷新核对")
+}
 
 /** Moves on to the next occurrence. Returns false when that occurrence was already dealt with, for example by a second click. */
 export async function finishItem(tx: Tx, id: string, due: string, today: string) {
@@ -15,6 +33,8 @@ export async function finishItem(tx: Tx, id: string, due: string, today: string)
   const moved = await tx.recurringItem.updateMany({ where: { id, status: "有效", nextDue: due }, data: nextDue ? { nextDue } : { status: "已完成" } })
   if (!moved.count) return false
   await tx.recurringLog.create({ data: { recurringId: id, action: "完成", date: today, occurrence: due } })
+  // The company's profile shows the same day.
+  if (nextDue && item.complianceKey === "agent") await tx.companyProfile.updateMany({ where: { entityId: item.entityId, agentExpiresOn: due }, data: { agentExpiresOn: nextDue } })
   await settleNotices(tx, "周期事项", id, due)
   return true
 }

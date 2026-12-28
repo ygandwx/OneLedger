@@ -138,3 +138,40 @@ test("暂停后恢复不补记中间各期，取消时提示待确认支出", as
   await lib.runDaily("2027-03-01")
   assert.equal(await db.expense.count({ where: { recurringId: "sub" } }), 1)
 })
+
+test("公司事项列在合规日历，商业收支列在周期事项，提醒各自打开对应页面", async () => {
+  const { itemPage, BUSINESS_TYPES, COMPANY_TYPES } = await import("../lib/recurrence-dates")
+  assert.deepEqual([...BUSINESS_TYPES].map(itemPage), ["/recurring", "/recurring"])
+  assert.ok(COMPANY_TYPES.every(t => itemPage(t) === "/compliance"))
+  await item("filing", { type: "年报", nextDue: "2026-12-20" }); await item("server", { type: "订阅", nextDue: "2026-12-26", reminderDays: "1" })
+  const events = (await lib.dueEvents(TODAY, 5)).filter(e => ["filing", "server"].includes(e.id))
+  assert.deepEqual(events.map(e => [e.kind, e.label, e.href]), [["周期事项", "合规事项", "/compliance?open=filing"], ["周期事项", undefined, "/recurring?open=server"]])
+})
+
+test("完成注册代理续费后，公司档案的到期日一起顺延", async () => {
+  await db.entity.create({ data: { id: "agent-co", type: "公司", name: "代理测试", profile: { create: { fullName: "Agent Test LLC", agentExpiresOn: "2026-12-12" } } } })
+  const yearly = { entityId: "agent-co", type: "地址续费", frequency: "每年", anchorDay: 12, nextDue: "2026-12-12" }
+  await item("agent", { ...yearly, complianceKey: "agent" }); await item("other", yearly)
+  const expires = async () => (await db.companyProfile.findUniqueOrThrow({ where: { entityId: "agent-co" } })).agentExpiresOn
+  await db.$transaction(tx => lib.finishItem(tx, "other", "2026-12-12", TODAY))
+  assert.equal(await expires(), "2026-12-12")
+  await db.$transaction(tx => lib.finishItem(tx, "agent", "2026-12-12", TODAY))
+  assert.equal(await expires(), "2027-12-12")
+})
+
+test("完成但没有登记支出的期次会列出来，登记或标明没有支出后不再提示", async () => {
+  const load = (id: string) => db.recurringItem.findUniqueOrThrow({ where: { id }, include: { logs: true, payments: { select: { due: true } }, expenses: { select: { occurrenceDate: true } } } })
+  const finish = (id: string, due: string) => db.$transaction(tx => lib.finishItem(tx, id, due, TODAY))
+  await item("host", { type: "订阅", amount: 100n, currency: "CNY", nextDue: "2026-10-31" })
+  assert.deepEqual(lib.unrecorded(await load("host")), [])
+  await finish("host", "2026-10-31"); await finish("host", "2026-11-30")
+  assert.deepEqual(lib.unrecorded(await load("host")), ["2026-10-31", "2026-11-30"])
+  assert.deepEqual(lib.unrecorded({ ...await load("host"), payments: [{ due: "2026-10-31" }] }), ["2026-11-30"])
+  await db.$transaction(tx => lib.markNoCost(tx, "host", "2026-10-31"))
+  assert.deepEqual(lib.unrecorded(await load("host")), ["2026-11-30"])
+  await assert.rejects(db.$transaction(tx => lib.markNoCost(tx, "host", "2026-12-31")), /还没有完成/)
+  // A filing without an amount costs nothing, unlike a renewal whose price is not known yet.
+  await item("report", { type: "年报" }); await item("renewal", { type: "地址续费" })
+  await finish("report", "2026-09-30"); await finish("renewal", "2026-09-30")
+  assert.deepEqual([lib.unrecorded(await load("report")), lib.unrecorded(await load("renewal"))], [[], ["2026-09-30"]])
+})
