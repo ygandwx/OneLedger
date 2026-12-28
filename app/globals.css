@@ -119,6 +119,13 @@ summary { cursor: pointer; font-weight: 550; }
 .channel .grid > div > button.link { margin: 6px 0; }
 .channel .grid p { margin: 0 0 6px; }
 .channel-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.channel .connected { margin: 14px 0 16px; padding: 12px 14px; background: var(--head); border: 1px solid var(--line); border-radius: 6px; }
+.template { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px 24px; margin: 14px 0; }
+.template-field { margin-bottom: 16px; }
+.template-field .segments { margin-top: 6px; }
+.template-field .segments button { min-height: 30px; padding: 2px 8px; font-size: 13px; }
+.template-preview { padding: 12px 14px; background: var(--head); border: 1px solid var(--line); border-radius: 6px; overflow-wrap: anywhere; }
+.template-preview p { margin: 8px 0 0; white-space: pre-wrap; }
 .segments { display: flex; flex-wrap: wrap; gap: 6px; }
 .segments button { background: var(--paper); border-color: var(--line-strong); color: #35404f; font-weight: 400; }
 .segments button:hover { background: var(--bg); }

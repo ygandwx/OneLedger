@@ -6,7 +6,7 @@ import { clearNotifyChannel, findChats, saveNotifyChannel, type ChannelResult } 
 type Common = { enabled: boolean; hasSecret: boolean; fromEnv: boolean; status: string; problem: string };
 
 /** What was typed stays in place when saving fails; the token or password is emptied once it is stored. */
-function ChannelForm({ id, title, intro, enabled, hasSecret, fromEnv, status, problem, onSaved, children }: Common & { id: string; title: string; intro: ReactNode; onSaved: () => void; children: ReactNode }) {
+function ChannelForm({ id, title, intro, enabled, hasSecret, fromEnv, status, problem, connected, onSaved, children }: Common & { connected?: ReactNode; id: string; title: string; intro: ReactNode; onSaved: () => void; children: ReactNode }) {
   const [on, setOn] = useState(enabled || !hasSecret);
   const [result, setResult] = useState<ChannelResult | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -34,6 +34,7 @@ function ChannelForm({ id, title, intro, enabled, hasSecret, fromEnv, status, pr
     <div className="channel-head"><h2>{title}</h2><span className={"badge" + (enabled && hasSecret ? " good" : "")}>{!hasSecret ? "未配置" : enabled ? "已启用" : "已停用"}</span></div>
     <p className="muted">{intro}</p>
     {fromEnv && <p className="muted">目前使用 .env 文件里的配置。在这里保存后，以这里的为准。</p>}
+    {hasSecret && connected}
     <form onSubmit={submit}>
       <input type="hidden" name="channel" value={id}/>
       <div className="grid">{children}</div>
@@ -53,12 +54,15 @@ function SecretField({ label, hasSecret, value, onChange, hint }: { label: strin
   return <label>{label}<input type="password" name="secret" autoComplete="new-password" maxLength={500} required={!hasSecret} value={value} placeholder={hasSecret ? "已保存，留空则不修改" : ""} onChange={event => onChange(event.target.value)}/><small>{hint}</small></label>;
 }
 
-export function TelegramForm({ chatId: savedChat, ...common }: Common & { chatId: string }) {
+export function TelegramForm({ chatId: savedChat, bot, chat, ...common }: Common & { chatId: string; bot?: { name: string; username: string }; chat?: string }) {
   const [secret, setSecret] = useState("");
   const [chatId, setChatId] = useState(savedChat);
   const [found, setFound] = useState<Awaited<ReturnType<typeof findChats>> | null>(null);
   const [looking, look] = useTransition();
   return <ChannelForm {...common} id="Telegram" title="Telegram 通知" onSaved={() => { setSecret(""); setFound(null); }}
+    connected={<dl className="facts connected">
+      <div><dt>已绑定的机器人</dt><dd>{bot ? <>{bot.name}{bot.username && <> · <a href={"https://t.me/" + bot.username} target="_blank" rel="noopener noreferrer">@{bot.username}</a></>}</> : "暂时读不到，请核对令牌或稍后刷新"}</dd></div>
+      <div><dt>发送到</dt><dd>{chat ? `${chat} · ${savedChat}` : `会话 ${savedChat}`}</dd></div></dl>}
     intro={<>在 Telegram 里找 <a href="https://t.me/BotFather" target="_blank" rel="noopener noreferrer">@BotFather</a> 发送 /newbot 创建机器人，填入它给的令牌。然后给新机器人发一条消息，再点「查找会话 ID」。</>}>
     <SecretField label="机器人令牌" hasSecret={common.hasSecret} value={secret} onChange={setSecret} hint="保存后不再显示。"/>
     <div><label>会话 ID<input name="chatId" required maxLength={65} autoComplete="off" value={chatId} onChange={event => setChatId(event.target.value)}/></label>

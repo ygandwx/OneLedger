@@ -3,8 +3,10 @@ import { refresh } from "next/cache"
 import { redirect } from "next/navigation"
 import { requireUser } from "@/lib/auth"
 import { db } from "@/lib/db"
-import { CHANNELS, deliver, readChannel, readChannelForm, saveChannel, type ChannelId } from "@/lib/notify-channels"
-import { recentChats } from "@/lib/notify-send"
+import { CHANNELS, deliver, nameTelegram, readChannel, readChannelForm, saveChannel, type ChannelId } from "@/lib/notify-channels"
+import { recentChats, type TelegramConfig } from "@/lib/notify-send"
+import { defaultTemplate, renderSummary, sampleDay, sampleEvents, templateProblem, type Template } from "@/lib/notify-template"
+import { readTemplate, saveTemplate } from "@/lib/notify-template-store"
 
 export type ChannelResult = { ok: boolean; message: string; saved?: boolean }
 const reason = (error: unknown) => error instanceof Error ? error.message : "操作失败，请重试"
@@ -21,13 +23,29 @@ export async function saveNotifyChannel(form: FormData): Promise<ChannelResult> 
   try {
     const id = channelId(form.get("channel"))
     const data = readChannelForm(form, await readChannel(id))
+    if (id === "Telegram") data.config = await nameTelegram(data.config as Partial<TelegramConfig>, data.secret)
     await saveChannel(id, data)
     saved = true
     if (form.get("intent") !== "test") return { ok: true, saved, message: data.enabled ? "已保存，到期提醒会发到这里" : "已保存，目前没有启用" }
-    await deliver(await readChannel(id), "OneLedger 测试", "OneLedger 提醒测试成功。")
+    const sample = renderSummary(await readTemplate(), sampleEvents, sampleDay, 3900)
+    await deliver(await readChannel(id), "【测试】" + sample.subject, "【测试，以下为示例数据】\n" + sample.message)
     return { ok: true, saved, message: "已保存，测试消息已发送，请查收" + (data.enabled ? "" : "。目前没有启用，不会发送到期提醒") }
   } catch (error) { return { ok: false, saved, message: (saved ? "设置已保存，但测试没有成功：" : "") + reason(error) } }
   finally { if (saved) refresh() }
+}
+
+export async function saveNotifyTemplate(input: Template): Promise<ChannelResult> {
+  await requireUser()
+  try {
+    const text = (value: unknown) => String(value ?? "").replace(/\r\n/g, "\n")
+    const template = { subject: text(input?.subject), body: text(input?.body), item: text(input?.item) }
+    const problem = templateProblem(template)
+    if (problem) return { ok: false, message: problem }
+    const builtIn = template.subject === defaultTemplate.subject && template.body === defaultTemplate.body && template.item === defaultTemplate.item
+    await saveTemplate(builtIn ? null : template)
+    refresh()
+    return { ok: true, message: "模板已保存，从下一次汇总开始使用。点上面的「保存并发送测试」可以看实际效果" }
+  } catch { return { ok: false, message: "保存失败，请重试" } }
 }
 
 /** Forgets the token or password as well. */

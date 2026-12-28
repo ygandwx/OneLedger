@@ -1,14 +1,15 @@
 import { createTransport } from "nodemailer"
 
-export type TelegramConfig = { chatId: string }
+/** bot and chat are what Telegram calls them, kept to show what is connected. */
+export type TelegramConfig = { chatId: string; bot?: { name: string; username: string }; chat?: string }
 export type MailConfig = { host: string; port: number; security: "ssl" | "starttls"; username: string; from: string; to: string[] }
 
 // Errors never carry the address of the request, because Telegram authenticates through its path.
-async function callTelegram(token: string, method: string, body: object) {
+async function callTelegram(token: string, method: string, body: object, timeout = 12000) {
   let response: Response
   try {
     response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store", body: JSON.stringify(body), signal: AbortSignal.timeout(12000),
+      method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store", body: JSON.stringify(body), signal: AbortSignal.timeout(timeout),
     })
   } catch { throw Error("连不上 Telegram，无法确认消息是否送达，请检查服务器网络") }
   const answer = await response.json().catch(() => null) as { ok?: boolean; result?: unknown } | null
@@ -23,14 +24,25 @@ export async function sendTelegram(token: string, { chatId }: TelegramConfig, te
   await callTelegram(token, "sendMessage", { chat_id: chatId, text })
 }
 
-type Chat = { id: number; title?: string; first_name?: string; last_name?: string; username?: string }
+type Chat = { id: number; type?: string; title?: string; first_name?: string; last_name?: string; username?: string }
+const chatName = (chat: Chat) => chat.title || [chat.first_name, chat.last_name].filter(Boolean).join(" ") || chat.username || "未命名会话"
+
+/** Who the token belongs to and which chat it writes to. The chat stays empty when the bot cannot see it. */
+export async function describeTelegram(token: string, chatId: string): Promise<Pick<TelegramConfig, "bot" | "chat">> {
+  const [me, chat] = await Promise.all([
+    callTelegram(token, "getMe", {}, 4000) as Promise<{ first_name?: string; username?: string }>,
+    (callTelegram(token, "getChat", { chat_id: chatId }, 4000) as Promise<Chat>).catch(() => null),
+  ])
+  const kind = chat && ({ private: "私聊", group: "群组", supergroup: "群组", channel: "频道" }[chat.type ?? ""])
+  return { bot: { name: me.first_name || "未命名机器人", username: me.username ?? "" }, chat: chat ? chatName(chat) + (kind ? `（${kind}）` : "") : "" }
+}
 /** The chats that recently wrote to the bot, newest first, so the user can pick theirs. */
 export async function recentChats(token: string) {
   const updates = await callTelegram(token, "getUpdates", { limit: 100 }) as Record<string, { chat?: Chat }>[]
   const chats = new Map<number, string>()
   for (const update of [...updates].reverse()) for (const part of Object.values(update)) {
     const chat = part?.chat
-    if (chat && !chats.has(chat.id)) chats.set(chat.id, chat.title || [chat.first_name, chat.last_name].filter(Boolean).join(" ") || chat.username || "未命名会话")
+    if (chat && !chats.has(chat.id)) chats.set(chat.id, chatName(chat))
   }
   return [...chats].map(([id, name]) => ({ id: String(id), name }))
 }
