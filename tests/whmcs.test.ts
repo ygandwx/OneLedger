@@ -8,7 +8,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { PrismaClient } from "@prisma/client"
 import { ACTIONS, dayOf, listOf, plain, siteUrl, transport } from "../lib/whmcs-api"
-import { amountText, chargedFee, compareShare, fitInvoice, invoiceState, invoiceTrouble, leasesFor, left, linePeriod, oddFee, paidBefore, ratedFee, readLog, sumAmounts, unexplained } from "../lib/whmcs-terms"
+import { amountText, chargedFee, compareShare, fitInvoice, invoiceState, invoiceTrouble, leasesFor, left, linePeriod, netOf, oddFee, paidBefore, ratedFee, readLog, sumAmounts, unexplained } from "../lib/whmcs-terms"
 import { balances } from "../lib/intercompany"
 import { mockStripe, mockWhmcs } from "./whmcs-mock"
 
@@ -472,4 +472,8 @@ test("一份账单续几份租用，合计与账单金额核对", () => {
   const used = { ...invoice, used: [{ leaseId: "a", name: "", amount: "100", currency: "USD" }] }
   assert.deepEqual(leasesFor(used, [lease("a", "100"), lease("b", "50")]), { ids: ["b"], even: true })
   assert.deepEqual([compareShare(used, [lease("b", "30")]), compareShare(invoice, [lease("b", "1,000")])!.gap, compareShare(invoice, [lease("b", "x")]), compareShare(invoice, [lease("b", "30", { currency: "EUR" })]), compareShare(invoice, [lease("b", "")])!.sum], [{ taken: "100", sum: "30", gap: "20" }, "-850", null, null, "0"])
+  // A lease priced in another currency is left aside, and a refund lowers what there is to share.
+  assert.deepEqual(leasesFor(invoice, [lease("a", "120"), lease("b", "30"), lease("eur", "30", { currency: "EUR" })]), { ids: ["a", "b"], even: true })
+  const items = JSON.stringify([{ text: "Server", amount: "150" }, { text: "Payment Processing Fee", amount: "10" }])
+  assert.deepEqual(["0", "40"].map(refunded => netOf({ total: "100", credit: "60", refunded, items, currency: "USD" }, "Payment Processing Fee")), ["150", "110"])
 })

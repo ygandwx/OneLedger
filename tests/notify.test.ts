@@ -42,7 +42,7 @@ before(async () => {
 })
 beforeEach(async () => {
   calls = []; reply = () => Response.json({ ok: true, result: {} })
-  await db.notifyChannel.deleteMany(); await db.telegramBot.deleteMany(); await db.notifyTemplate.deleteMany(); await db.notification.deleteMany()
+  await db.notifyRule.deleteMany(); await db.notifyReport.deleteMany(); await db.preference.deleteMany(); await db.notifyChannel.deleteMany(); await db.telegramBot.deleteMany(); await db.notifyTemplate.deleteMany(); await db.notification.deleteMany()
 })
 after(async () => { globalThis.fetch = realFetch; await db.$disconnect(); rmSync(dir, { recursive: true, force: true }) })
 
@@ -204,4 +204,82 @@ test("缺少名称的机器人补查一次并留存；查询失败时不影响�
   calls = []
   assert.deepEqual(await named(), ["提醒"])
   assert.equal(calls.length, 0)
+})
+
+const settings = () => import("../lib/notify-settings")
+const every = async (changes: Record<string, string> = {}) => { const { TOPICS } = await settings(); return form({ time: "09:00", ...Object.fromEntries(TOPICS.flatMap(t => [["telegram:" + t.id, "on"], ["mail:" + t.id, "on"]])), ...changes }) }
+const texts = () => calls.map(c => String(c.body.text))
+
+test("错过的提前提醒补一次，之后不重复；同一天再检查只发新增的", async () => {
+  reply = names(); await bots.addBot(token, "42"); calls = []
+  const item = { entityId: "hk", type: "税务申报", frequency: "每年", anchorDay: 31, nextDue: "2026-12-31", reminderDays: "30,7,1" }
+  await runDaily("2026-12-10")
+  assert.equal(calls.length, 0)
+  // Added 20 days ahead, after the 30th day before had gone by.
+  await db.recurringItem.create({ data: { ...item, id: "late", title: "补发事项" } })
+  await runDaily("2026-12-11"); await runDaily("2026-12-12"); await runDaily("2026-12-12")
+  assert.equal(calls.length, 1); assert.match(texts()[0], /还有 20 天）香港公司 · 补发事项/)
+  await runDaily("2026-12-24")
+  assert.equal(texts().filter(t => /还有 7 天.*补发事项/.test(t)).length, 1)
+  calls = []
+  await db.recurringItem.create({ data: { ...item, id: "later", title: "当天新增" } })
+  await runDaily("2026-12-24")
+  assert.equal(calls.length, 1); assert.match(texts()[0], /当天新增/); assert.doesNotMatch(texts()[0], /补发事项|年审/)
+  await db.recurringItem.deleteMany({ where: { id: { in: ["late", "later"] } } })
+})
+
+test("按类别选择发送方式、提前天数和逾期频率，站内通知照常保留", async () => {
+  const { goesOut, readRules, saveRules, topicOf, TOPICS } = await settings(), { ITEM_TYPES } = await import("../lib/recurrence-dates")
+  assert.deepEqual([...ITEM_TYPES].map(t => topicOf("周期事项", t)).filter(t => t === "周期事项").length, 2)
+  assert.ok([...TOPICS.flatMap(t => t.kinds ?? [])].every(kind => topicOf(kind)))
+  reply = names(); await bots.addBot(token, "42"); calls = []
+  const off = await every({ "days:年报和年审": "3，15" }); off.delete("telegram:年报和年审")
+  await saveRules(off)
+  assert.equal((await readRules())["年报和年审"].days, "15,3")
+  assert.equal(await db.notifyRule.count(), 1)
+  await runDaily("2026-12-05")
+  assert.equal(calls.length, 0); assert.equal(await db.notification.count({ where: { channel: "站内", itemId: "audit", daysBefore: 15 } }), 1)
+  await saveRules(await every({ "overdue:年报和年审": "每周" }))
+  const rules = await readRules(), days = (kind: "Telegram" | "邮件") => [3, 0, -1, -2, -7, -8, -15].filter(d => goesOut(rules, "年报和年审", d, kind))
+  assert.deepEqual([days("Telegram"), days("邮件")], [[3, 0, -1, -8, -15], [3, 0, -1, -8, -15]])
+  for (const [bad, message] of [[{ "days:税务申报": "abc" }, /税务申报/], [{ "days:税务申报": "400" }, /365/], [{ time: "25:00" }, /时间/]] as const) await assert.rejects(async () => saveRules(await every(bad)), message)
+})
+
+test("报告涵盖上一个完整的周期，错过的时间补发最近一期", async () => {
+  const { latestPeriod } = await settings(), at = (today: string, time = "10:00") => ({ today, time })
+  const p = (...args: Parameters<typeof latestPeriod>) => Object.values(latestPeriod(...args)).join(" ")
+  // 2026-12-28 is a Monday.
+  assert.deepEqual([p("日报", 1, "09:00", at("2027-01-01")), p("日报", 1, "11:00", at("2027-01-01")), p("周报", 1, "09:00", at("2026-12-28")), p("周报", 1, "11:00", at("2026-12-28")), p("周报", 7, "09:00", at("2026-12-28"))],
+    ["2026-12-31 2026-12-31", "2026-12-30 2026-12-30", "2026-12-21 2026-12-27", "2026-12-14 2026-12-20", "2026-12-14 2026-12-20"])
+  assert.deepEqual([p("月报", 1, "09:00", at("2027-01-01")), p("月报", 5, "09:00", at("2027-01-04")), p("季报", 1, "09:00", at("2027-02-10")), p("季报", 3, "09:00", at("2027-01-02")), p("年报", 1, "09:00", at("2027-06-01")), p("年报", 9, "09:00", at("2027-01-08"))],
+    ["2026-12-01 2026-12-31", "2026-11-01 2026-11-30", "2026-10-01 2026-12-31", "2026-07-01 2026-09-30", "2026-01-01 2026-12-31", "2025-01-01 2025-12-31"])
+})
+
+test("到点检查并发送报告，每期一次；失败后半小时再试", async () => {
+  const { notifyTick } = await import("../lib/reminders"), { saveReports, REPORT_KINDS } = await settings(), { writeReport, splitText } = await import("../lib/notify-reports")
+  const zone = process.env.TZ; process.env.TZ = "Asia/Shanghai"
+  try {
+    reply = names(); await bots.addBot(token, "42"); calls = []
+    const at = (text: string) => new Date(text + ":00+08:00")
+    const plan = (changes: Record<string, string>) => form({ ...Object.fromEntries(REPORT_KINDS.flatMap(k => [["time:" + k, "09:30"], ["day:" + k, "1"], ["telegram:" + k, "on"], ["parts:" + k, "公司合规"]])), ...changes })
+    await saveReports(plan({ "on:周报": "on" }), at("2026-12-14T12:00"))
+    // Turned on after this week's time, so it starts next week.
+    await notifyTick(at("2026-12-19T08:59")); assert.equal(calls.length, 0)
+    await notifyTick(at("2026-12-20T09:00")); assert.equal(calls.length, 1); assert.match(texts()[0], /今天到期.*年审/)
+    await notifyTick(at("2026-12-20T09:01")); assert.equal(calls.length, 1)
+    reply = () => Response.json({ ok: false }, { status: 500 })
+    await assert.rejects(notifyTick(at("2026-12-21T09:30")), /500/)
+    reply = names(); calls = []
+    await notifyTick(at("2026-12-21T09:45")); assert.equal(calls.length, 0)
+    await notifyTick(at("2026-12-21T10:00")); await notifyTick(at("2026-12-21T10:01"))
+    assert.deepEqual(texts().map(t => t.split("\n")[0]).sort(), ["OneLedger 周报 · 2026-12-14 至 2026-12-20", "OneLedger · 2026-12-21"].sort())
+    assert.match(texts().join("\n"), /【公司合规】\n2026-12-20（已逾期 1 天）香港公司 · 年审/)
+  } finally { process.env.TZ = zone; if (zone === undefined) delete process.env.TZ }
+  await assert.rejects(saveReports(form({ "time:日报": "09:00", "on:日报": "on", "telegram:日报": "on" })), /内容/)
+  const cat = await db.category.findFirstOrThrow(), entry = { ownerId: "hk", payerId: "hk", categoryId: cat.id, date: "2026-11-05", status: "已入账", originalCurrency: "HKD", bookedCurrency: "HKD" }
+  await db.expense.createMany({ data: [{ ...entry, kind: "收入", originalAmount: 50000n, bookedAmount: 50000n }, { ...entry, kind: "支出", originalAmount: 62000n, bookedAmount: 62000n }, { ...entry, kind: "支出", date: "2026-12-01", originalAmount: 1n, bookedAmount: 1n }] })
+  const { subject, message } = await writeReport("月报", ["收支合计", "各主体收支", "租用变动"], { start: "2026-11-01", end: "2026-11-30" }, "2026-12-01")
+  assert.equal(subject, "OneLedger 月报 · 2026-11-01 至 2026-11-30")
+  assert.match(message, /【收支合计】\nHKD 收入 500.00，支出 620.00，净额 -120.00/); assert.match(message, /香港公司：HKD 收入 500.00/); assert.match(message, /【租用变动】\n没有$/)
+  assert.deepEqual([splitText("aa\nbb\ncc", 5), splitText("abcdef", 4)], [["aa\nbb", "cc"], ["abcd", "ef"]])
 })

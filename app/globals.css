@@ -163,6 +163,19 @@ summary { cursor: pointer; font-weight: 550; }
 .segments button:hover { background: var(--bg); }
 .segments button[aria-pressed=true] { border-color: var(--brand); background: var(--brand-soft); color: var(--brand); font-weight: 600; }
 
+.rules td.tick, .rules th.tick { width: 84px; }
+.rules input:not([type=checkbox]) { min-width: 130px; }
+.rules select { min-width: 104px; }
+.panel-pad { padding: 16px 20px; }
+.report { padding: 16px 0; border-top: 1px solid var(--line); }
+.report-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; }
+.report-head label { min-width: 72px; font-size: 14px; font-weight: 600; }
+.report-head > span { margin-right: auto; }
+.report-body { margin-top: 12px; }
+.report:not(:has(.report-on:checked)) .report-body { display: none; }
+.report .checks { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 12px; }
+.sent-text { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
 /* Tables */
 .table-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }

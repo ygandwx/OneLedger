@@ -24,7 +24,7 @@ export function JointRow({ row: r, change }: { row: Joint & { chosen: boolean };
 /** Holds the chosen renewals against the invoice. A difference is told, and stops nothing. */
 export function ShareCheck({ invoice, chosen }: { invoice: RenewalInvoice; chosen: { amount: string; currency: string }[] }) {
   const c = compareShare(invoice, chosen), show = (amount: string) => showAmount(amount, invoice.currency), gap = Number(c?.gap ?? 0);
-  return <p className={"notice" + (c && gap ? " warning" : "")} role="status">账单 {invoice.name} 不含手续费 {show(invoice.net)}{!c ? "。币种不同或金额没有填好，没有核对合计。" : <>{Number(c.taken) !== 0 && `，之前已续 ${show(c.taken)}`}，这次续费合计 {show(c.sum)}。{!gap ? "金额一致。" : gap > 0 ? `账单还有 ${show(c.gap)} 没有对应的租用，可以以后再续。` : `续费合计比账单多 ${show(c.gap.replace("-", ""))}，请核对。`}</>}</p>;
+  return <p className={"notice" + (c && gap ? " warning" : "")} role="status">账单 {invoice.name} 不含手续费 {show(invoice.net)}{Number(invoice.refunded) > 0 && `（已扣除退款 ${show(invoice.refunded)}）`}{!c ? "。币种不同或金额没有填好，没有核对合计。" : <>{Number(c.taken) !== 0 && `，之前已续 ${show(c.taken)}`}，这次续费合计 {show(c.sum)}。{!gap ? "金额一致。" : gap > 0 ? `账单还有 ${show(c.gap)} 没有对应的租用，可以以后再续。` : `续费合计比账单多 ${show(c.gap.replace("-", ""))}，请核对。`}</>}</p>;
 }
 
 /** Renews one lease, by hand or with an invoice the customer paid in WHMCS. Other leases the same invoice carries on can be renewed along with it. */
@@ -35,10 +35,12 @@ export function Renew({ lease, customerId, others, next, payable }: { lease: { i
   const invoice = usable.find(i => i.id === chosen), joined = along.filter(r => r.chosen), many = joined.length > 0, field = (name: string) => many ? `${name}:${lease.id}` : name;
   function rank(i: { fit: { exact: boolean } | null }) { return i.fit ? i.fit.exact ? 2 : 1 : 0; }
   function choose(id: string) {
-    const picked = usable.find(i => i.id === id), fit = picked?.fit, even = Boolean(picked && fit && leasesFor(picked, [lease, ...others]).even);
-    setChosen(id); setEnd(fit?.expiresOn ?? next); setAmount(even ? lease.amount : fit?.amount ?? lease.amount);
+    const picked = usable.find(i => i.id === id), fit = picked?.fit, group = picked && fit ? leasesFor(picked, [lease, ...others]) : null;
+    // Shared with others, a line is more than this lease alone, so its own price is kept.
+    const even = Boolean(group?.even), shared = others.some(o => picked && !usedFor(picked, o.id) && fitInvoice(o, picked));
+    setChosen(id); setEnd(fit?.expiresOn ?? next); setAmount((shared || even) && lease.amount ? lease.amount : fit?.amount ?? lease.amount);
     // The others are offered. They start out chosen only when all prices together are just what the invoice says.
-    setAlong(!picked ? [] : others.flatMap(o => { const theirs = usedFor(picked, o.id) ? null : fitInvoice(o, picked); return theirs ? [{ ...o, next: theirs.expiresOn, chosen: even }] : []; }));
+    setAlong(!picked ? [] : others.flatMap(o => { const theirs = usedFor(picked, o.id) ? null : fitInvoice(o, picked); return theirs ? [{ ...o, next: theirs.expiresOn, chosen: even && o.currency === picked.currency }] : []; }));
   }
   const row = (i: typeof usable[number]) => <li key={i.id}><label className="pick"><input type="radio" name="invoiceId" value={i.id} checked={chosen === i.id} onChange={() => choose(i.id)}/>
     <span><strong>{i.name}</strong> <Badge>{i.state}</Badge> {i.fit && <span className="badge good">{i.fit.exact ? "账期和金额相符" : "账期相符"}</span>} {i.open && <span className="badge warn">未付清</span>} {Number(i.refunded) > 0 && <span className="badge bad">已退款 {showAmount(i.refunded, i.currency)}</span>}

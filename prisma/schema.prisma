@@ -487,6 +487,30 @@ model Preference {
   lastAt       DateTime?
   lastTriedAt  DateTime?
   lastError    String    @default("")
+  // When due items are checked and announced each day. Without a time the one in .env applies.
+  notifyTime      String?
+  notifyCheckedOn String  @default("")
+}
+
+// How one topic of reminders is sent, changed from the usual way. days replaces the days set on each record.
+model NotifyRule {
+  id       String  @id
+  telegram Boolean @default(true)
+  mail     Boolean @default(true)
+  days     String  @default("")
+  overdue  String  @default("每天")
+}
+
+// A regular report. lastPeriod is the first day of the last period it was sent for, or that had gone by when it was turned on.
+model NotifyReport {
+  id         String  @id
+  enabled    Boolean @default(false)
+  day        Int     @default(1)
+  time       String  @default("09:00")
+  telegram   Boolean @default(true)
+  mail       Boolean @default(true)
+  parts      String
+  lastPeriod String  @default("")
 }
 
 // Someone who rents resources or signs contracts. This is not a login.

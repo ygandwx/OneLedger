@@ -7,10 +7,12 @@ import { CERTIFICATE_NOTICE, DOMAIN_NOTICE } from "@/lib/domains"
 import { accountName } from "@/lib/payment"
 import { costs } from "@/lib/recurring-lifecycle"
 import { closedCardStatuses } from "@/lib/records"
+import { readRules, topicOf } from "@/lib/notify-settings"
 import { endedBefore } from "@/lib/terms"
 import { daysBetween, followingDue, isCompanyItem, itemPage, repaymentDates } from "@/lib/recurrence-dates"
 
-export type DueEvent = { kind: string; id: string; date: string; title: string; entity: string; entityId?: string; daysBefore: number; href: string; awaitingFinish?: { next: string | null; costs: boolean }; handle?: boolean; label?: string }
+export type DueEvent = { topic: string; kind: string; id: string; date: string; title: string; entity: string; entityId?: string; daysBefore: number; href: string; awaitingFinish?: { next: string | null; costs: boolean }; handle?: boolean; label?: string }
+/** What is due. For reminders, only what is to be told today: on the due day, and once for every number of days ahead. One that was missed, because the record is new or the server was off, is made up for. */
 export async function dueEvents(today: string, horizon: number, forReminder = false, reader: Prisma.TransactionClient = db): Promise<DueEvent[]> {
   const end = addDays(today, horizon)
   const [items, cards, files, leases, contracts, domains, certificates, bills] = await Promise.all([
@@ -23,16 +25,25 @@ export async function dueEvents(today: string, horizon: number, forReminder = fa
     reader.certificate.findMany({ where: { domain: { archived: false }, expiresOn: { lte: end } }, include: { domain: { include: { entity: true } } } }),
     reader.bill.findMany({ where: { status: "未付", dueOn: { lte: end } }, include: { entity: true } }),
   ])
+  const rules = forReminder ? await readRules(reader) : null, told = new Map<string, number>()
+  if (forReminder) for (const n of await reader.notification.findMany({ where: { channel: "站内", dueDate: { gt: today } }, select: { itemType: true, itemId: true, dueDate: true, daysBefore: true } })) {
+    const key = [n.itemType, n.itemId, n.dueDate].join("/")
+    if (n.daysBefore > daysBetween(today, n.dueDate)) told.set(key, Math.min(told.get(key) ?? n.daysBefore, n.daysBefore))
+  }
   type Owner = { id: string; name: string }
   const result: DueEvent[] = []
-  function push(kind: string, id: string, date: string, title: string, { name: entity, id: entityId }: Owner, href: string, leads = [7, 1], handle = false, more: { label?: string } = {}) {
+  function push(kind: string, id: string, date: string, title: string, { name: entity, id: entityId }: Owner, href: string, leads = [7, 1], handle = false, more: { label?: string; type?: string } = {}) {
     if (date < today || date > end) return
-    const daysBefore = daysBetween(today, date)
-    if (!forReminder || daysBefore === 0 || leads.includes(daysBefore)) result.push({ kind, id, date, title, entity, entityId, href, daysBefore, ...(handle && { handle }), ...more })
+    const daysBefore = daysBetween(today, date), { type, ...shown } = more, topic = topicOf(kind, type)
+    if (rules && daysBefore) {
+      const days = rules[topic]?.days ? rules[topic].days.split(",").map(Number) : leads, lead = Math.min(...days.filter(d => d >= daysBefore))
+      if (lead === Infinity || (told.get([kind, id, date].join("/")) ?? Infinity) <= lead) return
+    }
+    result.push({ topic, kind, id, date, title, entity, entityId, href, daysBefore, ...(handle && { handle }), ...shown })
   }
   // Cards and documents stay listed, and are announced daily, until someone says what happened to them.
   function pushExpiry(kind: string, id: string, date: string, title: string, { name: entity, id: entityId }: Owner, href: string, leads?: number[]) {
-    if (date < today) result.push({ kind, id, date, title, entity, entityId, href, daysBefore: daysBetween(today, date), handle: true })
+    if (date < today) result.push({ topic: topicOf(kind), kind, id, date, title, entity, entityId, href, daysBefore: daysBetween(today, date), handle: true })
     else push(kind, id, date, title, { name: entity, id: entityId }, href, leads, true)
   }
   for (const item of items) {
@@ -41,13 +52,13 @@ export async function dueEvents(today: string, horizon: number, forReminder = fa
     let date: string | null = item.nextDue
     // A reminder-only item stays listed, and is announced daily, until its occurrence is finished.
     if (!item.autoGenerate && date <= today && !endedBefore(item, date)) {
-      result.push({ kind: "周期事项", id: item.id, date, title: item.title, entity: item.entity.name, entityId: item.entityId, href,
+      result.push({ topic: topicOf("周期事项", item.type), kind: "周期事项", id: item.id, date, title: item.title, entity: item.entity.name, entityId: item.entityId, href,
         daysBefore: daysBetween(today, date), awaitingFinish: { next: followingDue(date, item.frequency, item.intervalMonths, item.anchorDay), costs: costs(item) }, ...label })
       date = followingDue(date, item.frequency, item.intervalMonths, item.anchorDay)
     }
     // Catch-up for auto-generated items runs separately; project dates inside the displayed horizon.
     while (date && date <= end && !endedBefore(item, date)) {
-      push("周期事项", item.id, date, item.title, item.entity, href, leads, false, label)
+      push("周期事项", item.id, date, item.title, item.entity, href, leads, false, { ...label, type: item.type })
       date = followingDue(date, item.frequency, item.intervalMonths, item.anchorDay)
     }
   }

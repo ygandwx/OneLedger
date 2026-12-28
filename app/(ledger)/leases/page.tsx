@@ -77,12 +77,13 @@ export default async function Leases({ searchParams }: { searchParams: Promise<Q
       if (group.length === 1) return { id: group[0].customerId, cells: cellsOf(group[0]) };
       // What is over is only counted while something still runs.
       const running = group.filter(l => l.status === "租用中"), main = running.length ? running : group, first = main[0], days = new Set(main.map(l => l.expiresOn)).size, unsigned = running.filter(l => l.contractState === "未签").length;
+      const ending = running.flatMap(l => l.expiresOn < today && l.graceDays !== null ? addDays(l.expiresOn, l.graceDays + 1) : []).sort();
       const sums = [...main.reduce((all, l) => l.amount === null ? all : all.set(`${l.cycleMonths} ${l.currency}`, (all.get(`${l.cycleMonths} ${l.currency}`) ?? 0n) + l.amount), new Map<string, bigint>())];
       return { id: first.customerId, parts: group.map(l => ({ id: l.id, cells: ["", "", ...cellsOf(l).slice(2)] })), cells: [
         <Link key="open" href={"/customers?open=" + first.customerId}><strong><Words>{first.customer.name}</Words></strong></Link>, first.customer.company ? <Words key="company">{first.customer.company}</Words> : "—",
         <span key="resources">{main.map(l => <span key={l.id}>{goods(l)}</span>)}</span>, <span key="owners">{[...new Set(main.map(l => l.entity.name))].map(name => <span key={name} style={{ display: "block" }}>{name}</span>)}</span>,
         sums.length ? <span key="price">{sums.map(([unit, sum]) => <span key={unit} style={{ display: "block" }}>{price(sum, unit.split(" ")[1])}<small>{cycleName(Number(unit.split(" ")[0]))}</small></span>)}</span> : "—",
-        running.length ? <span key="end">{first.expiresOn}{days > 1 && <small>最早到期，共 {days} 个日期</small>}</span> : <span key="end">{main.map(l => l.endedOn ?? "").sort().at(-1)}<small>最近退租</small></span>,
+        running.length ? <span key="end">{first.expiresOn}{days > 1 && <small>最早到期，共 {days} 个日期</small>}{ending.length > 0 && <small className="bad-text">{ending[0]} 自动退租{ending.length > 1 ? `，共 ${ending.length} 份` : ""}</small>}</span> : <span key="end">{main.map(l => l.endedOn ?? "").sort().at(-1)}<small>最近退租</small></span>,
         <span key="state"><Badge>{state(first)}</Badge>{unsigned > 0 && <small>{unsigned} 份合同未签</small>}{main.flatMap(l => troubles.get(l.id) ?? []).map((text, i) => <small key={i} className="bad-text">{text}</small>)}{running.length > 0 && running.length < group.length && <small>另有 {group.length - running.length} 份已退租</small>}</span>,
         running.length > 1 && <Link key="together" href={at({ together: first.customerId })} scroll={false}>一起续费</Link>] };
     })}/></section>

@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { InvalidRecord } from "./invalid-record";
 import { fromMinor, MoneyDecimal } from "./money";
-import { chargedFee, linePeriod, OPEN_STATES, paidBack, type RenewalInvoice, usedFor } from "./whmcs-terms";
+import { linePeriod, netOf, OPEN_STATES, paidBack, type RenewalInvoice, usedFor } from "./whmcs-terms";
 
 type Tx = Prisma.TransactionClient;
 export const invoiceName = (i: { number: string; remoteId: number }) => i.number || "#" + i.remoteId;
@@ -17,7 +17,7 @@ export async function leaseInvoices(reader: Tx, customerId: string): Promise<{ i
     const paid = payments.filter(p => p.siteId === i.siteId && p.invoiceId === i.remoteId && Number(p.amountIn) > 0), byCredit = i.status === "Paid" && Number(i.credit) > 0 && !Number(i.received);
     if (!paid.length && !byCredit) return [];
     const total = new MoneyDecimal(i.total).plus(i.credit).toFixed();
-    return [{ id: i.id, name: invoiceName(i), currency: i.currency, total, net: new MoneyDecimal(total).minus(chargedFee(i.items, i.site.feeItem, total, total, i.currency)).toFixed(), credit: i.credit, refunded: i.refunded, paidOn: paid.at(-1)?.date ?? i.paidOn ?? i.issuedOn, open: i.status !== "Paid", used: i.renewals.map(r => ({ leaseId: r.leaseId, name: r.lease.uses.map(u => u.resource.name).join("、") || r.lease.entity.name, amount: r.amount === null ? "0" : fromMinor(r.amount, r.currency ?? i.currency), currency: r.currency ?? i.currency })),
+    return [{ id: i.id, name: invoiceName(i), currency: i.currency, total, net: netOf(i, i.site.feeItem), credit: i.credit, refunded: i.refunded, paidOn: paid.at(-1)?.date ?? i.paidOn ?? i.issuedOn, open: i.status !== "Paid", used: i.renewals.map(r => ({ leaseId: r.leaseId, name: r.lease.uses.map(u => u.resource.name).join("、") || r.lease.entity.name, amount: r.amount === null ? "0" : fromMinor(r.amount, r.currency ?? i.currency), currency: r.currency ?? i.currency })),
       state: !paid.length ? "余额支付" : paid.every(p => p.state === "已入账" && p.expense?.deleted === false) ? "已入账" : "待入账",
       lines: (JSON.parse(i.items || "[]") as { text: string; amount: string }[]).map(l => ({ text: l.text.split("\n")[0], amount: l.amount, ...linePeriod(l.text) })) }];
   });

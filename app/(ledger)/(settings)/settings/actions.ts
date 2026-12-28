@@ -7,6 +7,9 @@ import { deliverMail, readMail, readMailForm, saveMail } from "@/lib/notify-chan
 import { saveRateSettings } from "@/lib/rate-schedule"
 import { recentChats } from "@/lib/notify-send"
 import { defaultTemplate, renderSummary, sampleDay, sampleEvents, templateProblem, type Template } from "@/lib/notify-template"
+import { reportPlan, queueReport } from "@/lib/notify-reports"
+import { clockAt, isReport, latestPeriod, saveReports, saveRules } from "@/lib/notify-settings"
+import { deliverBatches, runDaily } from "@/lib/reminders"
 import { readTemplate, saveTemplate } from "@/lib/notify-template-store"
 import { addBot, enableTelegram, readTelegram, removeBot, sendByBot, setDefaultBot } from "@/lib/telegram-bots"
 
@@ -108,6 +111,31 @@ export async function findChats(token: string): Promise<{ chats: { id: string; n
     return { chats, message: chats.length ? "" : "还没有找到会话。请先在 Telegram 里给机器人发一条消息，再点一次" }
   } catch (error) { return { chats: [], message: reason(error) } }
 }
+
+async function backToNotify(work: () => Promise<string>, at = "") {
+  await requireUser()
+  let notice: string, failed = ""
+  try { notice = await work() } catch (error) { notice = reason(error); failed = "&failed=1" }
+  revalidatePath("/settings", "layout")
+  redirect(`/settings/notify?notice=${encodeURIComponent(notice)}${failed}${at}`)
+}
+export const saveNotifyRules = async (form: FormData) => backToNotify(async () => { await saveRules(form); return "每天的提醒已保存" })
+export const saveNotifyReports = async (form: FormData) => backToNotify(async () => { await saveReports(form); return "定期报告已保存" }, "#reports")
+/** The daily check ahead of time or again, which sends only what has not been told today. */
+export const checkNow = async () => backToNotify(async () => {
+  const sent = () => db.notification.count({ where: { channel: { not: "站内" }, sentAt: { not: null } } }), before = await sent()
+  await runDaily()
+  const count = await sent() - before
+  return count ? `已检查，发出 ${count} 条消息` : "已检查，没有需要发送的新提醒"
+})
+export const sendReport = async (form: FormData) => backToNotify(async () => {
+  const kind = String(form.get("kind"))
+  if (!isReport(kind)) throw Error("没有这种报告")
+  const clock = clockAt(new Date()), count = await queueReport(await reportPlan(kind), latestPeriod(kind, 1, "00:00", clock), clock.today, " " + Date.now())
+  if (!count) throw Error("选择的通知方式还没有启用，请先设置 Telegram 或邮件")
+  await deliverBatches()
+  return kind + "已发送，请查收"
+})
 
 export async function readNotifications(form: FormData) {
   await requireUser()
