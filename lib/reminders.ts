@@ -97,7 +97,7 @@ async function processDaily(today: string) {
     for (const lease of released) events.push({ kind: RELEASE_NOTICE, id: lease.id, date: today, daysBefore: 0, entity: lease.entity, href: "/leases?open=" + lease.id,
       title: `${lease.title} · 到期未续费，已自动退租` })
     const problem = offsiteProblem(await tx.offsiteBackup.findUnique({ where: { id: 1 } }))
-    if (problem) events.push({ kind: OFFSITE_NOTICE, id: "1", date: today, daysBefore: 0, entity: "系统", href: "/settings#offsite", title: problem })
+    if (problem) events.push({ kind: OFFSITE_NOTICE, id: "1", date: today, daysBefore: 0, entity: "系统", href: "/settings/offsite", title: problem })
     for (const site of await tx.whmcsSite.findMany({ include: { entity: true } })) {
       const title = siteProblem(site)
       if (title) events.push({ kind: WHMCS_NOTICE, id: site.id, date: today, daysBefore: 0, entity: site.entity.name, href: "/whmcs", title })

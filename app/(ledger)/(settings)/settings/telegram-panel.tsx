@@ -23,7 +23,7 @@ export function TelegramPanel({ enabled, fromEnv, defaultId, waiting, bots }: Pr
   }
   const heir = bots.find(bot => bot.id !== removing);
   return <section className="panel channel" id="telegram">
-    <div className="channel-head"><h2>Telegram 通知</h2><span className={"badge" + (enabled && bots.length ? " good" : "")}>{!bots.length ? "未配置" : enabled ? "已启用" : "已停用"}</span>
+    <div className="channel-head"><h2>已绑定的机器人</h2><span className={"badge" + (enabled && bots.length ? " good" : "")}>{!bots.length ? "未配置" : enabled ? "已启用" : "已停用"}</span>
       {bots.length > 0 && <button type="button" className="link" disabled={busy} onClick={() => run("", () => changeTelegram({ enabled: !enabled }))}>{enabled ? "停用" : "启用"}</button>}</div>
     <p className="muted">{bots.length ? "到期提醒只由默认机器人发送。" : "还没有绑定机器人。"}{fromEnv && "目前使用 .env 文件里的机器人，在这里绑定后以这里的为准。"}</p>
     {bots.length > 0 && <ul className="bots" aria-label="已绑定的机器人">{bots.map(bot => {

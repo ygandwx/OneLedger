@@ -11,5 +11,5 @@ export function sortItems<T>(rows: T[], sort: ItemSort, read: (row: T) => Sortab
 /** The part of a list's address that says what is shown, to go back to after handling an item. */
 export function listFilters(text: string) {
   const query = new URLSearchParams(text);
-  return new URLSearchParams(["owner", "type", "sort", "todo", "ended"].flatMap(key => query.get(key) ? [[key, query.get(key)!]] : [])).toString();
+  return new URLSearchParams(["q", "owner", "type", "sort", "view", "todo", "ended"].flatMap(key => query.get(key) ? [[key, query.get(key)!]] : [])).toString();
 }

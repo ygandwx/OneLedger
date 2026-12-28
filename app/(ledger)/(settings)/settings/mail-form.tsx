@@ -37,7 +37,7 @@ export function MailForm({ mail, enabled, hasSecret, status, problem }: Props) {
     });
   }
   return <section className="panel channel" id="mail">
-    <div className="channel-head"><h2>邮件通知（SMTP）</h2><span className={"badge" + (enabled && hasSecret ? " good" : "")}>{!hasSecret ? "未配置" : enabled ? "已启用" : "已停用"}</span></div>
+    <div className="channel-head"><h2>发信服务器（SMTP）</h2><span className={"badge" + (enabled && hasSecret ? " good" : "")}>{!hasSecret ? "未配置" : enabled ? "已启用" : "已停用"}</span></div>
     <p className="muted">用您自己的邮箱发送提醒。先在邮箱设置里开启 SMTP。QQ、163 要用授权码，Gmail 要用应用专用密码，不能用登录密码。</p>
     <form onSubmit={submit}><div className="grid">
     <div className="wide"><p className="muted">常用邮箱（点一下填好服务器）</p><div className="segments" role="group" aria-label="常用邮箱">{providers.map(([name, host]) =>

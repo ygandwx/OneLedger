@@ -6,7 +6,7 @@ import { addDays, dateInMonth, todayLocal, validDate } from "./calendar";
 import { InvalidRecord } from "./invalid-record";
 import { formatMoney, isCurrency, toMinor } from "./money";
 import { daysBetween, followingDue } from "./recurrence-dates";
-import { finishItem } from "./recurring-lifecycle";
+import { finishItem, lastFinished, MOVED_PROFILE } from "./recurring-lifecycle";
 
 type Tx = Prisma.TransactionClient;
 export const DEPOSIT = "押金", FEE_KINDS = [DEPOSIT, "安装费", "其他一次性费用"] as const, DIRECTIONS = ["支出", "收入"] as const;
@@ -216,6 +216,17 @@ export async function unlinkPayment(tx: Tx, id: string, today = todayLocal()) {
     await tx.expense.update({ where: { id: term.expenseId }, data: { recurringId: null } });
   if (term.planId && term.due) await settleBill(tx, term.planId, term.due, today);
   if (term.fee) for (const plan of await tx.billPlan.findMany({ where: { contractId: term.fee.contractId, firstDue: { not: null } } })) await settleBill(tx, plan.id, plan.firstDue!, today);
+}
+/** Takes back an occurrence that was finished by mistake. One that was paid, and not refunded in full, is not a mistake. */
+export async function undoFinish(tx: Tx, id: string, due: string, today: string) {
+  const item = await tx.recurringItem.findUnique({ where: { id }, include: { logs: true, payments: { where: { due, ...inLedger }, include: { expense: { select: withRefunds } } }, expenses: { where: { occurrenceDate: due, ...inLedger.expense }, select: withRefunds } } });
+  if (!item || lastFinished(item) !== due) throw new InvalidRecord("只能撤销最近完成的一期，请刷新核对");
+  if (standing(item.payments).length || item.expenses.some(e => afterRefunds(e).net > 0n)) throw new InvalidRecord("这一期已关联支出，请先取消关联再撤销");
+  const done = { recurringId: id, action: "完成", occurrence: due }, moved = item.logs.some(l => l.action === "完成" && l.occurrence === due && l.reason.includes(MOVED_PROFILE));
+  await tx.recurringItem.update({ where: { id }, data: { nextDue: due, ...(item.status === "已完成" && { status: "有效" }) } });
+  await tx.recurringLog.deleteMany({ where: done });
+  await tx.recurringLog.create({ data: { recurringId: id, action: "恢复", date: today, occurrence: due, reason: "撤销完成" } });
+  if (moved) await tx.companyProfile.updateMany({ where: { entityId: item.entityId, agentExpiresOn: item.nextDue }, data: { agentExpiresOn: due } });
 }
 /** Entries were taken out of the ledger: what they paid for is open again, and what they refunded counts again. */
 export async function releaseEntries(tx: Tx, ids: string[], today = todayLocal()) {

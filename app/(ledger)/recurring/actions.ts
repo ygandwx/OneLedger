@@ -84,7 +84,7 @@ export async function finishOccurrence(form: FormData) {
   const differs = after ? await profileDiffers(db, after) : ""
   const notice = !after ? "" : `已完成「${after.title}」${due} 这一期` + (unrecorded(after).includes(due) ? "。这一期还没有登记支出，请在「待处理」里录入账单" : "") + (differs && "。" + differs) + "。点错了可以在「每期明细」里撤销"
   revalidatePath("/", "layout")
-  redirect(field(form,"from") === "home" ? "/" : itemPage(item?.type ?? "") + "?" + new URLSearchParams([...new URLSearchParams(listFilters(field(form,"keep"))), ...(notice ? [["notice", notice]] : [])]))
+  redirect(field(form,"from") === "home" ? "/" + (notice && "?" + new URLSearchParams({ notice })) : itemPage(item?.type ?? "") + "?" + new URLSearchParams([...new URLSearchParams(listFilters(field(form,"keep"))), ...(notice ? [["notice", notice]] : [])]))
 }
 /** Pauses, resumes or cancels an item, and keeps what was done in its history. */
 export async function handleItem(_previous: string, form: FormData): Promise<string> {

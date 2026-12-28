@@ -32,7 +32,7 @@ export function TemplateForm({ initial }: { initial: Template }) {
   }
   const fields = (key: Key, names: string[]) => <div className="segments" role="group" aria-label="插入内容">{names.map(name =>
     <button type="button" key={name} onClick={() => insert(key, name)}>{`{${name}}`}</button>)}</div>;
-  return <section className="panel channel" id="template"><div className="channel-head"><h2>通知模板</h2><span className="badge">{same(saved, defaultTemplate) ? "默认" : "已自定义"}</span></div>
+  return <section className="panel channel" id="template"><div className="channel-head"><h2>标题和正文</h2><span className="badge">{same(saved, defaultTemplate) ? "默认" : "已自定义"}</span></div>
     <p className="muted">用于 Telegram 和邮件的每日汇总。大括号里的内容发送时会换成实际信息，点按钮可插入到光标处。站内通知不受影响。</p>
     <form onSubmit={submit}><div className="template">
       <div>

@@ -25,7 +25,7 @@ export function OffsiteForm({ fields, enabled, saved, status, problem }: Props) 
   const clear = () => start(async () => { const answer = await clearOffsiteSettings().catch(offline); setResult(answer); setConfirming(false); if (answer.ok) setOn(true); });
   const s3 = value.kind === "S3", keep = saved ? "已保存，留空则不修改" : "";
   return <section className="panel channel" id="offsite">
-    <div className="channel-head"><h2>异地备份</h2><span className={"badge" + (problem ? " bad" : enabled ? " good" : "")}>{!saved ? "未配置" : problem ? "需要处理" : enabled ? "已启用" : "已停用"}</span></div>
+    <div className="channel-head"><h2>存储位置</h2><span className={"badge" + (problem ? " bad" : enabled ? " good" : "")}>{!saved ? "未配置" : problem ? "需要处理" : enabled ? "已启用" : "已停用"}</span></div>
     <p className="muted">每天自动备份后，把账本和附件加密上传到您自己的存储，保留最近 30 份。存储服务只能看到加密后的文件。</p>
     <form onSubmit={submit}><div className="grid">
       <label>存储类型<select {...input("kind")}><option value="S3">对象存储（兼容 S3）</option><option value="WebDAV">WebDAV（坚果云、Nextcloud 等）</option></select></label>

@@ -38,7 +38,7 @@ export default async function Rates({ searchParams }: { searchParams: Promise<Qu
   return <><PageHead title="汇率" description="折算报表时使用交易日当天或之前最近的报价。"/>
     <div className="rate-controls"><BaseCurrency key={base} value={base}/>
       <div className="chips" role="group" aria-label="时间范围">{Object.entries(RANGES).map(([key, { label }]) => <Link key={key} href={href({ range: key })} scroll={false} aria-current={key === range}>{label}</Link>)}</div></div>
-    <p className="muted rate-auto">自动更新：{rateSchedule(schedule)}{updated && ` · 上次 ${updated}`}{schedule.on && schedule.lastError && ` · ${schedule.lastError}，稍后重试`} · <Link href="/settings#rates">更改</Link></p>
+    <p className="muted rate-auto">自动更新：{rateSchedule(schedule)}{updated && ` · 上次 ${updated}`}{schedule.on && schedule.lastError && ` · ${schedule.lastError}，稍后重试`} · <Link href="/settings/rates">更改</Link></p>
     <nav className="rate-tiles" aria-label="选择货币">{latest.map(({ currency: other, rate }) =>
       <Link key={other} href={href({ currency: other })} scroll={false} aria-current={other === currency}><span>{flip ? `1 ${other} 兑 ${base}` : other}</span><strong>{rate ? showRate(rate) : "暂无"}</strong></Link>)}</nav>
     <section className="panel" id="chart"><div className="rate-head"><div><h2>1 {from} 兑 {to}</h2>

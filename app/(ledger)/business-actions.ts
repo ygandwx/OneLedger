@@ -9,14 +9,14 @@ import { issueBills, resumePlan, savePlan, stopPlan } from "@/lib/bill-plans";
 import { todayLocal } from "@/lib/calendar";
 import { draftContract, saveContractBody, saveTemplate, signContract } from "@/lib/contracts-draft";
 import { db } from "@/lib/db";
-import { markNoCost, undoFinish } from "@/lib/recurring-lifecycle";
+import { markNoCost } from "@/lib/recurring-lifecycle";
 import { reviewFilings } from "@/lib/compliance";
 import { checkDomain, closeDomain, saveDomain } from "@/lib/domains";
 import { saveLoan, settleAdvances, sortTransfer } from "@/lib/intercompany";
 import { InvalidRecord } from "@/lib/invalid-record";
 import { checkNetwork, saveAbuse } from "@/lib/network-check";
 import { isBack } from "@/lib/back";
-import { deleteFee, linkPayment, readTarget, saveFee, unlinkPayment } from "@/lib/terms";
+import { deleteFee, linkPayment, readTarget, saveFee, undoFinish, unlinkPayment } from "@/lib/terms";
 
 const pages = { customer: "/customers", resource: "/resources", lease: "/leases", contract: "/contracts", domain: "/domains", abuse: "/resources", compliance: "/compliance", bill: "/bills", plan: "/bills", template: "/contracts/templates", loan: "/intercompany", term: "/recurring", fee: "/contracts" } as const;
 type Kind = keyof typeof pages;

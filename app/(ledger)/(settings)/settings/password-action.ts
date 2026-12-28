@@ -6,7 +6,7 @@ import { currentSessionId, hashPassword, requireUser, reserveAttempt, verifyStep
 import { db } from "@/lib/db";
 
 function finish(result: string): never {
-  redirect("/settings?password=" + result + "#password");
+  redirect("/settings/password?password=" + result);
 }
 
 export async function changePassword(form: FormData) {

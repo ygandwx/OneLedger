@@ -51,6 +51,11 @@ small { font-size: 12px; font-weight: 400; color: var(--muted); }
 .signout:hover { color: var(--ink); background: var(--bg); }
 .workspace { width: 100%; max-width: 1360px; margin: 0 auto; padding: 28px clamp(16px, 3vw, 40px) 48px; min-width: 0; }
 
+/* A second column of links beside the first, for the settings */
+.workspace:has(> .with-subnav) { max-width: none; margin: 0; padding: 0; }
+.with-subnav { display: grid; grid-template-columns: 176px minmax(0, 1fr); min-height: 100vh; }
+.subnav { background: var(--paper); border-right: 1px solid var(--line); padding: 28px 12px; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
+
 /* Page heading */
 .page-head { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 12px 24px; margin-bottom: 20px; }
 .page-head p { margin: 4px 0 0; color: var(--muted); }
@@ -244,6 +249,8 @@ dl.facts dd { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   .sidebar form { margin: 0; grid-row: 1; grid-column: 2; }
   .nav { grid-column: 1 / -1; flex-direction: row; gap: 4px; overflow-x: auto; padding-bottom: 8px; }
   .nav-group { flex-direction: row; gap: 4px; }
+  .with-subnav { display: block; min-height: 0; }
+  .subnav { position: static; height: auto; padding: 8px 12px; border-right: 0; border-bottom: 1px solid var(--line); }
   .nav-group > span { display: none; }
   .nav a { white-space: nowrap; }
   .workspace { padding: 18px 12px 32px; }

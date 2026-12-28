@@ -59,7 +59,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   return <><PageHead title="总览" description={`截至 ${today}${named ? "，" + named : ""}`}>
       <a className="btn secondary" href="/transfers?new=1">记转账</a><a className="btn secondary" href="/expenses/new?kind=收入">记收入</a><a className="btn" href="/expenses/new">记支出</a></PageHead>
     {notice && <p role="alert" className="notice">{notice}</p>}
-    {unread > 0 && <p className="notice">有 {unread} 项未读提醒。<a href="/settings#notices">查看提醒</a></p>}
+    {unread > 0 && <p className="notice">有 {unread} 项未读提醒。<a href="/settings">查看提醒</a></p>}
     {cards.length > 0 && <section className="notice warning"><strong>{cards.length} 个支付账户已不可用，但仍在扣款</strong>
       {cards.map(c => <div key={c.id}>{accountName(c)}（{c.entity.name}，{c.archived ? "已归档" : c.status}）：{[c._count.bindings && `${c._count.bindings} 个账号`, c._count.recurringItems && `${c._count.recurringItems} 个周期付款`].filter(Boolean).join("、")}在用。<a href={"/records?tab=cards&edit="+c.id}>更换扣款账户</a></div>)}</section>}
     <div className="toolbar"><FilterForm className="actions">

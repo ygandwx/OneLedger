@@ -14,14 +14,14 @@ delete process.env.TELEGRAM_CHAT_ID
 const TODAY = "2026-12-24"
 let db: PrismaClient
 let lib: typeof import("../lib/card-lifecycle") & typeof import("../lib/recurring-lifecycle") & typeof import("../lib/file-periods")
-  & typeof import("../lib/files") & typeof import("../lib/due-items") & typeof import("../lib/reminders")
+  & typeof import("../lib/files") & typeof import("../lib/due-items") & typeof import("../lib/reminders") & Pick<typeof import("../lib/terms"), "undoFinish">
 
 before(async () => {
   writeFileSync(join(root, "ledger.db"), "")
   execFileSync("npx", ["prisma", "migrate", "deploy"], { env: process.env, stdio: "pipe" })
   ;({ db } = await import("../lib/db"))
   lib = { ...await import("../lib/card-lifecycle"), ...await import("../lib/recurring-lifecycle"), ...await import("../lib/file-periods"),
-    ...await import("../lib/files"), ...await import("../lib/due-items"), ...await import("../lib/reminders") }
+    ...await import("../lib/files"), ...await import("../lib/due-items"), undoFinish: (await import("../lib/terms")).undoFinish, ...await import("../lib/reminders") }
   await db.entity.create({ data: { id: "co", type: "公司", name: "测试公司" } })
   await db.website.create({ data: { id: "site", name: "云" } })
 })
@@ -196,6 +196,15 @@ test("误点完成可以撤销，档案日期一起恢复；已关联支出或�
   await assert.rejects(run(tx => lib.undoFinish(tx, "undo-two", "2026-09-30", TODAY)), /最近完成/)
   await db.expense.create({ data: { recurringId: "undo-two", occurrenceDate: "2026-10-31", date: "2026-10-31", status: "已入账", categoryId: (await db.category.upsert({ where: { name: "撤销测试" }, create: { name: "撤销测试" }, update: {} })).id, payerId: "co", ownerId: "co", originalAmount: 100n, originalCurrency: "CNY", bookedAmount: 100n, bookedCurrency: "CNY" } })
   await assert.rejects(run(tx => lib.undoFinish(tx, "undo-two", "2026-10-31", TODAY)), /已关联支出/)
+  // A payment that came back in full does not hold the period.
+  const paid = await db.expense.findFirstOrThrow({ where: { recurringId: "undo-two" } }), { id: _, createdAt: _made, ...same } = paid
+  await db.expense.create({ data: { ...same, recurringId: null, occurrenceDate: null, status: "已退款", refundOfId: paid.id, originalAmount: -100n, bookedAmount: -100n } })
+  await run(tx => lib.undoFinish(tx, "undo-two", "2026-10-31", TODAY))
+  assert.equal((await load("undo-two")).nextDue, "2026-10-31")
+  // A day in the profile that someone had already moved by hand stays.
+  await db.companyProfile.update({ where: { entityId: "undo-co" }, data: { agentExpiresOn: "2027-12-12" } })
+  await run(tx => lib.finishItem(tx, "undo", "2026-12-12", TODAY)); await run(tx => lib.undoFinish(tx, "undo", "2026-12-12", TODAY))
+  assert.equal((await db.companyProfile.findUniqueOrThrow({ where: { entityId: "undo-co" } })).agentExpiresOn, "2027-12-12")
 })
 
 test("事项按到期日、主体、名称或类型排序，相同时先到期的在前", async () => {

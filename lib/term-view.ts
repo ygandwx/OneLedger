@@ -74,7 +74,7 @@ export async function scheduleView(reader: Tx, kind: "item" | "plan", id: string
     const about = links.some(l => l.entry.bookedCurrency !== currency) ? await together(links, currency) : null, paid = booked(links).filter(l => l.entry.bookedCurrency === currency).reduce((all, l) => all + l.amount, 0n);
     const single = links.every(l => l.entry.bookedCurrency === currency);
     const refunded = givenBack(links), state = refunded ? refunded === "全部" ? "已退款" : "部分退款" : booked(links).length ? income && single && expected !== null && paid < expected ? "部分收款" : income ? "已收款" : "已付款" : links.some(l => l.entry.status === "待确认") ? "待确认"
-      : bill?.status === "已付" || logged.has(period.due) ? item && (!costs(item) || logged.get(period.due) === NO_COST) ? "已完成" : "已完成，未登记收支" : bill?.status === "已作废" ? "账单已作废" : period.due < today ? income ? "未收款" : "未登记" : period.due === today ? "今天到期" : "未到期";
+      : bill?.status === "已付" || logged.has(period.due) ? item && (!costs(item) || logged.get(period.due)?.includes(NO_COST)) ? "已完成" : "已完成，未登记收支" : bill?.status === "已作废" ? "账单已作废" : period.due < today ? income ? "未收款" : "未登记" : period.due === today ? "今天到期" : "未到期";
     rows.push({ ...period, target: `${kind}.${id}.${period.due}`, expected, links, bill: bill && { id: bill.id, number: bill.number, status: bill.status }, state, paid, about });
   }
   const contract = source.contract, all = rows.flatMap(r => r.links);

@@ -17,7 +17,7 @@ export async function updateRateSettings(form: FormData) {
   let notice = "汇率更新设置已保存"
   try { await saveRateSettings(form) } catch (error) { notice = reason(error) }
   revalidatePath("/rates")
-  redirect("/settings?notice=" + encodeURIComponent(notice) + "#rates")
+  redirect("/settings/rates?notice=" + encodeURIComponent(notice))
 }
 const reason = (error: unknown) => error instanceof Error ? error.message : "操作失败，请重试"
 async function testMessage() {
