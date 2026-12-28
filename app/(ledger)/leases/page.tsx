@@ -4,6 +4,7 @@ import { DataTable } from "@/components/data-table";
 import { DeleteRecord } from "@/components/delete-record";
 import { Drawer } from "@/components/drawer";
 import { Notes } from "@/components/notes";
+import { FilterForm } from "@/components/filter-form";
 import { Badge, PageHead, Tabs, Words } from "@/components/page";
 import { requireUser } from "@/lib/auth";
 import { billState } from "@/lib/bill-terms";
@@ -48,10 +49,10 @@ export default async function Leases({ searchParams }: { searchParams: Promise<Q
   return <><PageHead title="租用服务" description="谁在租用哪些资源、何时到期，以及续费和退租历史。"><Link className="btn" href={at({ edit: "new" })} scroll={false}>登记租用</Link></PageHead>
     {query.notice && <p className="notice" role="status">{query.notice}</p>}
     <Tabs label="租用状态" links={Object.entries(views).map(([key, name]) => ({ href: "/leases?" + new URLSearchParams({ ...(key && { view: key }), ...filters }), text: `${name} ${listed.filter(l => inView(l, key)).length}`, active: key === view }))}/>
-    <div className="toolbar"><form className="actions">{view && <input type="hidden" name="view" value={view}/>}
+    <div className="toolbar"><FilterForm className="actions">{view && <input type="hidden" name="view" value={view}/>}
       <select name="type" aria-label="资源类型" defaultValue={type} style={{ width: 140 }}><option value="">全部资源类型</option>{RESOURCE_TYPES.map(t => <option key={t}>{t}</option>)}</select>
       <select name="customer" aria-label="用户" defaultValue={only?.id ?? ""} style={{ width: 190 }}><option value="">全部用户</option>{[...new Map(leases.map(l => [l.customerId, l.customer])).values()].sort((a, b) => a.name.localeCompare(b.name, "zh")).map(c => <option key={c.id} value={c.id}>{c.name + (c.company && "（" + c.company + "）")}</option>)}</select>
-      <input type="search" name="q" aria-label="查找租用" defaultValue={search} placeholder="用户、资源、IP 或 VLAN" style={{ width: 200 }}/><button className="secondary">筛选</button></form></div>
+      <input type="search" name="q" aria-label="查找租用" defaultValue={search} placeholder="用户、资源、IP 或 VLAN" style={{ width: 200 }}/></FilterForm></div>
     <section className="panel flush"><DataTable unit="份" headers={["用户", "用户公司", "租用资源", "出租主体", "费用", "到期日期", "状态", "操作"]} fit={[3, 4, 5]} empty={view || search || type || only ? "没有符合条件的租用。" : "还没有租用记录。先添加用户和资源，再登记租用。"} rows={listed.filter(l => inView(l, view)).map(l => [
       <Link key="open" href={at({ open: l.id })} scroll={false}><strong><Words>{l.customer.name}</Words></strong></Link>, l.customer.company ? <Words key="company">{l.customer.company}</Words> : "—",
       <span key="resources">{held(l).slice(0, 3).map(u => <span key={u.id} style={{ display: "block" }}><Words>{u.resource.name}</Words></span>)}{held(l).length > 3 && <small>共 {held(l).length} 项</small>}{l.customerIps && <small>自带 IP：{l.customerIps.split("\n").slice(0, 2).join("、")}{l.customerIps.split("\n").length > 2 && ` 等 ${l.customerIps.split("\n").length} 段`}</small>}</span>,

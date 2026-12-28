@@ -4,6 +4,7 @@ import { ConfirmBusiness } from "@/components/delete-record";
 import { DataTable } from "@/components/data-table";
 import { Drawer } from "@/components/drawer";
 import { Notes } from "@/components/notes";
+import { FilterForm } from "@/components/filter-form";
 import { Badge, PageHead, Tabs, Words } from "@/components/page";
 import { requireUser } from "@/lib/auth";
 import { RESOURCE_TYPES, vlansOf } from "@/lib/business-terms";
@@ -52,10 +53,10 @@ export default async function Resources({ searchParams }: { searchParams: Promis
   return <><PageHead title="资源管理" description="各主体名下的服务器、IP 地址等资源，以及现在租给了谁。"><Link className="btn" href={at({ edit: "new" })} scroll={false}>添加资源</Link></PageHead>
     {query.notice && <p className="notice" role="status">{query.notice}</p>}
     <Tabs label="资源类型" links={["", ...RESOURCE_TYPES].map(t => ({ href: at(t ? { type: t } : {}, ["type"]), text: `${t || "全部"} ${t ? listed.filter(r => r.type === t).length : listed.length}`, active: t === type }))}/>
-    <div className="toolbar"><form className="actions">{type && <input type="hidden" name="type" value={type}/>}{archived && <input type="hidden" name="archived" value="1"/>}
+    <div className="toolbar"><FilterForm className="actions">{type && <input type="hidden" name="type" value={type}/>}{archived && <input type="hidden" name="archived" value="1"/>}
       <select name="owner" aria-label="所属主体" defaultValue={owner} style={{ width: 190 }}><option value="">全部主体</option>{entities.filter(e => holders.has(e.id) || e.id === owner).map(e => <option key={e.id} value={e.id}>{e.name}</option>)}</select>
       <select name="use" aria-label="租用状态" defaultValue={use} style={{ width: 120 }}><option value="">全部状态</option><option value="free">空闲</option><option value="let">租用中</option><option value="split">已拆分</option><option value="own">自用</option><option value="held">预留</option></select>
-      <input type="search" name="q" aria-label="查找资源" defaultValue={search} placeholder="名称、IP、VLAN、MAC 或用户" style={{ width: 250 }}/><button className="secondary">筛选</button></form>
+      <input type="search" name="q" aria-label="查找资源" defaultValue={search} placeholder="名称、IP、VLAN、MAC 或用户" style={{ width: 250 }}/></FilterForm>
       <Link href={archived ? "/resources" : "/resources?archived=1"}>{archived ? "返回使用中" : "查看已归档"}</Link></div>
     <section className="panel flush"><DataTable headers={["资源", "类型", "所属主体", "机房或地区", "状态", "租用用户", "操作"]} fit={[1, 2, 3, 4]}
       empty={type || owner || use || search ? "没有符合条件的资源。" : archived ? "没有已归档的资源。" : "还没有资源。先添加各公司的服务器或 IP 地址，再登记租用。"} rows={shown.map(r => { const lease = r.uses[0]?.lease, split = state(r) === "split" ? usage(r) : null; return [

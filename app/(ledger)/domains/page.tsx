@@ -5,6 +5,7 @@ import { DataTable } from "@/components/data-table";
 import { Drawer } from "@/components/drawer";
 import { Notes } from "@/components/notes";
 import { NotesField } from "@/components/notes-field";
+import { FilterForm } from "@/components/filter-form";
 import { PageHead } from "@/components/page";
 import { requireUser } from "@/lib/auth";
 import { todayLocal } from "@/lib/calendar";
@@ -30,8 +31,8 @@ export default async function Domains({ searchParams }: { searchParams: Promise<
   const editing = query.edit === "new" || (query.edit && record), hosts = record?.certificates.map(c => c.host + (c.port === 443 ? "" : ":" + c.port)).join("\n");
   return <><PageHead title="域名与证书" description="各主体的域名和网站证书，每天自动查询到期日，到期前提醒。"><Link className="btn" href={at({ edit: "new" })} scroll={false}>添加域名</Link></PageHead>
     {query.notice && <p className="notice" role="status">{query.notice}</p>}
-    <div className="toolbar"><form className="actions">{archived && <input type="hidden" name="archived" value="1"/>}
-      <select name="owner" aria-label="所属主体" defaultValue={owner} style={{ width: 190 }}><option value="">全部主体</option>{entities.filter(e => holders.has(e.id) || e.id === owner).map(e => <option key={e.id} value={e.id}>{e.name}</option>)}</select><button className="secondary">筛选</button></form>
+    <div className="toolbar"><FilterForm className="actions">{archived && <input type="hidden" name="archived" value="1"/>}
+      <select name="owner" aria-label="所属主体" defaultValue={owner} style={{ width: 190 }}><option value="">全部主体</option>{entities.filter(e => holders.has(e.id) || e.id === owner).map(e => <option key={e.id} value={e.id}>{e.name}</option>)}</select></FilterForm>
       <Link href={archived ? "/domains" : "/domains?archived=1"}>{archived ? "返回使用中" : "查看已归档"}</Link></div>
     <section className="panel flush"><DataTable headers={["域名", "所属主体", "注册商", "域名到期", "续费价格", "证书", "操作"]} fit={[1]} empty={archived ? "没有已归档的域名。" : "还没有域名。添加后会自动查询域名和证书的到期日。"} rows={domains.filter(d => !owner || d.entityId === owner).map(d => { const worst = d.certificates.find(c => c.problem) ?? [...d.certificates].sort((a, b) => (a.expiresOn ?? "").localeCompare(b.expiresOn ?? ""))[0]; return [
       <Link key="name" href={at({ open: d.id })} scroll={false}><strong style={{ whiteSpace: "nowrap" }}>{d.name}</strong></Link>, d.entity.name, <span key="registrar">{d.registrar || "—"}{d.loginAccount && <small>{d.loginAccount}</small>}</span>, <span key="expiry">{expiry(d.expiresOn, 30)}{!d.expiresOn && d.problem && <small>{d.problem}</small>}</span>, <span key="price" style={{ whiteSpace: "nowrap" }}>{price(d) || "—"}</span>,

@@ -198,6 +198,9 @@ td small { display: block; line-height: 1.5; }
 .pager select { width: auto; min-height: 32px; margin: 0; padding-block: 4px; }
 .pager[aria-busy] { opacity: .6; }
 .foot-only .pager { border-top: 0; }
+.pager .actions { gap: 6px; }
+.filter-problem { margin: 10px 0 0; color: var(--muted); font-size: 13px; }
+[data-filter][aria-busy] ~ .panel, .toolbar:has([data-filter][aria-busy]) ~ .panel { opacity: .6; }
 .firm { display: block; color: var(--ink); }
 .badge { display: inline-block; padding: 1px 8px; border-radius: 4px; font-size: 12px; white-space: nowrap; background: #eceff3; color: #465264; }
 .badge.good { background: var(--good-soft); color: var(--good); }

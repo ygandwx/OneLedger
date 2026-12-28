@@ -3,6 +3,7 @@ import { ArchiveOrDelete, BusinessForm, Facts } from "@/components/business";
 import { DataTable } from "@/components/data-table";
 import { Drawer } from "@/components/drawer";
 import { Notes } from "@/components/notes";
+import { FilterForm } from "@/components/filter-form";
 import { Badge, PageHead, Tabs, Words } from "@/components/page";
 import { requireUser } from "@/lib/auth";
 import { contractStatus, CONTRACT_WARN_DAYS } from "@/lib/business-terms";
@@ -41,9 +42,9 @@ export default async function Contracts({ searchParams }: { searchParams: Promis
   return <><PageHead title="合同管理" description="已签订的合同、双方信息、关联资源和合同文件。"><Link className="btn secondary" href="/contracts/templates">合同模板</Link><Link className="btn secondary" href={at({ draft: "1" })} scroll={false}>用模板生成</Link><Link className="btn" href={at({ edit: "new" })} scroll={false}>添加合同</Link></PageHead>
     {query.notice && <p className="notice" role="status">{query.notice}</p>}
     <Tabs label="合同状态" links={Object.entries(views).map(([key, name]) => ({ href: "/contracts?" + new URLSearchParams({ ...(key && { view: key }), ...(only && { customer: only.id }), ...(search && { q: search }) }), text: `${name} ${contracts.filter(c => inView(c, key)).length}`, active: key === view }))}/>
-    <div className="toolbar"><form className="actions">{view && <input type="hidden" name="view" value={view}/>}
+    <div className="toolbar"><FilterForm className="actions">{view && <input type="hidden" name="view" value={view}/>}
       <select name="customer" aria-label="用户" defaultValue={only?.id ?? ""} style={{ width: 200 }}><option value="">全部用户</option>{filterable.map(c => <option key={c.id} value={c.id}>{c.name + (c.company && "（" + c.company + "）")}</option>)}</select>
-      <input type="search" name="q" aria-label="查找合同" defaultValue={search} placeholder="合同名称、编号或双方名称" style={{ width: 240 }}/><button className="secondary">应用</button></form>{only && <Link href={"/customers?open=" + only.id}>用户资料</Link>}</div>
+      <input type="search" name="q" aria-label="查找合同" defaultValue={search} placeholder="合同名称、编号或双方名称" style={{ width: 240 }}/></FilterForm>{only && <Link href={"/customers?open=" + only.id}>用户资料</Link>}</div>
     <section className="panel flush"><DataTable headers={["合同", "我方", "对方", "期限", "关联资源", "文件", "状态", "操作"]} unit="份" empty={search || only ? "没有符合条件的合同。" : view ? "这里没有合同。" : "还没有合同。添加后可上传已签订的文件。"} rows={contracts.filter(c => inView(c, view)).map(c => [
       <Link key="open" href={at({ open: c.id })} scroll={false}><strong>{c.title}</strong>{c.number && <small>{c.number}</small>}</Link>, c.entity.name, <span key="other"><Words>{c.otherName}</Words>{c.customer && <small><Link href={"/customers?open=" + c.customer.id}>{c.customer.name === c.otherName ? "用户资料" : "用户 " + c.customer.name}</Link></small>}</span>,
       <span key="term">{c.startsOn ?? c.signedOn ?? "未填"} 至 {c.expiresOn ?? "长期"}</span>, c.resources.length ? `${c.resources.length} 项` : "—", c.files.length ? `${c.files.length} 份` : <span key="none" className="muted">未上传</span>,

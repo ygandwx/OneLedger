@@ -4,6 +4,7 @@ import { DataTable } from "@/components/data-table";
 import { Drawer } from "@/components/drawer";
 import { Notes } from "@/components/notes";
 import { NotesField } from "@/components/notes-field";
+import { FilterForm } from "@/components/filter-form";
 import { Badge, PageHead, Tabs, Words } from "@/components/page";
 import { requireUser } from "@/lib/auth";
 import { billState } from "@/lib/bill-terms";
@@ -45,10 +46,10 @@ export default async function Customers({ searchParams }: { searchParams: Promis
   return <><PageHead title="用户管理" description="租用资源或签订合同的客户，以及他们的联系方式。"><Link className="btn" href={at({ edit: "new" })} scroll={false}>添加用户</Link></PageHead>
     {query.notice && <p className="notice" role="status">{query.notice}</p>}
     <Tabs label="租用情况" links={Object.entries(uses).map(([key, name]) => ({ href: at(key ? { use: key } : {}, "use"), text: `${name} ${matching.filter(c => inUse(c, key)).length}`, active: key === use }))}/>
-    <div className="toolbar"><form className="actions">{archived && <input type="hidden" name="archived" value="1"/>}{use && <input type="hidden" name="use" value={use}/>}
+    <div className="toolbar"><FilterForm className="actions">{archived && <input type="hidden" name="archived" value="1"/>}{use && <input type="hidden" name="use" value={use}/>}
       <select name="company" aria-label="公司" defaultValue={company} style={{ width: 190 }}><option value="">全部公司</option>{companies.filter(c => c.company).map(c => <option key={c.company} value={c.company}>{c.company}</option>)}{companies.some(c => !c.company) && <option value={NO_COMPANY}>没有填写公司</option>}</select>
       <select name="sort" aria-label="排序" defaultValue={sort} style={{ width: 160 }}>{Object.entries(CUSTOMER_SORTS).map(([key, name]) => <option key={key} value={key}>{name}</option>)}</select>
-      <input type="search" name="q" aria-label="查找用户" defaultValue={search} placeholder="名称、公司或联系方式" style={{ width: 200 }}/><button className="secondary">应用</button></form>
+      <input type="search" name="q" aria-label="查找用户" defaultValue={search} placeholder="名称、公司或联系方式" style={{ width: 200 }}/></FilterForm>
       <Link href={archived ? "/customers" : "/customers?archived=1"}>{archived ? "返回使用中" : "查看已归档"}</Link></div>
     <section className="panel flush"><DataTable unit="位用户" headers={["用户名称", "公司", "联系方式", "租用中", "合同", "操作"]}
       empty={narrowed ? "没有符合条件的用户。" : archived ? "没有已归档的用户。" : "还没有用户。添加后即可为他登记租用和合同。"} rows={customers.map(c => [

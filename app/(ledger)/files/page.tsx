@@ -15,6 +15,7 @@ import { canPreview, FilePreview, fileSize, taxOf } from "./entry-files";
 import { DocumentPeriods } from "./document-periods";
 import { documentPeriods } from "@/lib/file-periods";
 import { todayLocal } from "@/lib/calendar";
+import { FilterForm } from "@/components/filter-form";
 import { Badge, PageHead, Tabs } from "@/components/page";
 import { InvoiceFields } from "./invoice-fields";
 type Query = { manage?:string; period?:string; group?:string; preview?:string; category?:string; new?:string; entityId?:string; expenseId?:string; recurringId?:string; q?:string; edit?:string; archived?:string; notice?:string; error?:string };
@@ -102,13 +103,13 @@ export default async function Files({searchParams}:{searchParams:Promise<Query>}
       <FilePreview file={previewed}/></Drawer>}
     {!entry && <Tabs label="文件分类" links={["",INVOICE_CATEGORY,...FILE_CATEGORIES.filter(c=>c!==INVOICE_CATEGORY)].map(c=>({
       href:categoryHref(c), text:`${c || "全部"} ${c ? all.filter(f=>f.category===c).length : all.length}`, active:c===category }))}/>}
-    {!entry && <form className="panel">{(["category","recurringId"] as const).map(key=>q[key] && <input key={key} type="hidden" name={key} value={q[key]}/>)}{hidden && <input type="hidden" name="archived" value="1"/>}
+    {!entry && <FilterForm className="panel">{(["category","recurringId"] as const).map(key=>q[key] && <input key={key} type="hidden" name={key} value={q[key]}/>)}{hidden && <input type="hidden" name="archived" value="1"/>}
       <div className="grid tight" style={{alignItems:"end"}}>
       <label>公司或个人<select name="entityId" defaultValue={q.entityId || ""}><option value="">全部</option>{entities.filter(e=>!e.archived || e.id===q.entityId).map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select></label>
       <label>时间<select name="period" defaultValue={period}><option value="">全部</option>{periods.map(v=><option key={v} value={v}>{v.length === 4 ? periodLabel(v)+"全年" : periodLabel(v)}</option>)}</select></label>
       <label>分组方式<select name="group" defaultValue={group}>{Object.entries(FILE_GROUPS).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
       <label>查找<input type="search" name="q" maxLength={200} defaultValue={search} placeholder="标题、发票号码、购销方"/></label>
-      <div className="actions"><button>应用</button>{narrowed && <Link className="btn secondary" href={"/files"+(category ? "?"+new URLSearchParams({category}) : "")}>清空</Link>}</div></div></form>}
+      {narrowed && <div className="actions"><Link className="btn secondary" href={"/files"+(category ? "?"+new URLSearchParams({category}) : "")}>清空条件</Link></div>}</div></FilterForm>}
     <section className="panel flush"><div className="panel-head"><h2>{hidden ? "已归档文件" : category || "全部文件"} <small>{files.length} 份</small></h2>
       <Link href={"/files?"+filters}>{hidden ? "返回使用中" : "查看已归档"}</Link></div>
       {groups.length ? <GroupedTable headers={["文件","分类","所属主体","日期","关联记录","发票信息","操作"]} groups={groups}/> : <div className="empty">{narrowed || category ? "没有符合条件的文件" : "这里还没有文件"}</div>}

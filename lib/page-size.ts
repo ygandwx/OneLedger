@@ -1,6 +1,6 @@
 /** How many rows a list shows at once. 0 stands for all of them. */
 export const PAGE_SIZES = [10, 20, 50, 100, 500, 0] as const;
-export const DEFAULT_SIZE = 20;
+export const DEFAULT_SIZE = 10;
 export const SIZE_COOKIE = "rows";
 /** The name a page's choice is kept under, so each page remembers its own. */
 export const listKey = (pathname: string) => pathname.split("/").filter(Boolean).join(".") || "home";

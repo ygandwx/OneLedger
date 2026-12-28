@@ -12,6 +12,7 @@ import { TRANSFER_TYPES, type TransferDraft } from "@/lib/transfer";
 import { DataTable } from "@/components/data-table";
 import { PageFoot } from "@/components/paging";
 import { Drawer } from "@/components/drawer";
+import { FilterForm } from "@/components/filter-form";
 import { PageHead } from "@/components/page";
 import { RemoveTransfer, TransferEditor } from "./editor";
 
@@ -42,11 +43,11 @@ export default async function Transfers({ searchParams }: { searchParams: Promis
     {(edit || field("new")) && <Drawer key={edit?.id ?? "new"} title={edit ? "编辑转账" : "记转账"} closeHref={listHref}>
       {accounts.length ? <TransferEditor id={edit?.id ?? null} initial={initial} accounts={accounts} />
         : <p>请先添加<Link href="/records?tab=cards">支付账户</Link>。</p>}</Drawer>}
-    <form className="panel"><div className="grid">
+    <FilterForm className="panel"><div className="grid">
         <label>起始日期<input type="date" name="start" defaultValue={start} /></label><label>截止日期<input type="date" name="end" defaultValue={end} /></label>
         <label>账户（转出或转入）<select name="card" defaultValue={card}><option value="">全部</option>{cards.map(c => <option key={c.id} value={c.id}>{label(c)}</option>)}</select></label>
         <label>类型<select name="type" defaultValue={type}><option value="">全部</option>{TRANSFER_TYPES.map(t => <option key={t}>{t}</option>)}</select></label>
-      </div><div className="actions" style={{ marginTop: 14 }}><button>筛选</button>{Boolean(start || end || card || type) && <Link className="btn secondary" href="/transfers">清空条件</Link>}</div></form>
+      </div>{Boolean(start || end || card || type) && <div className="actions" style={{ marginTop: 14 }}><Link className="btn secondary" href="/transfers">清空条件</Link></div>}</FilterForm>
     <section className="panel flush"><h2>全部转账 <small>{count} 笔</small></h2>
       <DataTable whole headers={["日期", "类型", "转出", "转入", "手续费", "流水号与备注", "操作"]} numeric={[4]} rows={transfers.map(t => [
         t.date, <span key="type">{t.type}{t.fromCard.entityId !== t.toCard.entityId && <small>{t.purpose || "用途待归类"}</small>}</span>,

@@ -4,6 +4,7 @@ import { requireUser } from "@/lib/auth"
 import { CURRENCIES, formatMoney, fromMinor, groupDigits } from "@/lib/money"
 import { dateInMonth } from "@/lib/calendar"
 import { DataTable } from "@/components/data-table"
+import { FilterForm } from "@/components/filter-form"
 import { PageHead } from "@/components/page"
 import { GROUPS, getReport, paramsToSearch, pivotReport, reportOptions, type ReportParams } from "@/lib/reports"
 import { Trend } from "./trend"
@@ -38,7 +39,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
   const numbered = (row: string[], from: number) => row.map((cell, i) => i < from ? cell : groupDigits(cell))
   return <><PageHead title="收支报表" description={`${opt.start} 至 ${opt.end}，按${opt.by === "owner" ? "归属" : "收付款"}主体统计`}>
       <a className="btn secondary" href={`/api/reports/csv?${paramsToSearch(params)}`}>导出 CSV</a></PageHead>
-    <form className="panel" method="get"><div className="grid tight">
+    <FilterForm className="panel" derived><div className="grid tight">
       <label>统计期间<select name="period" defaultValue={opt.period}>{["月","季","年","自定义"].map(v => <option key={v} value={v}>{v === "自定义" ? v : "按" + v}</option>)}</select></label>
       <label>期间内任一天<input type="date" name="anchor" defaultValue={opt.anchor} required /></label>
       <label>展示方式<select name="split" defaultValue={opt.split ? "1" : "0"}><option value="0">合并汇总</option><option value="1">分主体对比</option></select></label>
@@ -51,8 +52,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
       {entities.length > 0 && <fieldset className="wide"><legend>只看以下主体（不选即全部）</legend><div className="actions" style={{ gap: "8px 20px" }}>
       {entities.map(entity => <label key={entity.id}><input type="checkbox" name="subject" value={entity.id} defaultChecked={opt.subjects.includes(entity.id)} />{entity.name}</label>)}</div></fieldset>}
       </div></details>
-      <div className="actions" style={{ marginTop: 14 }}><button>更新报表</button></div>
-    </form>
+    </FilterForm>
     {report.missing.length ? <section className="notice" role="alert"><strong>缺少折算汇率</strong><p>补录以下汇率后，才能显示完整合计。</p><ul>{report.missing.map(m => <li key={m}>{m}</li>)}</ul><a href="/rates">去补录汇率</a></section> : <>
       <section className="panel flush"><h2>合计</h2><DataTable compact headers={["主体", "币种", "收入", "支出", "结余"]} numeric={[2,3,4]} empty="这段期间没有已入账的收支" rows={report.totals.map(t => [t.label, t.currency, formatMoney(t.income, t.currency), formatMoney(t.expense, t.currency), <strong key="net">{formatMoney(t.income - t.expense, t.currency)}</strong>])}/>
         <p className="muted table-note">收入已扣手续费，支出含手续费。转账只计手续费。</p></section>

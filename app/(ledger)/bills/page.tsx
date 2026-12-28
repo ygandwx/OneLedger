@@ -3,6 +3,7 @@ import { BusinessForm, Facts } from "@/components/business";
 import { DataTable } from "@/components/data-table";
 import { ConfirmBusiness, DeleteRecord } from "@/components/delete-record";
 import { Drawer } from "@/components/drawer";
+import { FilterForm } from "@/components/filter-form";
 import { Badge, PageHead, Tabs } from "@/components/page";
 import { requireUser } from "@/lib/auth";
 import { billState, billTotals } from "@/lib/bill-terms";
@@ -52,7 +53,7 @@ export default async function Bills({ searchParams }: { searchParams: Promise<Qu
   return <><PageHead title="客户账单" description="开给用户的账单和形式发票，只用来催款和对账，不会记录收入。"><Link className="btn" href={at({ edit: "new" })} scroll={false}>开账单</Link></PageHead>
     {query.notice && <p className="notice" role="status">{query.notice}</p>}
     <Tabs label="账单状态" links={Object.entries(views).map(([key, name]) => ({ href: "/bills?" + new URLSearchParams({ ...(key && { view: key }), ...(search && { q: search }) }), text: `${name} ${bills.filter(b => inView(b, key)).length}`, active: key === view }))}/>
-    <div className="toolbar"><form className="actions">{view && <input type="hidden" name="view" value={view}/>}<input type="search" name="q" aria-label="查找账单" defaultValue={search} placeholder="编号或双方名称" style={{ width: 240 }}/><button className="secondary">查找</button></form>
+    <div className="toolbar"><FilterForm className="actions">{view && <input type="hidden" name="view" value={view}/>}<input type="search" name="q" aria-label="查找账单" defaultValue={search} placeholder="编号或双方名称" style={{ width: 240 }}/></FilterForm>
       {owed.size > 0 && <span className="muted">待收 {[...owed].map(([currency, sum]) => `${formatMoney(sum, currency)} ${currency}`).join("，")}</span>}</div>
     <section className="panel flush"><DataTable headers={["账单", "用户", "开票主体", "账单日期", "付款期限", "金额", "状态", "操作"]} numeric={[5]} fit={[1, 2]} empty={search ? "没有符合条件的账单。" : view ? "这里没有账单。" : "没有待收款的账单。可以在租用服务里点「开账单」，内容会自动填好。"} rows={bills.filter(b => inView(b, view)).map(b => [
       <Link key="open" href={at({ open: b.id })} scroll={false}><strong style={nowrap}>{b.number}</strong><small>{b.type}</small></Link>, b.otherName, b.entity.name, <span key="issued" style={nowrap}>{b.issuedOn}</span>, <span key="due" style={nowrap}>{b.dueOn ?? "—"}</span>, amount(b), <Badge key="state">{billState(b, today)}</Badge>,
