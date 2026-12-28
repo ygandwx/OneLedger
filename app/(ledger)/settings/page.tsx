@@ -1,6 +1,7 @@
 import { db } from "@/lib/db"
 import { requireUser } from "@/lib/auth"
-import { connectedBot, readChannel, type Channel } from "@/lib/notify-channels"
+import { readMail, type MailChannel } from "@/lib/notify-channels"
+import { nameBots, readTelegram } from "@/lib/telegram-bots"
 import { addDays } from "@/lib/calendar"
 import { DataTable } from "@/components/data-table"
 import { readTemplate } from "@/lib/notify-template-store"
@@ -8,7 +9,8 @@ import { PageHead } from "@/components/page"
 import { TotpField } from "@/components/totp-field"
 import { readNotifications } from "./actions"
 import { TemplateForm } from "./template-form"
-import { MailForm, TelegramForm } from "./channel-forms"
+import { MailForm } from "./mail-form"
+import { TelegramPanel } from "./telegram-panel"
 import { changePassword } from "./password-action"
 
 const passwordMessages = new Map([
@@ -21,8 +23,7 @@ const passwordMessages = new Map([
   ["stale", "登录状态或验证码已变化，请刷新页面并使用最新验证码重试。"],
 ])
 
-function mailFields(channel: Channel) {
-  const config = channel.id === "邮件" ? channel.config : {}
+function mailFields({ config }: MailChannel) {
   return { host: config.host ?? "", port: String(config.port ?? 465), security: config.security ?? "ssl", username: config.username ?? "", from: config.from === config.username ? "" : config.from ?? "", to: (config.to ?? []).join(", ") }
 }
 
@@ -31,19 +32,21 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   const { notice, password } = await searchParams
   const passwordMessage = passwordMessages.get(password ?? "")
   const notices = await db.notification.findMany({ where: { channel: "站内" }, orderBy: [{ dueDate: "desc" }, { itemType: "asc" }] })
-  const [telegram, mail] = await Promise.all([readChannel("Telegram"), readChannel("邮件")])
+  const [telegram, mail] = await Promise.all([readTelegram(), readMail()])
   const zone = process.env.TZ || "Asia/Shanghai"
   const schedule = process.env.REMINDER_CRON || "0 9 * * *"
   const daily = /^(\d{1,2}) (\d{1,2}) \* \* \*$/.exec(schedule.trim())
   const at = new Intl.DateTimeFormat("zh-CN", { timeZone: zone, dateStyle: "medium", timeStyle: "short" })
-  // The token and the password stay on the server.
-  const describe = async (channel: Channel) => {
-    const pending = await db.notification.count({ where: { channel: channel.id, sentAt: null } })
-    return { enabled: channel.enabled, hasSecret: Boolean(channel.secret), fromEnv: channel.fromEnv,
-      status: [channel.lastSentAt && "上次发送成功：" + at.format(channel.lastSentAt), pending > 0 && `${pending} 条提醒待发送，下次检查时重试`].filter(Boolean).join(" · "),
-      problem: channel.lastError && `上次发送失败（${at.format(channel.lastErrorAt ?? new Date())}）：${channel.lastError}` }
+  const waiting = async (channel: string) => {
+    const count = await db.notification.count({ where: { channel, sentAt: null } })
+    return count ? `${count} 条提醒待发送，下次检查时重试` : ""
   }
-  const [telegramState, mailState, bot, template] = await Promise.all([describe(telegram), describe(mail), connectedBot(telegram), readTemplate()])
+  const state = (from: { lastSentAt: Date | null; lastError: string; lastErrorAt: Date | null }) => ({
+    status: from.lastSentAt ? "上次发送成功：" + at.format(from.lastSentAt) : "",
+    problem: from.lastError && `上次发送失败（${at.format(from.lastErrorAt ?? new Date())}）：${from.lastError}`,
+  })
+  const [bots, telegramWaiting, mailWaiting, template] = await Promise.all([nameBots(telegram.bots), waiting("Telegram"), waiting("邮件"), readTemplate()])
+  const mailState = state(mail)
   const days = new Map<string, typeof notices>()
   for (const n of notices) {
     const day = addDays(n.dueDate, -n.daysBefore)
@@ -58,8 +61,10 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
     ])}/></section>
     <section className="panel" id="reminders"><h2>提醒时间</h2><p>时区 {zone} · {daily ? `每天 ${daily[2].padStart(2, "0")}:${daily[1].padStart(2, "0")}` : <>提醒计划 <code>{schedule}</code></>}</p>
       <p className="muted">有到期事项时，每个启用的通知方式每天收到一条汇总。站内通知始终保留。</p></section>
-    <TelegramForm {...telegramState} chatId={bot.chatId ?? ""} bot={bot.bot} chat={bot.chat}/>
-    <MailForm {...mailState} mail={mailFields(mail)}/>
+    {/* The tokens and the password stay on the server. */}
+    <TelegramPanel enabled={telegram.enabled} fromEnv={telegram.fromEnv} defaultId={telegram.defaultId} waiting={telegramWaiting}
+      bots={bots.map(bot => ({ id: bot.id, name: bot.name, username: bot.username, chat: bot.chat, chatId: bot.chatId, ...state(bot) }))}/>
+    <MailForm mail={mailFields(mail)} enabled={mail.enabled} hasSecret={Boolean(mail.secret)} problem={mailState.problem} status={[mailState.status, mailWaiting].filter(Boolean).join(" · ")}/>
     <TemplateForm initial={template}/>
     <section className="panel" id="password"><h2>修改密码</h2>
       <form action={changePassword}>

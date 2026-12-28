@@ -365,7 +365,7 @@ model Notification {
   @@unique([itemType, itemId, dueDate, daysBefore, channel])
 }
 
-// How to reach the user outside the ledger, set on the settings page. secret holds the bot token or mailbox password and never goes back to the browser.
+// How to reach the user outside the ledger, set on the settings page. For mail, secret holds the mailbox password and never goes back to the browser. For Telegram, config names the default bot.
 model NotifyChannel {
   id          String    @id
   enabled     Boolean   @default(false)
@@ -382,4 +382,21 @@ model NotifyTemplate {
   subject String
   body    String
   item    String
+}
+
+// A bot together with the chat it writes to. secret is its token and never goes back to the browser.
+model TelegramBot {
+  id          String    @id @default(cuid())
+  botId       String
+  secret      String
+  chatId      String
+  name        String    @default("")
+  username    String    @default("")
+  chat        String    @default("")
+  lastSentAt  DateTime?
+  lastError   String    @default("")
+  lastErrorAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@unique([botId, chatId])
 }

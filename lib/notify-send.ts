@@ -1,7 +1,5 @@
 import { createTransport } from "nodemailer"
 
-/** bot and chat are what Telegram calls them, kept to show what is connected. */
-export type TelegramConfig = { chatId: string; bot?: { name: string; username: string }; chat?: string }
 export type MailConfig = { host: string; port: number; security: "ssl" | "starttls"; username: string; from: string; to: string[] }
 
 // Errors never carry the address of the request, because Telegram authenticates through its path.
@@ -20,21 +18,21 @@ async function callTelegram(token: string, method: string, body: object, timeout
     : `Telegram 拒绝了请求（${response.status}），请稍后重试`)
 }
 
-export async function sendTelegram(token: string, { chatId }: TelegramConfig, text: string) {
+export async function sendTelegram(token: string, chatId: string, text: string) {
   await callTelegram(token, "sendMessage", { chat_id: chatId, text })
 }
 
 type Chat = { id: number; type?: string; title?: string; first_name?: string; last_name?: string; username?: string }
 const chatName = (chat: Chat) => chat.title || [chat.first_name, chat.last_name].filter(Boolean).join(" ") || chat.username || "未命名会话"
 
-/** Who the token belongs to and which chat it writes to. The chat stays empty when the bot cannot see it. */
-export async function describeTelegram(token: string, chatId: string): Promise<Pick<TelegramConfig, "bot" | "chat">> {
+/** Who the token belongs to and which chat it writes to. Fails when the bot cannot see the chat. */
+export async function describeTelegram(token: string, chatId: string) {
   const [me, chat] = await Promise.all([
-    callTelegram(token, "getMe", {}, 4000) as Promise<{ first_name?: string; username?: string }>,
-    (callTelegram(token, "getChat", { chat_id: chatId }, 4000) as Promise<Chat>).catch(() => null),
+    callTelegram(token, "getMe", {}, 6000) as Promise<{ first_name?: string; username?: string }>,
+    callTelegram(token, "getChat", { chat_id: chatId }, 6000) as Promise<Chat>,
   ])
-  const kind = chat && ({ private: "私聊", group: "群组", supergroup: "群组", channel: "频道" }[chat.type ?? ""])
-  return { bot: { name: me.first_name || "未命名机器人", username: me.username ?? "" }, chat: chat ? chatName(chat) + (kind ? `（${kind}）` : "") : "" }
+  const kind = { private: "私聊", group: "群组", supergroup: "群组", channel: "频道" }[chat.type ?? ""]
+  return { name: me.first_name || "未命名机器人", username: me.username ?? "", chat: chatName(chat) + (kind ? `（${kind}）` : "") }
 }
 /** The chats that recently wrote to the bot, newest first, so the user can pick theirs. */
 export async function recentChats(token: string) {

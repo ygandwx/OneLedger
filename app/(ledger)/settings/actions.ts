@@ -3,35 +3,77 @@ import { refresh } from "next/cache"
 import { redirect } from "next/navigation"
 import { requireUser } from "@/lib/auth"
 import { db } from "@/lib/db"
-import { CHANNELS, deliver, nameTelegram, readChannel, readChannelForm, saveChannel, type ChannelId } from "@/lib/notify-channels"
-import { recentChats, type TelegramConfig } from "@/lib/notify-send"
+import { deliverMail, readMail, readMailForm, saveMail } from "@/lib/notify-channels"
+import { recentChats } from "@/lib/notify-send"
 import { defaultTemplate, renderSummary, sampleDay, sampleEvents, templateProblem, type Template } from "@/lib/notify-template"
 import { readTemplate, saveTemplate } from "@/lib/notify-template-store"
+import { addBot, enableTelegram, readTelegram, removeBot, sendByBot, setDefaultBot } from "@/lib/telegram-bots"
 
 export type ChannelResult = { ok: boolean; message: string; saved?: boolean }
 const reason = (error: unknown) => error instanceof Error ? error.message : "操作失败，请重试"
-function channelId(value: unknown): ChannelId {
-  const id = CHANNELS.find(channel => channel === value)
-  if (!id) throw Error("未知的通知方式")
-  return id
+async function testMessage() {
+  const sample = renderSummary(await readTemplate(), sampleEvents, sampleDay, 3900)
+  return { subject: "【测试】" + sample.subject, text: "【测试，以下为示例数据】\n" + sample.message }
 }
 
-/** Saves what is in the form, then sends a test over it when asked to. */
-export async function saveNotifyChannel(form: FormData): Promise<ChannelResult> {
+/** Saves what is in the form, then sends a test when asked to. */
+export async function saveMailSettings(form: FormData): Promise<ChannelResult> {
   await requireUser()
   let saved = false
   try {
-    const id = channelId(form.get("channel"))
-    const data = readChannelForm(form, await readChannel(id))
-    if (id === "Telegram") data.config = await nameTelegram(data.config as Partial<TelegramConfig>, data.secret)
-    await saveChannel(id, data)
+    const data = readMailForm(form, await readMail())
+    await saveMail(data)
     saved = true
     if (form.get("intent") !== "test") return { ok: true, saved, message: data.enabled ? "已保存，到期提醒会发到这里" : "已保存，目前没有启用" }
-    const sample = renderSummary(await readTemplate(), sampleEvents, sampleDay, 3900)
-    await deliver(await readChannel(id), "【测试】" + sample.subject, "【测试，以下为示例数据】\n" + sample.message)
-    return { ok: true, saved, message: "已保存，测试消息已发送，请查收" + (data.enabled ? "" : "。目前没有启用，不会发送到期提醒") }
+    const { subject, text } = await testMessage()
+    await deliverMail(data, subject, text)
+    return { ok: true, saved, message: "已保存，测试邮件已发送，请查收" + (data.enabled ? "" : "。目前没有启用，不会发送到期提醒") }
   } catch (error) { return { ok: false, saved, message: (saved ? "设置已保存，但测试没有成功：" : "") + reason(error) } }
   finally { if (saved) refresh() }
+}
+
+/** Forgets the password as well. */
+export async function clearMailSettings(): Promise<ChannelResult> {
+  await requireUser()
+  try {
+    await db.$transaction([
+      db.notifyChannel.deleteMany({ where: { id: "邮件" } }),
+      db.notification.deleteMany({ where: { channel: "邮件", sentAt: null } }),
+    ])
+    refresh()
+    return { ok: true, message: "已清除" }
+  } catch (error) { return { ok: false, message: reason(error) } }
+}
+
+export async function addTelegramBot(token: string, chatId: string): Promise<ChannelResult> {
+  await requireUser()
+  try {
+    const { bot, renewed } = await addBot(String(token).trim(), String(chatId).trim())
+    refresh()
+    return { ok: true, message: renewed ? `${bot.name} 已绑定过这个会话，令牌已更新` : `已绑定 ${bot.name}，点后面的「发送测试」试一下` }
+  } catch (error) { return { ok: false, message: reason(error) } }
+}
+
+export async function testTelegramBot(id: string): Promise<ChannelResult> {
+  await requireUser()
+  try {
+    const bot = (await readTelegram()).bots.find(bot => bot.id === id)
+    if (!bot) return { ok: false, message: "这个机器人已被删除，请刷新页面" }
+    await sendByBot(bot, (await testMessage()).text)
+    return { ok: true, message: "测试消息已发送，请查收" }
+  } catch (error) { return { ok: false, message: reason(error) } }
+  finally { refresh() }
+}
+
+export async function changeTelegram(change: { setDefault: string } | { remove: string } | { enabled: boolean }): Promise<ChannelResult> {
+  await requireUser()
+  try {
+    if ("setDefault" in change) await setDefaultBot(String(change.setDefault))
+    else if ("remove" in change) await removeBot(String(change.remove))
+    else await enableTelegram(change.enabled === true)
+    refresh()
+    return { ok: true, message: "setDefault" in change ? "已设为默认，到期提醒会由它发送" : "remove" in change ? "已删除" : change.enabled ? "已启用" : "已停用，不再发送到期提醒" }
+  } catch (error) { return { ok: false, message: reason(error) } }
 }
 
 export async function saveNotifyTemplate(input: Template): Promise<ChannelResult> {
@@ -44,28 +86,14 @@ export async function saveNotifyTemplate(input: Template): Promise<ChannelResult
     const builtIn = template.subject === defaultTemplate.subject && template.body === defaultTemplate.body && template.item === defaultTemplate.item
     await saveTemplate(builtIn ? null : template)
     refresh()
-    return { ok: true, message: "模板已保存，从下一次汇总开始使用。点上面的「保存并发送测试」可以看实际效果" }
+    return { ok: true, message: "模板已保存，从下一次汇总开始使用。点上面的「发送测试」可以看实际效果" }
   } catch { return { ok: false, message: "保存失败，请重试" } }
-}
-
-/** Forgets the token or password as well. */
-export async function clearNotifyChannel(value: string): Promise<ChannelResult> {
-  await requireUser()
-  try {
-    const id = channelId(value)
-    await db.$transaction([
-      db.notifyChannel.deleteMany({ where: { id } }),
-      db.notification.deleteMany({ where: { channel: id, sentAt: null } }),
-    ])
-    refresh()
-    return { ok: true, message: "已清除" }
-  } catch (error) { return { ok: false, message: reason(error) } }
 }
 
 export async function findChats(token: string): Promise<{ chats: { id: string; name: string }[]; message: string }> {
   await requireUser()
   try {
-    const secret = String(token).trim() || (await readChannel("Telegram")).secret
+    const secret = String(token).trim()
     if (!/^\d{5,20}:[\w-]{20,}$/.test(secret)) return { chats: [], message: "请先填写完整的机器人令牌" }
     const chats = await recentChats(secret)
     return { chats, message: chats.length ? "" : "还没有找到会话。请先在 Telegram 里给机器人发一条消息，再点一次" }

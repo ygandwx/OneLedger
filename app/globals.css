@@ -119,7 +119,18 @@ summary { cursor: pointer; font-weight: 550; }
 .channel .grid > div > button.link { margin: 6px 0; }
 .channel .grid p { margin: 0 0 6px; }
 .channel-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
-.channel .connected { margin: 14px 0 16px; padding: 12px 14px; background: var(--head); border: 1px solid var(--line); border-radius: 6px; }
+.bots { list-style: none; margin: 14px 0; padding: 0; border: 1px solid var(--line); border-radius: 6px; }
+.bots li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 20px; padding: 12px 14px; }
+.bots li + li { border-top: 1px solid var(--line); }
+.bots .bot { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+.bots .bot small { display: block; color: var(--muted); }
+.bots .bot .bad { color: var(--bad); }
+.bots .badge { margin-left: 8px; }
+.bots .channel-foot button:not(.link) { min-height: 32px; padding: 3px 12px; }
+.bots li > .notice { flex-basis: 100%; margin: 0; }
+.channel details.add { margin-top: 14px; }
+.channel details.add > form { margin-top: 12px; }
+.channel details.add .channel-foot { margin-top: 14px; }
 .template { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px 24px; margin: 14px 0; }
 .template-field { margin-bottom: 16px; }
 .template-field .segments { margin-top: 6px; }
