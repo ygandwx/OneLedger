@@ -52,6 +52,9 @@ test("垫付默认待报销，可批量标为已报销、退回和恢复", async
   await assert.rejects(mark("accept", [a], { transferId: lent }), /垫付人/); await assert.rejects(mark("reject", [refunded]), /已退款/)
   assert.equal(await mark("accept", [a]), 1); assert.equal(await mark("accept", [b, b], { transferId: paid }), 1)
   assert.deepEqual(await stand(), [94000 + 30050 - 50050, 4000, 30100])
+  // Accepted again together with others, neither the day nor the transfer may be lost.
+  await assert.rejects(mark("accept", [c, b], { on: "2026-03-20" }), /已报销/)
+  assert.deepEqual((await db.expense.findMany({ where: { id: { in: [b, c] } }, orderBy: { bookedAmount: "desc" } })).map(e => [e.claimedOn, e.claimTransferId]), [["2026-03-01", paid], [null, null]])
   // Sent back, it is no cost of the company any more and may not be accepted as it is.
   await mark("reject", [c, b], { note: "抬头不符" })
   const sent = await db.expense.findUniqueOrThrow({ where: { id: b } })

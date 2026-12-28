@@ -95,6 +95,8 @@ export async function markClaims(tx: Tx, op: string, ids: string[], { on, transf
   if (rows.some(r => claimState(r) === "待确认")) throw new InvalidRecord("所选中有「待确认」的支出，请先在收支明细改为已入账");
   const set = (data: Prisma.ExpenseUncheckedUpdateManyInput) => tx.expense.updateMany({ where: { id: { in: wanted } }, data });
   if (op === "accept") {
+    // Accepted once, a claim keeps its day and transfer until it is reopened.
+    if (rows.some(r => claimState(r) === "已报销")) throw new InvalidRecord("所选中有已报销的凭证。要修改报销日期或对应的转账，请先恢复为待报销");
     if (rows.some(r => claimState(r) === "已退回")) throw new InvalidRecord("所选中有已退回的凭证，请先恢复为待报销");
     if (!validDate(on) || on > today) throw new InvalidRecord("报销日期无效，且不能晚于今天");
     const transfer = transferId ? await tx.transfer.findFirst({ where: { id: transferId, deleted: false } }) : null;
