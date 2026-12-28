@@ -1,3 +1,4 @@
+import { coverStart, expectedOf } from "@/lib/terms"
 import type { Prisma } from "@prisma/client"
 import { db } from "@/lib/db"
 import { accountCurrency } from "@/lib/account-currencies"
@@ -62,7 +63,7 @@ async function generateDue(today: string) {
       const next: string | null = followingDue(current, item.frequency, item.intervalMonths, item.anchorDay)
       const currency = item.currency || item.entity.currency
       const booked = item.card ? accountCurrency(item.card, currency) : item.entity.currency
-      const amount = item.amount ?? 0n
+      const amount = expectedOf(item, { due: current, from: coverStart(item, current), to: null }) ?? 0n
       const rate = booked === currency ? "1" : await lookupRate(current, currency, booked)
       const updated = await db.$transaction(async tx => {
         const moved = await tx.recurringItem.updateMany({ where: { id: item.id, nextDue: current, autoGenerate: true, status: "有效" },

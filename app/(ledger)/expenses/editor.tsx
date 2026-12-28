@@ -12,14 +12,14 @@ import { saveExpense } from "./actions";
 type EditorProps = {
   kind: EntryKind;
   id: string | null; initial: ExpenseDraft; options: ExpenseOptions;
-  generated: boolean; preserveCurrencies: boolean;
+  generated: boolean; preserveCurrencies: boolean; term?: string; back?: string;
 };
 
 function hasFee(value: string) {
   return value.trim() !== "" && !/^0+(\.0*)?$/.test(value.trim());
 }
 
-export function ExpenseEditor({ kind, id, initial, options, generated, preserveCurrencies }: EditorProps) {
+export function ExpenseEditor({ kind, id, initial, options, generated, preserveCurrencies, term, back }: EditorProps) {
   const income = kind === "收入";
   const [draft, setDraft] = useState(initial);
   const [fixedCurrencies, setFixedCurrencies] = useState({
@@ -86,7 +86,7 @@ export function ExpenseEditor({ kind, id, initial, options, generated, preserveC
   const owner = options.entities.find(e => e.id === draft.ownerId);
   const converts = draft.originalCurrency !== draft.bookedCurrency || Boolean(draft.bookedAmount.trim() && draft.bookedAmount.trim() !== draft.originalAmount.trim());
   const required = (text: string) => <span className="required">{text}</span>;
-  return <form action={save} className="entry-form"><input type="hidden" name="kind" value={kind} />
+  return <form action={save} className="entry-form"><input type="hidden" name="kind" value={kind} />{term && <><input type="hidden" name="term" value={term} /><input type="hidden" name="back" value={back} /></>}
     <section className="panel"><h2>金额</h2><div className="grid">
       <label>{required(`金额（${draft.originalCurrency}）`)}<input inputMode="decimal" name="originalAmount" required placeholder="0.00" value={draft.originalAmount} onChange={e => set({ originalAmount: e.target.value })} /></label>
       <label>币种<select name="originalCurrency" value={draft.originalCurrency} onChange={e => chooseOriginalCurrency(e.target.value)}><CurrencyOptions account={owner} label="归属主体的币种"/></select></label>
@@ -125,6 +125,6 @@ export function ExpenseEditor({ kind, id, initial, options, generated, preserveC
       <label className="wide"><input type="checkbox" name="settled" checked={draft.settled} onChange={e => set({ settled: e.target.checked })} />{income ? "代收款已转交归属主体" : "垫付款已结清"}</label>
     </div></section>
     {error && <p role="alert" className="notice">{error}</p>}
-    <div className="form-foot"><button disabled={pending}>{pending ? "保存中…" : "保存" + kind}</button><button className="secondary" name="afterSave" value="attach" disabled={pending}>保存并上传发票</button><Link className="secondary btn" href="/expenses">取消</Link></div>
+    <div className="form-foot"><button disabled={pending}>{pending ? "保存中…" : "保存" + kind}</button><button className="secondary" name="afterSave" value="attach" disabled={pending}>保存并上传发票</button><Link className="secondary btn" href={back || "/expenses"}>取消</Link></div>
   </form>;
 }

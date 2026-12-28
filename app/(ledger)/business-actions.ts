@@ -14,8 +14,10 @@ import { checkDomain, closeDomain, saveDomain } from "@/lib/domains";
 import { saveLoan, settleAdvances, sortTransfer } from "@/lib/intercompany";
 import { InvalidRecord } from "@/lib/invalid-record";
 import { checkNetwork, saveAbuse } from "@/lib/network-check";
+import { isBack } from "@/lib/back";
+import { deleteFee, linkPayment, readTarget, saveFee, unlinkPayment } from "@/lib/terms";
 
-const pages = { customer: "/customers", resource: "/resources", lease: "/leases", contract: "/contracts", domain: "/domains", abuse: "/resources", compliance: "/compliance", bill: "/bills", plan: "/bills", template: "/contracts/templates", loan: "/intercompany" } as const;
+const pages = { customer: "/customers", resource: "/resources", lease: "/leases", contract: "/contracts", domain: "/domains", abuse: "/resources", compliance: "/compliance", bill: "/bills", plan: "/bills", template: "/contracts/templates", loan: "/intercompany", term: "/recurring", fee: "/contracts" } as const;
 type Kind = keyof typeof pages;
 
 /** Every form of the business pages. Returns the problem to show beside the form, or goes back to the list with the record open. */
@@ -44,6 +46,17 @@ export async function submitBusiness(_previous: string, form: FormData): Promise
         else if (op === "stop") { await stopPlan(tx, id); notice = "已停止，不再生成新账单"; }
         else if (op === "resume") notice = "已恢复循环" + told(await resumePlan(tx, id, today));
         else if (op === "delete") { await tx.billPlan.delete({ where: { id } }); notice = "已删除这份循环账单，已生成的账单保留"; open = ""; }
+        else throw new InvalidRecord("无效操作");
+      } else if (kind === "term") {
+        const target = readTarget(value("target"));
+        if (op === "link" && target) { const { fees } = await linkPayment(tx, target, value("expenseId"), value("amount"), today); notice = "已关联" + (fees ? `，同时结清 ${fees} 项随首期支付的费用` : ""); }
+        else if (op === "unlink") { await unlinkPayment(tx, id, today); notice = "已取消关联，收支记录保留"; }
+        else throw new InvalidRecord("无效操作");
+        open = "";
+      } else if (kind === "fee") {
+        open = value("contractId");
+        if (op === "save") { await saveFee(tx, id, form); notice = id ? "费用已更新" : "已添加费用"; }
+        else if (op === "delete") { open = (await deleteFee(tx, id)).contractId; notice = "已删除这项费用"; }
         else throw new InvalidRecord("无效操作");
       } else if (kind === "loan") {
         open = value("pair");
@@ -105,5 +118,6 @@ export async function submitBusiness(_previous: string, form: FormData): Promise
     throw error;
   }
   revalidatePath("/", "layout");
+  if (isBack(value("back"))) redirect(value("back") + "&" + new URLSearchParams({ notice }));
   redirect(pages[kind] + "?" + new URLSearchParams({ ...(kind === "plan" ? { view: "plans", ...(open && { plan: open }) } : open && { open }), notice }));
 }

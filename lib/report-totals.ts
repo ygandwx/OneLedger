@@ -6,8 +6,10 @@ export type Total = Dimension & { currency: string; amount: bigint }
 export type ReportRow = {
   kind?: string;
   status: string; deleted: boolean; bookedAmount: bigint; fee: bigint; settled: boolean;
-  payer: Dimension; owner: Dimension; group: Dimension; date: string; bookedCurrency: string; originalCurrency?: string; rateOverride?: string | null
+  payer: Dimension; owner: Dimension; group: Dimension; date: string; bookedCurrency: string; originalCurrency?: string; rateOverride?: string | null; deposit?: bigint
 }
+
+const DEPOSITS = "押金"
 
 export function includedInReport(row: Pick<ReportRow, "status" | "deleted">) {
   return !row.deleted && (row.status === "已入账" || row.status === "已退款")
@@ -32,23 +34,32 @@ export async function calculateReport(
   const breakdown = new Map<string, Total & { group: Dimension; subject: Dimension }>()
   const trend = new Map<string, Total & { month: string; subject: Dimension }>()
   const advances = new Map<string, Total>()
+  const deposits = new Map<string, Total>()
   const missing = new Set<string>()
   for (const row of rows) {
     if (!includedInReport(row)) continue
     const currency = target || row.bookedCurrency
-    const net = entryNet(row)
-    let amount: bigint | null = net
-    if (currency !== row.bookedCurrency) {
-      if (currency === row.originalCurrency && row.rateOverride) {
-        const inverse = new MoneyDecimal(1).div(row.rateOverride).toFixed()
-        amount = convertMinor(net, row.bookedCurrency, currency, inverse)
-      } else amount = await exchange(net, row.date, row.bookedCurrency, currency)
+    const convert = async (sum: bigint) => {
+      if (currency === row.bookedCurrency) return sum
+      if (currency !== row.originalCurrency || !row.rateOverride) return exchange(sum, row.date, row.bookedCurrency, currency)
+      return convertMinor(sum, row.bookedCurrency, currency, new MoneyDecimal(1).div(row.rateOverride).toFixed())
     }
-    if (amount === null) {
+    // A deposit is owed back, so it is neither income nor spending. Whoever advanced one is still owed it in full.
+    const net = entryNet(row), deposit = row.deposit ?? 0n
+    const full = await convert(net), amount = deposit ? await convert(net - deposit) : full
+    if (amount === null || full === null) {
       missing.add(`${row.date}  ${row.bookedCurrency} → ${currency}`)
       continue
     }
     const subject = split ? row[by] : { id: "*", label: "合计" }
+    if (!row.settled && row.payer.id !== row.owner.id) {
+      // The payer is owed for spending it advanced. For income, whoever received the money owes its owner.
+      const [creditor, debtor] = row.kind === "收入" ? [row.owner, row.payer] : [row.payer, row.owner]
+      const pair = { id: JSON.stringify([creditor.id, debtor.id]), label: `${creditor.label} → ${debtor.label}` }
+      add(advances, pair, currency, full)
+    }
+    if (deposit) add(deposits, { id: "*", label: DEPOSITS }, row.bookedCurrency, deposit)
+    if (deposit && net === deposit) continue
     add(totals, subject, currency, amount)
     const grouped = JSON.stringify([row.group.id, subject.id, currency])
     const group = breakdown.get(grouped)
@@ -59,15 +70,9 @@ export async function calculateReport(
     const point = trend.get(trendKey)
     if (point) point.amount += amount
     else trend.set(trendKey, { id: month, label: month, month, subject, currency, amount })
-    if (!row.settled && row.payer.id !== row.owner.id) {
-      // The payer is owed for spending it advanced. For income, whoever received the money owes its owner.
-      const [creditor, debtor] = row.kind === "收入" ? [row.owner, row.payer] : [row.payer, row.owner]
-      const pair = { id: JSON.stringify([creditor.id, debtor.id]), label: `${creditor.label} → ${debtor.label}` }
-      add(advances, pair, currency, amount)
-    }
   }
   return { totals: [...totals.values()], breakdown: [...breakdown.values()], trend: [...trend.values()],
-    advances: [...advances.values()], missing: [...missing].sort() }
+    advances: [...advances.values()], deposits: [...deposits.values()], missing: [...missing].sort() }
 }
 
 export type Balance = Dimension & { currency: string; income: bigint; expense: bigint }

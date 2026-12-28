@@ -1,6 +1,7 @@
 import { noteTitle } from "@/lib/notes";
 import { db } from "@/lib/db"
 import { requireUser } from "@/lib/auth"
+import { depositShares } from "@/lib/terms"
 import { overview, type OverviewQuery } from "@/lib/overview"
 import { FilterForm } from "@/components/filter-form"
 import { OverviewChart } from "./overview-chart"
@@ -23,9 +24,10 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const today = todayLocal()
   const entities = await db.entity.findMany({ orderBy: [{ archived: "asc" }, { type: "asc" }, { name: "asc" }], select: { id: true, name: true, archived: true } })
   const view = await overview(query, entities.map(e => e.id), today), subject = view.subject
-  const [entries, transfers, allDue, charges, cards, unread] = await Promise.all([
+  const [deposit, entries, transfers, allDue, charges, cards, unread] = await Promise.all([
+    depositShares(db),
     db.expense.findMany({ where: { ...(subject && { ownerId: subject }), deleted: false, status: { in: ["已入账","已退款"] }, date: { gte: today.slice(0,4)+"-01-01", lte: today } },
-      select: { kind: true, date: true, bookedCurrency: true, bookedAmount: true, fee: true } }),
+      select: { id: true, refundOfId: true, kind: true, date: true, bookedCurrency: true, bookedAmount: true, fee: true } }),
     db.transfer.findMany({ where: { ...(subject && { fromCard: { entityId: subject } }), deleted: false, fee: { gt: 0 }, date: { gte: today.slice(0,4)+"-01-01", lte: today } }, select: { date: true, fromCurrency: true, fee: true } }),
     dueEvents(today, 30),
     db.expense.findMany({ where: { ...(subject && { OR: [{ ownerId: subject }, { payerId: subject }] }), status: "待确认", deleted: false }, include: { owner: true, website: true, recurring: true }, orderBy: { date: "asc" } }),
@@ -42,7 +44,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     sums[side] += amount
     bucket.set(currency, sums)
   }
-  const posted = [...entries.map(e => ({ date: e.date, currency: e.bookedCurrency, side: e.kind === "收入" ? "income" as const : "expense" as const, amount: entryNet(e) })),
+  const posted = [...entries.map(e => ({ date: e.date, currency: e.bookedCurrency, side: e.kind === "收入" ? "income" as const : "expense" as const, amount: entryNet(e) - deposit(e) })),
     ...transfers.map(t => ({ date: t.date, currency: t.fromCurrency, side: "expense" as const, amount: t.fee }))]
   for (const p of posted) {
     add(years, p.currency, p.side, p.amount)
@@ -74,7 +76,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
       <div className={view.charts.length > 1 ? "columns charts" : "charts"}>{view.charts.map(c => <figure key={c.currency}><figcaption>{view.currency === "each" ? c.currency : `折算为 ${c.currency}`}</figcaption>
         <OverviewChart currency={c.currency} label={`${named ?? "全部主体"}${period}收支，${c.currency}`} points={c.buckets.map(b => ({ key: b.key, income: Number(fromMinor(b.income, c.currency)), expense: Number(fromMinor(b.expense, c.currency)) }))}/></figure>)}</div>
       {view.charts.length > 0 && <details><summary>查看{view.by === "year" ? "每年" : "每月"}金额</summary>{view.charts.map(c => <DataTable key={c.currency} whole headers={[view.by === "year" ? "年份" : "月份", `收入（${c.currency}）`, `支出（${c.currency}）`, "结余"]} numeric={[1,2,3]} rows={c.buckets.map(b => [b.key, ...sums(b, c.currency)])}/>)}</details>}
-      <p className="muted">收入已扣手续费，支出含手续费。{view.currency !== "each" && "按交易日汇率折算。"}充值、提现和换汇不算收支。</p></section>
+      <p className="muted">收入已扣手续费，支出含手续费。{view.currency !== "each" && "按交易日汇率折算。"}押金、充值、提现和换汇不算收支。</p></section>
     {!subject && view.subjects.length > 0 && <section className="panel flush"><h2>各主体 · {period}收支</h2><DataTable compact headers={["主体","币种","收入","支出","结余"]} numeric={[2,3,4]} rows={view.subjects.map(s => [<Link key="open" href={at({ subject: s.id })}>{s.label}</Link>, s.currency, ...sums(s, s.currency)])}/></section>}
     <section className="panel flush"><h2>待确认 <small>{charges.length} 笔</small></h2>
       <DataTable headers={["交易日期","项目","归属主体","实际入账金额","操作"]} empty="没有需要确认的收支" rows={charges.map(e => { const form = "review-" + e.id; return [

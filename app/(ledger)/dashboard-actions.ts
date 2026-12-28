@@ -5,6 +5,8 @@ import { db } from "@/lib/db"
 import { requireUser } from "@/lib/auth"
 import { toMinor } from "@/lib/money"
 import { entryNet } from "@/lib/expense-form"
+import { InvalidRecord } from "@/lib/invalid-record"
+import { refitLinks } from "@/lib/terms"
 
 export async function reviewCharge(form: FormData) {
   await requireUser()
@@ -26,11 +28,15 @@ export async function reviewCharge(form: FormData) {
     const unknownOriginal = Boolean(expense.occurrenceDate && expense.recurringId)
       && expense.originalCurrency === expense.bookedCurrency && expense.originalAmount === 0n && expense.bookedAmount === 0n
     const originalAmount = unknownOriginal ? bookedAmount : expense.originalAmount
-    const updated = await db.expense.updateMany({
+    const updated = await db.$transaction(async tx => {
+    const moved = await tx.expense.updateMany({
       where: { ...pending, bookedCurrency: expense.bookedCurrency, originalCurrency: expense.originalCurrency,
         fee: expense.fee, originalAmount: expense.originalAmount, bookedAmount: expense.bookedAmount },
       data: { bookedAmount, originalAmount, status: "已入账" },
     })
+    if (moved.count) await refitLinks(tx, id, expense)
+    return moved
+    }).catch(error => { if (error instanceof InvalidRecord) redirect("/?notice=" + encodeURIComponent(error.message)); throw error })
     if (!updated.count) redirect("/?notice=" + encodeURIComponent("这笔记录已更新，请核对最新记录"))
   } else redirect("/")
   revalidatePath("/expenses")

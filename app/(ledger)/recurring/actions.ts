@@ -50,7 +50,19 @@ export async function saveRecurring(form: FormData) {
     try { amount = toMinor(amountText, currency) } catch { invalid("预计金额无效，请检查小数位数及金额范围", id) }
     if (amount < 0n) invalid("预计支出金额不能小于零", id)
   }
-  const data = { title, type, frequency, nextDue, intervalMonths, entityId, websiteId, accountId, cardId, amount, currency,
+  const contractId = field(form,"contractId") || null, firstDue = field(form,"firstDue") || null, coversFrom = field(form,"coversFrom") || null
+  if (contractId && !await db.contract.count({ where: { id: contractId, entityId } })) invalid("合同属于其他主体，请重新选择", id)
+  if (firstDue && (!validDate(firstDue) || firstDue > nextDue)) invalid("首期付款日不能晚于下次到期日", id)
+  if (coversFrom && !validDate(coversFrom)) invalid("首期的起算日期无效", id)
+  const laterText = field(form,"laterAmount"), laterFrom = field(form,"laterFrom") || null
+  if (Boolean(laterText) !== Boolean(laterFrom) || (laterFrom && !validDate(laterFrom))) invalid("调价须同时填写起始日期和金额", id)
+  let laterAmount: bigint | null = null
+  if (laterText) {
+    if (!currency) invalid("填写调整后的金额时请选择币种", id)
+    try { laterAmount = toMinor(laterText, currency) } catch { invalid("调整后的金额无效，请检查小数位数及金额范围", id) }
+    if (laterAmount < 0n) invalid("调整后的金额不能小于零", id)
+  }
+  const data = { title, type, contractId, firstDue: firstDue ?? old?.firstDue ?? nextDue, coversFrom, laterAmount, laterFrom, frequency, nextDue, intervalMonths, entityId, websiteId, accountId, cardId, amount, currency,
     anchorDay: nextDue === old?.nextDue ? old.anchorDay : Number(nextDue.slice(8)),
     reminderDays: [...new Set(days.map(Number))].sort((a,b) => b-a).join(","), autoGenerate: form.get("autoGenerate") === "on", notes: field(form,"notes") }
   if (old) {

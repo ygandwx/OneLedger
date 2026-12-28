@@ -263,6 +263,7 @@ model Expense {
   importRow        ImportRow?
   whmcsPayment     WhmcsPayment?
   stripeFees StripeFee[]
+  terms      TermPayment[]
 
   @@unique([recurringId, occurrenceDate])
   @@index([date, deleted, status])
@@ -317,6 +318,15 @@ model RecurringItem {
   expenses       Expense[]
   files          StoredFile[]
   logs           RecurringLog[]
+  contractId     String?
+  contract       Contract?      @relation(fields: [contractId], references: [id], onDelete: SetNull)
+  /// The first payment, and the day it covers from.
+  firstDue       String?
+  coversFrom     String?
+  /// What it costs from a day on.
+  laterAmount    BigInt?
+  laterFrom      String?
+  payments       TermPayment[]
 
   @@index([status, nextDue])
 }
@@ -617,6 +627,8 @@ model Contract {
   resources    Resource[]
   files        StoredFile[]
   billPlans BillPlan[]
+  recurringItems RecurringItem[]
+  fees      ContractFee[]
 
   @@index([status, expiresOn])
 }
@@ -998,6 +1010,10 @@ model BillPlan {
   draft       String
   createdAt   DateTime  @default(now())
   bills       Bill[]
+  /// The first payment, and the day it covers from.
+  firstDue    String?
+  coversFrom  String?
+  payments    TermPayment[]
 
   @@index([status, nextDue])
 }
@@ -1014,4 +1030,44 @@ model StripeFee {
   expense   Expense?  @relation(fields: [expenseId], references: [id], onDelete: SetNull)
 
   @@unique([siteId, month, currency])
+}
+
+/// What a contract asks for once. A deposit is owed back, so it is neither income nor spending.
+model ContractFee {
+  id         String        @id @default(cuid())
+  contractId String
+  contract   Contract      @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  direction  String
+  kind       String
+  title      String
+  amount     BigInt
+  currency   String
+  /// Empty when it is paid together with the first period.
+  dueOn      String?
+  notes      String        @default("")
+  createdAt  DateTime      @default(now())
+  payments   TermPayment[]
+
+  @@index([contractId])
+}
+
+/// The part of an entry that pays one period, or one of those fees.
+model TermPayment {
+  id          String         @id @default(cuid())
+  expenseId   String
+  expense     Expense        @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  recurringId String?
+  recurring   RecurringItem? @relation(fields: [recurringId], references: [id], onDelete: Cascade)
+  planId      String?
+  plan        BillPlan?      @relation(fields: [planId], references: [id], onDelete: Cascade)
+  due         String?
+  feeId       String?
+  fee         ContractFee?   @relation(fields: [feeId], references: [id], onDelete: Restrict)
+  amount      BigInt
+  createdAt   DateTime       @default(now())
+
+  @@index([expenseId])
+  @@index([recurringId, due])
+  @@index([planId, due])
+  @@index([feeId])
 }

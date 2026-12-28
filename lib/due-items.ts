@@ -39,13 +39,13 @@ export async function dueEvents(today: string, horizon: number, forReminder = fa
     let date: string | null = item.nextDue
     // A reminder-only item stays listed, and is announced daily, until its occurrence is finished.
     if (!item.autoGenerate && date <= today) {
-      result.push({ kind: "周期事项", id: item.id, date, title: item.title, entity: item.entity.name, entityId: item.entityId, href: "/recurring?edit=" + item.id,
+      result.push({ kind: "周期事项", id: item.id, date, title: item.title, entity: item.entity.name, entityId: item.entityId, href: "/recurring?open=" + item.id,
         daysBefore: daysBetween(today, date), awaitingFinish: true })
       date = followingDue(date, item.frequency, item.intervalMonths, item.anchorDay)
     }
     // Catch-up for auto-generated items runs separately; project dates inside the displayed horizon.
     while (date && date <= end) {
-      push("周期事项", item.id, date, item.title, item.entity, "/recurring?edit=" + item.id, leads)
+      push("周期事项", item.id, date, item.title, item.entity, "/recurring?open=" + item.id, leads)
       date = followingDue(date, item.frequency, item.intervalMonths, item.anchorDay)
     }
   }

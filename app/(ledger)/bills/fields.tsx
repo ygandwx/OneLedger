@@ -9,7 +9,7 @@ type Line = { description: string; quantity: string; unitPrice: string };
 type PayOption = { id: string; entityId: string; label: string; zh: string; en: string; currencies: string[] };
 export type BillDraft = { type: string; language: string; number: string; entityId: string; customerId: string; leaseIds: string[]; issuedOn: string; dueOn: string; currency: string; ours: Party; other: Party; payTo: string; taxName: string; taxRate: string; notes: string; reminderDays: string; lines: Line[] };
 /** When the bills of a plan come, in place of one number and one date. */
-export type Schedule = { payDay: string; cycleMonths: string; month: string; leadDays: string; endDate: string; contractId: string };
+export type Schedule = { firstDue: string; coversFrom: string; payDay: string; cycleMonths: string; month: string; leadDays: string; endDate: string; contractId: string };
 export type ContractOption = { id: string; label: string; entityId: string; customerId: string; ours: Party; other: Party; line: Line | null; currency: string; expiresOn: string };
 const parts = [["name", "Name", "名称", 200], ["number", "Number", "注册编号或税号", 100], ["address", "Address", "地址", 500], ["contact", "Contact", "联系方式", 200]] as const;
 
@@ -41,6 +41,8 @@ export function BillFields({ initial, entities, customers, accounts, numbers, fi
       <label><span className="required">每月几号付款</span><input type="number" name="payDay" required min={1} max={31} defaultValue={schedule.payDay} placeholder="例如 10 或 20"/><small>没有这一天的月份，按月底算。</small></label>
       <label><span className="required">几个月付一次</span><input type="number" name="cycleMonths" required min={1} max={60} defaultValue={schedule.cycleMonths}/></label>
       <label><span className="required">下次付款的月份</span><input type="month" name="month" required defaultValue={schedule.month} placeholder="2027-01"/></label>
+      <label>首期付款日<input type="date" name="firstDue" defaultValue={schedule.firstDue}/><small>合同第一期的付款日，已过去的也可以填。留空则从下次付款算起。</small></label>
+      <label>首期从哪天起算<input type="date" name="coversFrom" defaultValue={schedule.coversFrom}/><small>例如 1 月 20 日付 2 月的租金，首期就填 2 月 1 日。</small></label>
       <label><span className="required">提前几天生成账单</span><input type="number" name="leadDays" required min={0} max={60} defaultValue={schedule.leadDays}/><small>生成时会通知，方便及时发给客户。</small></label>
       <label>结束日期<input type="date" name="endDate" defaultValue={schedule.endDate}/><small>{chosen?.expiresOn ? `留空则到合同到期日 ${chosen.expiresOn} 为止。` : "留空则一直循环，直到停止。"}</small></label>
       <label>关联合同<select name="contractId" value={contract} onChange={e => byContract(e.target.value)}><option value="">不关联</option>{contracts.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}</select><small>选择后填入双方信息。合同终止后不再生成账单。</small></label></div></fieldset></>}

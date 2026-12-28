@@ -3,6 +3,7 @@ import { isCurrency, convertMinor, fromMinor } from "@/lib/money"
 import { lookupRate } from "@/lib/rates"
 import { accountName } from "@/lib/payment"
 import { dateInMonth, todayLocal, validDate } from "@/lib/calendar"
+import { depositShares } from "@/lib/terms"
 import { calculateReport, combineTotals, type Dimension, type ReportRow } from "@/lib/report-totals"
 
 export type ReportParams = Record<string, string | string[] | undefined>
@@ -30,7 +31,7 @@ export function reportOptions(params: ReportParams) {
 }
 
 export async function getReport(opt: ReturnType<typeof reportOptions>) {
-  const [rows, transfers] = await Promise.all([db.expense.findMany({ where: { date: { gte: opt.start, lte: opt.end },
+  const [deposit, rows, transfers] = await Promise.all([depositShares(db), db.expense.findMany({ where: { date: { gte: opt.start, lte: opt.end },
     deleted: false, status: { in: ["已入账", "已退款"] },
     ...(opt.subjects.length ? { [opt.by === "payer" ? "payerId" : "ownerId"]: { in: opt.subjects } } : {}),
   }, include: { category: true, website: true, account: true, card: { include: { bank: true } }, wallet: { include: { bank: true } }, payer: true, owner: true }, orderBy: { date: "asc" } }),
@@ -40,7 +41,7 @@ export async function getReport(opt: ReturnType<typeof reportOptions>) {
     const groupRef = opt.group === "wallet" ? row.wallet ?? row.card : row[opt.group]
     const group = { id: groupRef?.id ?? "-", label: groupRef && "name" in groupRef ? "bank" in groupRef ? accountName(groupRef) : groupRef.name :
       row.account && opt.group === "account" ? `${row.website?.name ?? ""} · ${row.account.identifier}` : "未指定" }
-    return { ...row, group, owner: { id: row.ownerId, label: row.owner.name }, payer: { id: row.payerId, label: row.payer.name } }
+    return { ...row, group, deposit: deposit(row), owner: { id: row.ownerId, label: row.owner.name }, payer: { id: row.payerId, label: row.payer.name } }
   })
   // The transferred sum is neither income nor spending, but its fee is a real cost of the paying account's owner.
   for (const { fromCard, ...transfer } of transfers) {
@@ -60,6 +61,7 @@ export async function getReport(opt: ReturnType<typeof reportOptions>) {
   const income = await calculate("收入"), expense = await calculate("支出")
   return { income, expense, totals: combineTotals(income.totals, expense.totals),
     advances: combineTotals(income.advances, expense.advances).map(a => ({ label: a.label, currency: a.currency, amount: a.income + a.expense })),
+    deposits: { received: income.deposits, paid: expense.deposits },
     missing: [...new Set([...income.missing, ...expense.missing])].sort() }
 }
 
