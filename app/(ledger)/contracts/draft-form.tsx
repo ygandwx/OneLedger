@@ -1,0 +1,21 @@
+import Link from "next/link";
+import { BusinessForm } from "@/components/business";
+import { leaseTitle } from "@/lib/business";
+import { builtInTemplates } from "@/lib/contract-text";
+import { db } from "@/lib/db";
+
+/** Picks a template and a lease; everything else comes from the records and can be changed afterwards. */
+export async function DraftForm({ lease, cancelHref }: { lease?: string; cancelHref: string }) {
+  const [own, leases] = await Promise.all([db.contractTemplate.findMany({ orderBy: { name: "asc" } }),
+    db.lease.findMany({ where: { status: "租用中" }, include: { customer: true, entity: true, uses: { where: { releasedOn: null }, include: { resource: true } } }, orderBy: { startsOn: "desc" } })]);
+  if (!leases.length) return <p className="notice">还没有租用中的服务，请先<Link href="/leases?edit=new">登记租用</Link>。</p>;
+  return <BusinessForm kind="contract" op="draft" submitLabel="生成合同" cancelHref={cancelHref}><div className="grid">
+    <label className="wide"><span className="required">合同模板</span><select name="templateId">{own.length > 0 && <optgroup label="我的模板">{own.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</optgroup>}<optgroup label="内置模板">{builtInTemplates.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</optgroup></select></label>
+    <label className="wide"><span className="required">租用</span><select name="leaseId" required defaultValue={leases.some(l => l.id === lease) ? lease : ""}><option value="" disabled>请选择</option>{leases.map(l => <option key={l.id} value={l.id}>{leaseTitle(l)}（{l.entity.name}）</option>)}</select></label>
+    <label>合同名称<input name="title" maxLength={200} placeholder="留空则按对方名称命名"/></label>
+    <label>合同编号<input name="number" maxLength={100}/></label>
+    <label>对方证件或注册编号<input name="otherNumber" maxLength={100}/></label>
+    <label>我方联系方式<input name="ourContact" maxLength={200} placeholder="例如 邮箱或电话"/></label>
+    <label className="wide">对方地址<input name="otherAddress" maxLength={500}/></label></div>
+    <p className="muted">我方名称、编号和地址取自公司档案，对方名称和联系方式取自用户资料，没有的内容会留出横线。内置模板只是起草用的参考文本，不是法律意见，正式使用前请律师审阅。</p></BusinessForm>;
+}

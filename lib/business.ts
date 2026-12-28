@@ -288,7 +288,7 @@ export async function archiveBusiness(tx: Tx, kind: "customer" | "resource" | "c
 export async function deleteBusiness(tx: Tx, kind: "customer" | "resource" | "contract", id: string) {
   if (kind === "customer") {
     const { _count: n } = await tx.customer.findUniqueOrThrow({ where: { id }, select: { _count: true } });
-    if (n.leases + n.contracts) throw new InvalidRecord("该用户已有租用记录或合同，需保留历史，请改用归档");
+    if (n.leases + n.contracts + n.bills) throw new InvalidRecord("该用户已有租用记录、合同或账单，需保留历史，请改用归档");
     return (await tx.customer.delete({ where: { id } })).name;
   }
   if (kind === "resource") {

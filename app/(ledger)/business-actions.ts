@@ -4,14 +4,16 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/auth";
 import { archiveBusiness, deleteBusiness, deleteLease, endContract, endLease, mergeResource, renewLease, resumeLease, saveContract, saveCustomer, saveLease, saveResource, splitResource } from "@/lib/business";
+import { deleteBill, saveBill, setBillStatus } from "@/lib/bills";
 import { todayLocal } from "@/lib/calendar";
+import { draftContract, saveContractBody, saveTemplate, signContract } from "@/lib/contracts-draft";
 import { db } from "@/lib/db";
 import { reviewFilings } from "@/lib/compliance";
 import { checkDomain, closeDomain, saveDomain } from "@/lib/domains";
 import { InvalidRecord } from "@/lib/invalid-record";
 import { checkNetwork, saveAbuse } from "@/lib/network-check";
 
-const pages = { customer: "/customers", resource: "/resources", lease: "/leases", contract: "/contracts", domain: "/domains", abuse: "/resources", compliance: "/compliance" } as const;
+const pages = { customer: "/customers", resource: "/resources", lease: "/leases", contract: "/contracts", domain: "/domains", abuse: "/resources", compliance: "/compliance", bill: "/bills", template: "/contracts/templates" } as const;
 type Kind = keyof typeof pages;
 
 /** Every form of the business pages. Returns the problem to show beside the form, or goes back to the list with the record open. */
@@ -28,7 +30,21 @@ export async function submitBusiness(_previous: string, form: FormData): Promise
         if (op === "save") { await saveAbuse(tx, id, resource, form); notice = id ? "投诉记录已更新" : "已记录投诉"; }
         else if (op === "delete") { open = (await tx.abuseReport.delete({ where: { id } })).resourceId; notice = "已删除这条投诉记录"; }
         else throw new InvalidRecord("无效操作");
-      } else if (kind === "compliance") {
+      } else if (kind === "bill") {
+        if (op === "save") { open = (await saveBill(tx, id, form)).id; notice = id ? "账单已更新" : "账单已生成，可下载 PDF 发给用户"; }
+        else if (op === "paid" || op === "void") { await setBillStatus(tx, id, op === "paid" ? "已付" : "已作废", value("on") || today, value("note").slice(0, 200), today); notice = op === "paid" ? "已标为已付。到账的钱请在「收支明细」另行登记" : "账单已作废"; }
+        else if (op === "reopen") { await setBillStatus(tx, id, "未付", "", "", today); notice = "已改回未付"; }
+        else if (op === "delete") { await deleteBill(tx, id); notice = "已删除这份账单"; open = ""; }
+        else throw new InvalidRecord("无效操作");
+      } else if (kind === "template") {
+        if (op === "save") { await saveTemplate(tx, id, form); notice = "模板已保存"; }
+        else if (op === "delete") notice = "已删除「" + (await tx.contractTemplate.delete({ where: { id } })).name + "」";
+        else throw new InvalidRecord("无效操作");
+        open = "";
+      } else if (kind === "contract" && op === "draft") { open = (await draftContract(tx, form)).id; notice = "合同已生成，请核对正文后导出签字"; }
+      else if (kind === "contract" && op === "body") { await saveContractBody(tx, id, form); notice = "合同正文已更新"; }
+      else if (kind === "contract" && op === "sign") { await signContract(tx, id, value("on"), today); notice = "已标为已签订，请上传签好的合同"; }
+      else if (kind === "compliance") {
         const added = await reviewFilings(tx, id, form, today);
         notice = added ? `已加入 ${added} 项提醒，可在「周期事项」查看和修改` : "已保存"; open = "";
       } else if (kind === "domain") {
@@ -64,9 +80,9 @@ export async function submitBusiness(_previous: string, form: FormData): Promise
   } catch (error) {
     if (error instanceof InvalidRecord) return error.message;
     const code = error instanceof Prisma.PrismaClientKnownRequestError ? error.code : "";
-    if (code === "P2002") return kind === "domain" ? "已有这个域名，请刷新核对" : "所选资源刚被租用，请刷新核对";
+    if (code === "P2002") return kind === "domain" ? "已有这个域名，请刷新核对" : kind === "bill" ? "账单编号已被使用，请换一个" : "所选资源刚被租用，请刷新核对";
     if (code === "P2025") return "找不到这条记录，请刷新核对";
-    if (code === "P2003") return "该记录仍有关联资料，请改用归档";
+    if (code === "P2003") return kind === "lease" ? "这份租用已开过账单，不能删除，请改为办理退租" : "该记录仍有关联资料，请改用归档";
     throw error;
   }
   revalidatePath("/", "layout");

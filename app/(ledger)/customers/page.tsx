@@ -6,6 +6,7 @@ import { Notes } from "@/components/notes";
 import { NotesField } from "@/components/notes-field";
 import { Badge, PageHead } from "@/components/page";
 import { requireUser } from "@/lib/auth";
+import { billState } from "@/lib/bill-terms";
 import { leaseTitle } from "@/lib/business";
 import { leaseState } from "@/lib/business-terms";
 import { todayLocal } from "@/lib/calendar";
@@ -21,7 +22,7 @@ export default async function Customers({ searchParams }: { searchParams: Promis
   const [customers, record] = await Promise.all([
     db.customer.findMany({ where: { archived, ...(search && { OR: (["name", "company", "email", "phone", "wechat", "telegram", "whatsapp"] as const).map(key => ({ [key]: { contains: search } })) }) },
       include: { leases: { select: { status: true } }, _count: { select: { contracts: true } } }, orderBy: { name: "asc" } }),
-    id ? db.customer.findUnique({ where: { id }, include: { contracts: { orderBy: { createdAt: "desc" } },
+    id ? db.customer.findUnique({ where: { id }, include: { contracts: { orderBy: { createdAt: "desc" } }, bills: { orderBy: { issuedOn: "desc" } },
       leases: { include: { customer: true, uses: { include: { resource: true } } }, orderBy: [{ status: "desc" }, { expiresOn: "desc" }] } } }) : null,
   ]);
   const base = new URLSearchParams({ ...(archived && { archived: "1" }), ...(search && { q: search }) });
@@ -49,9 +50,10 @@ export default async function Customers({ searchParams }: { searchParams: Promis
     </Drawer>}
     {query.open && !editing && record && <Drawer key={"open" + record.id} wide title={record.name} description={record.company} closeHref={at()}>
       <section><Facts items={[...contacts.map(([key, label]): [string, string] => [label, record[key]]), ["状态", record.archived ? "已归档" : ""], ["备注", record.notes && <Notes>{record.notes}</Notes>]]}/>
-        <p className="row-actions"><Link href={at({ edit: record.id })} scroll={false}>编辑资料</Link>{!record.archived && <><Link href={"/leases?edit=new&customer=" + record.id}>登记租用</Link><Link href={"/contracts?edit=new&customer=" + record.id}>添加合同</Link></>}</p></section>
+        <p className="row-actions"><Link href={at({ edit: record.id })} scroll={false}>编辑资料</Link>{!record.archived && <><Link href={"/leases?edit=new&customer=" + record.id}>登记租用</Link><Link href={"/contracts?edit=new&customer=" + record.id}>添加合同</Link><Link href={"/bills?edit=new&customer=" + record.id}>开账单</Link></>}</p></section>
       <section><h3>租用记录</h3><DataTable headers={["租用内容", "起止日期", "状态"]} empty="还没有租用记录。" rows={record.leases.map(l => [
         <Link key="lease" href={"/leases?open=" + l.id}>{leaseTitle({ ...l, uses: l.uses.filter(u => l.status === "租用中" ? !u.releasedOn : u.closedByLease) }).slice(record.name.length + 3)}</Link>, `${l.startsOn} 至 ${l.endedOn ?? l.expiresOn}`, <Badge key="state">{leaseState(l, today)}</Badge>])}/></section>
+      <section><h3>账单</h3><DataTable headers={["编号", "日期", "付款期限", "状态"]} empty="还没有账单。" rows={record.bills.map(b => [<Link key="bill" href={"/bills?open=" + b.id}>{b.number}<small>{b.type}</small></Link>, b.issuedOn, b.dueOn ?? "—", <Badge key="state">{billState(b, today)}</Badge>])}/></section>
       <section><h3>合同</h3><DataTable headers={["合同", "期限", "状态"]} empty="还没有合同。" rows={record.contracts.map(c => [
         <Link key="contract" href={"/contracts?open=" + c.id}>{c.title}{c.number && <small>{c.number}</small>}</Link>, `${c.startsOn ?? "未填"} 至 ${c.expiresOn ?? "长期"}`, <Badge key="state">{c.status}</Badge>])}/></section>
     </Drawer>}

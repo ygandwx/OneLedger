@@ -6,6 +6,7 @@ import { Drawer } from "@/components/drawer";
 import { Notes } from "@/components/notes";
 import { Badge, PageHead, Tabs } from "@/components/page";
 import { requireUser } from "@/lib/auth";
+import { billState } from "@/lib/bill-terms";
 import { cycleName, leaseState, periodEnd } from "@/lib/business-terms";
 import { addDays, todayLocal } from "@/lib/calendar";
 import { db } from "@/lib/db";
@@ -24,7 +25,7 @@ export default async function Leases({ searchParams }: { searchParams: Promise<Q
     db.lease.findMany({ include: { customer: true, entity: true, uses: { include: { resource: true } } }, orderBy: [{ status: "desc" }, { expiresOn: "asc" }] }),
     query.edit ? db.customer.findMany({ where: { archived: false }, orderBy: { name: "asc" } }) : [],
     query.edit ? db.resource.findMany({ where: { archived: false, uses: { none: { releasedOn: null, leaseId: { not: query.edit } } } }, include: { entity: true }, orderBy: [{ type: "asc" }, { name: "asc" }] }) : [],
-    id ? db.lease.findUnique({ where: { id }, include: { customer: true, entity: true, uses: { include: { resource: true }, orderBy: { startsOn: "asc" } }, logs: { orderBy: [{ createdAt: "desc" }] } } }) : null,
+    id ? db.lease.findUnique({ where: { id }, include: { customer: true, entity: true, uses: { include: { resource: true }, orderBy: { startsOn: "asc" } }, logs: { orderBy: [{ createdAt: "desc" }] }, bills: { orderBy: { issuedOn: "desc" } } } }) : null,
     query.edit ? db.resource.findMany({ where: { type: "IP 地址", archived: false } }) : [],
   ]);
   const tree = networkTree(blocks), resources = available.filter(r => !tree.children(r.id).length || record?.uses.some(u => u.resourceId === r.id && !u.releasedOn));
@@ -62,7 +63,7 @@ export default async function Leases({ searchParams }: { searchParams: Promise<Q
     {id && !editing && record && <Drawer key={"open" + record.id + record.status} wide title={record.customer.name} description={record.entity.name + " 出租"} closeHref={at()}>
       <section><Facts items={[["状态", <Badge key="state">{state(record)}</Badge>], ["起止日期", `${record.startsOn} 至 ${record.expiresOn}`], ["费用", `${price(record.amount, record.currency)}，${cycleName(record.cycleMonths)}`],
         ["未续费时", active && (record.graceDays === null ? "不自动退租" : `${addDays(record.expiresOn, record.graceDays + 1)} 自动退租`)], ["退租日期", record.endedOn], ["退租原因", record.endReason], ["备注", record.notes && <Notes>{record.notes}</Notes>]]}/>
-        <p className="row-actions"><Link href={"/customers?open=" + record.customerId}>用户资料</Link>{active && <Link href={at({ edit: record.id })} scroll={false}>编辑或更换资源</Link>}</p></section>
+        <p className="row-actions"><Link href={"/customers?open=" + record.customerId}>用户资料</Link>{active && <Link href={at({ edit: record.id })} scroll={false}>编辑或更换资源</Link>}<Link href={"/bills?edit=new&lease=" + record.id}>开账单</Link>{active && <Link href={"/contracts?draft=1&lease=" + record.id}>生成合同</Link>}</p></section>
       {active ? <>
         <section><h3>续费</h3><BusinessForm key={record.expiresOn} kind="lease" op="renew" id={record.id} submitLabel="确认续费" inline><input type="hidden" name="prior" value={record.expiresOn}/><div className="grid">
           <label><span className="required">新到期日</span><input type="date" name="expiresOn" required min={addDays(record.expiresOn, 1)} defaultValue={next!}/></label>
@@ -75,6 +76,7 @@ export default async function Leases({ searchParams }: { searchParams: Promise<Q
         <label><span className="required">新到期日</span><input type="date" name="expiresOn" required min={today} defaultValue={next! < today ? periodEnd(record.startsOn, record.cycleMonths, today) : next!}/></label></div>
         <p className="muted">原来的资源仍然空闲时，可以按原样恢复。</p></BusinessForm></section>}
       <section><h3>资源</h3><DataTable headers={["资源", "开始", "释放"]} rows={record.uses.map(u => [<Link key="resource" href={"/resources?open=" + u.resourceId}>{u.resource.name}<small>{u.resource.type}</small></Link>, u.startsOn, u.releasedOn ?? "使用中"])}/></section>
+      {record.bills.length > 0 && <section><h3>账单</h3><DataTable headers={["编号", "日期", "付款期限", "状态"]} rows={record.bills.map(b => [<Link key="bill" href={"/bills?open=" + b.id}>{b.number}<small>{b.type}</small></Link>, b.issuedOn, b.dueOn ?? "—", <Badge key="state">{billState(b, today)}</Badge>])}/></section>}
       <section><h3>历史记录</h3><DataTable headers={["日期", "操作", "租用期间", "金额", "说明"]} numeric={[3]} rows={record.logs.map(l => [l.date, l.action, l.startsOn && l.expiresOn ? `${l.startsOn} 至 ${l.expiresOn}` : l.expiresOn ? `至 ${l.expiresOn}` : "—", price(l.amount, l.currency), l.detail || "—"])}/></section>
     </Drawer>}
   </>;

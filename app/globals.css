@@ -321,3 +321,7 @@ dl.facts dd { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .filings p { margin: 4px 0 10px; color: var(--muted); font-size: 13px; }
 .filings .badge { margin-left: 8px; }
 .filings p > .badge { margin: 0 6px 0 0; }
+
+/* One item of a bill */
+.bill-line { display: grid; grid-template-columns: minmax(0, 1fr) 90px 130px auto; gap: 10px; align-items: end; margin-bottom: 10px; }
+@media (max-width: 640px) { .bill-line { grid-template-columns: 1fr 1fr auto; } .bill-line > label:first-child { grid-column: 1 / -1; } }
