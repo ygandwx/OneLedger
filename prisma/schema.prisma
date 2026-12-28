@@ -124,6 +124,7 @@ model Card {
   accountHolder   String          @default("")
   bankName        String          @default("")
   swift           String          @default("")
+  routingNumber   String          @default("")
   bankAddress     String          @default("")
   fpsId           String          @default("")
   termsCurrency   String?

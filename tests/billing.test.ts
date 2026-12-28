@@ -81,7 +81,7 @@ test("按租用开账单，写明下一期和收款账户", async () => {
   await assert.rejects(db.$transaction(tx => lib.deleteLease(tx, other.id)), /已开过账单/)
   const account = { type: "银行账户", name: "美元户", accountNumber: "000000", address: "", network: "", ...noDetails, bank: { name: "示例银行" } }
   assert.equal(lib.payToText(account, "Example Ltd", "en"), "Beneficiary: Example Ltd\nBank: 示例银行\nAccount number: 000000")
-  assert.equal(lib.payToText({ ...account, accountHolder: "Holder Ltd", bankName: "Example Bank", swift: "ABCDHKHH", bankAddress: "1 Road\nHong Kong", fpsId: "1234567" }, "Example Ltd", "zh"), "收款方：Holder Ltd\n开户银行：Example Bank\nSWIFT/BIC：ABCDHKHH\n银行地址：1 Road, Hong Kong\n账号：000000\nFPS ID：1234567")
+  assert.equal(lib.payToText({ ...account, accountHolder: "Holder Ltd", bankName: "Example Bank", swift: "ABCDHKHH", routingNumber: "123456780", bankAddress: "1 Road\nHong Kong", fpsId: "1234567" }, "Example Ltd", "zh"), "收款方：Holder Ltd\n开户银行：Example Bank\nSWIFT/BIC：ABCDHKHH\n路由号码：123456780\n银行地址：1 Road, Hong Kong\n账号：000000\nFPS ID：1234567")
   assert.equal(lib.payToText({ ...account, type: "链上钱包", network: "TRON", address: "Txxx" }, "x", "zh"), "网络：TRON\n收款地址：Txxx")
 })
 

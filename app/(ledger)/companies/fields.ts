@@ -20,7 +20,7 @@ export const profileFields: ProfileField[] = [
   { key:"agentFee", label:"注册代理费用" },
   { key:"ein", label:"EIN（美国雇主识别号）" },
   { key:"asn", label:"ASN" },
-  { key:"arinOrg", label:"ARIN 组织" },
-  { key:"arinInfo", label:"ARIN 信息", multiline:true },
+  { key:"arinOrg", label:"IP 注册局组织（ARIN、APNIC、RIPE）" },
+  { key:"arinInfo", label:"IP 注册局登记信息", multiline:true },
   { key:"notes", label:"备注", multiline:true },
 ];

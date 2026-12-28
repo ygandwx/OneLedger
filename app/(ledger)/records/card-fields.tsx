@@ -2,7 +2,7 @@
 
 import { NotesField } from "@/components/notes-field";
 import { useState } from "react";
-import { usesFps, type AccountDetails } from "@/lib/account-details";
+import { usesFps, usesRouting, type AccountDetails } from "@/lib/account-details";
 import { holdsSeveral } from "@/lib/account-currencies";
 import { bankGroups, cardGroups, cardStatuses, closedCardStatuses, currencies } from "@/lib/records";
 import { RegionField } from "@/components/region-field";
@@ -61,7 +61,9 @@ export function CardFields(props: Props) {
   const details: AccountDetails = { ...props.details, accountHolder: props.entities.find(e => e.id === entityId)?.holder ?? "", ...props.bankDefaults[bank], ...typed };
   const detail = (key: keyof AccountDetails) => ({ name: key, value: details[key], autoComplete: "off", onChange: (event: { target: { value: string } }) => { const { value } = event.target; setTyped(current => ({ ...current, [key]: value })); } });
   const subject = props.entities.find(e => e.id === entityId);
-  const showFps = usesFps(subject, { region: bank === "new" ? newRegion : props.banks.find(b => b.id === bank)?.region ?? "", swift: details.swift, currencies: [currency, ...extras] }) || (subject?.type === "个人" && Boolean(props.details.fpsId));
+  const region = bank === "new" ? newRegion : props.banks.find(b => b.id === bank)?.region ?? "";
+  const showRouting = usesRouting({ region, swift: details.swift }) || Boolean(props.details.routingNumber);
+  const showFps = usesFps(subject, { region, swift: details.swift, currencies: [currency, ...extras] }) || (subject?.type === "个人" && Boolean(props.details.fpsId));
   const own = props.accounts.filter(a => a.bankId === bank && a.entityId === entityId), [drawsOn, setDrawsOn] = useState<string | null>(props.editing ? props.drawsOnId : null);
   const source = own.some(a => a.id === drawsOn) || drawsOn === "" ? drawsOn! : own.length === 1 ? own[0].id : "";
   const unit = props.fixedTermsCurrency || currency;
@@ -126,6 +128,7 @@ export function CardFields(props: Props) {
       <label className="wide">户名<input maxLength={200} placeholder="银行登记的账户持有人名称" {...detail("accountHolder")}/></label>
       <label className="wide">银行名称<input maxLength={200} placeholder={props.banks.find(b => b.id === bank)?.name ?? "银行全称"} {...detail("bankName")}/><small>收款用的银行全称，例如英文名称。留空则使用所属银行的名称。</small></label>
       <label>SWIFT/BIC<input maxLength={20} placeholder="8 或 11 位" {...detail("swift")}/></label>
+      {showRouting && <label>路由号码<input maxLength={11} inputMode="numeric" placeholder="9 位数字" {...detail("routingNumber")}/><small>美国银行的 Routing Number（ABA）。</small></label>}
       {showFps && <label>FPS ID<input maxLength={100} placeholder="选填" {...detail("fpsId")}/><small>香港转数快识别码。</small></label>}
       <label className="wide">银行地址<textarea maxLength={500} rows={2} {...detail("bankAddress")}/></label>
     </div></section>}

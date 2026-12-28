@@ -126,7 +126,7 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
         {shownFacts.length ? <Facts items={shownFacts}/> : empty && <p className="muted">{empty}</p>}</li>;
     };
     const number = (x:Row) => x.accountNumber && showNumber(x.type,x.accountNumber);
-    const accountItem = (x:Row) => item(x,[["户名",x.accountHolder],["账号",number(x)],["银行名称",x.bankName],["SWIFT/BIC",x.swift],["银行地址",x.bankAddress],["FPS ID",x.fpsId]],"还没有填写户名、SWIFT 和银行地址，点「编辑」补充。");
+    const accountItem = (x:Row) => item(x,[["户名",x.accountHolder],["账号",number(x)],["银行名称",x.bankName],["SWIFT/BIC",x.swift],["路由号码",x.routingNumber],["银行地址",x.bankAddress],["FPS ID",x.fpsId]],"还没有填写户名、SWIFT 和银行地址，点「编辑」补充。");
     const plasticItem = (x:Row) => item(x,[["卡号",number(x)],["到期日期",x.expiresOn],["信用额度",x.creditLimit !== null && formatMoney(x.creditLimit,existingTermsCurrency(x) || x.currency) + " " + (existingTermsCurrency(x) || x.currency)],["账单日",x.statementDay && `每月 ${x.statementDay} 日`],["还款日",x.paymentDay && `每月 ${x.paymentDay} 日`]]);
     const otherItem = (x:Row) => item(x,[["机构",x.issuer],["网络",x.network]]);
     const listed = banks.filter(b=>focus ? b === focus : (visible(b) && (!owner || b.entities.some(e=>e.id===owner))) || shown.some(x=>x.bankId===b.id));

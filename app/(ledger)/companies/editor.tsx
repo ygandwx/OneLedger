@@ -22,7 +22,7 @@ export function ProfileEditor({entityId,name,profile,websites}:{entityId:string;
         if (key === "state") return null;
         if (key === "notes") return <NotesField key={key} initial={value}/>;
         return <label key={key}><span className={key === "fullName" ? "required" : undefined}>{label}</span>
-          {multiline ? <textarea name={key} defaultValue={value} placeholder={key === "arinInfo" ? "申请人、电话、首次获取时间、排队时间等" : undefined}/> :
+          {multiline ? <textarea name={key} defaultValue={value} placeholder={key === "arinInfo" ? "已分配的地址段、申请人、电话、排队时间等" : undefined}/> :
             <input name={key} required={key === "fullName"} defaultValue={value}
               type={key === "incorporationDate" || key === "agentExpiresOn" ? "date" : "text"}
               placeholder={key === "fiscalYearEnd" ? "12-31" : key === "ein" ? "12-3456789" : key === "asn" ? "例如 AS64500，多个用逗号分开" : undefined}/>}
