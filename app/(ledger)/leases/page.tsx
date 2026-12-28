@@ -9,6 +9,7 @@ import { requireUser } from "@/lib/auth";
 import { cycleName, leaseState, periodEnd } from "@/lib/business-terms";
 import { addDays, todayLocal } from "@/lib/calendar";
 import { db } from "@/lib/db";
+import { networkTree } from "@/lib/network";
 import { formatMoney, fromMinor } from "@/lib/money";
 import { LeaseFields } from "./fields";
 
@@ -19,12 +20,14 @@ export default async function Leases({ searchParams }: { searchParams: Promise<Q
   await requireUser();
   const query = await searchParams, today = todayLocal(), view = Object.hasOwn(views, query.view ?? "") ? query.view as keyof typeof views ?? "" : "";
   const id = query.edit && query.edit !== "new" ? query.edit : query.open;
-  const [leases, customers, resources, record] = await Promise.all([
+  const [leases, customers, available, record, blocks] = await Promise.all([
     db.lease.findMany({ include: { customer: true, entity: true, uses: { include: { resource: true } } }, orderBy: [{ status: "desc" }, { expiresOn: "asc" }] }),
     query.edit ? db.customer.findMany({ where: { archived: false }, orderBy: { name: "asc" } }) : [],
     query.edit ? db.resource.findMany({ where: { archived: false, uses: { none: { releasedOn: null, leaseId: { not: query.edit } } } }, include: { entity: true }, orderBy: [{ type: "asc" }, { name: "asc" }] }) : [],
     id ? db.lease.findUnique({ where: { id }, include: { customer: true, entity: true, uses: { include: { resource: true }, orderBy: { startsOn: "asc" } }, logs: { orderBy: [{ createdAt: "desc" }] } } }) : null,
+    query.edit ? db.resource.findMany({ where: { type: "IP 地址", archived: false } }) : [],
   ]);
+  const tree = networkTree(blocks), resources = available.filter(r => !tree.children(r.id).length || record?.uses.some(u => u.resourceId === r.id && !u.releasedOn));
   const state = (lease: { status: string; expiresOn: string }) => leaseState(lease, today);
   const inView = (lease: typeof leases[number], name: string) => !name || (name === "ended" ? lease.status === "已退租" : name === "current" ? lease.status === "租用中" : ["待续费", "即将到期"].includes(state(lease)));
   const at = (changes: Record<string, string> = {}) => "/leases?" + new URLSearchParams({ ...(view && { view }), ...changes });
