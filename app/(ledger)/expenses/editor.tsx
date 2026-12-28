@@ -1,5 +1,6 @@
 "use client";
 
+import { SiteOptions } from "@/components/site-options";
 import { NotesField } from "@/components/notes-field";
 import { useActionState, useState } from "react";
 import Link from "next/link";
@@ -12,14 +13,14 @@ import { saveExpense } from "./actions";
 type EditorProps = {
   kind: EntryKind;
   id: string | null; initial: ExpenseDraft; options: ExpenseOptions;
-  generated: boolean; preserveCurrencies: boolean;
+  generated: boolean; preserveCurrencies: boolean; term?: string; back?: string;
 };
 
 function hasFee(value: string) {
   return value.trim() !== "" && !/^0+(\.0*)?$/.test(value.trim());
 }
 
-export function ExpenseEditor({ kind, id, initial, options, generated, preserveCurrencies }: EditorProps) {
+export function ExpenseEditor({ kind, id, initial, options, generated, preserveCurrencies, term, back }: EditorProps) {
   const income = kind === "收入";
   const [draft, setDraft] = useState(initial);
   const [fixedCurrencies, setFixedCurrencies] = useState({
@@ -86,7 +87,7 @@ export function ExpenseEditor({ kind, id, initial, options, generated, preserveC
   const owner = options.entities.find(e => e.id === draft.ownerId);
   const converts = draft.originalCurrency !== draft.bookedCurrency || Boolean(draft.bookedAmount.trim() && draft.bookedAmount.trim() !== draft.originalAmount.trim());
   const required = (text: string) => <span className="required">{text}</span>;
-  return <form action={save} className="entry-form"><input type="hidden" name="kind" value={kind} />
+  return <form action={save} className="entry-form"><input type="hidden" name="kind" value={kind} />{term && <><input type="hidden" name="term" value={term} /><input type="hidden" name="back" value={back} /></>}
     <section className="panel"><h2>金额</h2><div className="grid">
       <label>{required(`金额（${draft.originalCurrency}）`)}<input inputMode="decimal" name="originalAmount" required placeholder="0.00" value={draft.originalAmount} onChange={e => set({ originalAmount: e.target.value })} /></label>
       <label>币种<select name="originalCurrency" value={draft.originalCurrency} onChange={e => chooseOriginalCurrency(e.target.value)}><CurrencyOptions account={owner} label="归属主体的币种"/></select></label>
@@ -96,7 +97,7 @@ export function ExpenseEditor({ kind, id, initial, options, generated, preserveC
     <section className="panel"><h2>{income ? "来源与收款" : "用途与付款"}</h2>
       <div className="grid">
         <label>网站账号<select name="accountId" value={draft.accountId} onChange={e => selectAccount(e.target.value)}><option value="">无账号</option>{items(options.accounts)}</select><small>{income ? "选择后自动填入网站和归属主体。" : "选择后自动填入网站、主体和扣款账户。"}</small></label>
-        <label>{income ? "来源网站" : "网站"}<select name="websiteId" required={!income && !generated && !draft.counterparty.trim()} value={draft.websiteId} onChange={e => set({ websiteId: e.target.value, accountId: "" })}><option value="">未指定</option>{items(options.websites)}</select></label>
+        <label>{income ? "来源网站" : "网站"}<select name="websiteId" required={!income && !generated && !draft.counterparty.trim()} value={draft.websiteId} onChange={e => set({ websiteId: e.target.value, accountId: "" })}><option value="">未指定</option><SiteOptions sites={options.websites}/></select></label>
         <label>{income ? "付款方" : "收款方"}<input name="counterparty" maxLength={200} placeholder={income ? "客户或平台名称" : "例如 餐厅、房东或供应商"} value={draft.counterparty} onChange={e => set({ counterparty: e.target.value })} />{!income && <small>没有对应网站时填写这里。</small>}</label>
         <label>{required("归属主体")}<select name="ownerId" required value={draft.ownerId} onChange={e => setContext({ ownerId: e.target.value })}><option value="">请选择</option>{items(options.entities)}</select><small>{income ? "这笔收入属于谁。" : "这笔支出算在谁的账上。"}</small></label>
       </div>
@@ -125,6 +126,6 @@ export function ExpenseEditor({ kind, id, initial, options, generated, preserveC
       <label className="wide"><input type="checkbox" name="settled" checked={draft.settled} onChange={e => set({ settled: e.target.checked })} />{income ? "代收款已转交归属主体" : "垫付款已结清"}</label>
     </div></section>
     {error && <p role="alert" className="notice">{error}</p>}
-    <div className="form-foot"><button disabled={pending}>{pending ? "保存中…" : "保存" + kind}</button><button className="secondary" name="afterSave" value="attach" disabled={pending}>保存并上传发票</button><Link className="secondary btn" href="/expenses">取消</Link></div>
+    <div className="form-foot"><button disabled={pending}>{pending ? "保存中…" : "保存" + kind}</button><button className="secondary" name="afterSave" value="attach" disabled={pending}>保存并上传发票</button><Link className="secondary btn" href={back || "/expenses"}>取消</Link></div>
   </form>;
 }

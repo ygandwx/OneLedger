@@ -1,10 +1,12 @@
-import type { Prisma, Resource } from "@prisma/client";
+import type { LeaseLog, Prisma, Resource } from "@prisma/client";
 import { CONTRACT_STATES, CYCLES, periodEnd, PURPOSES, RESOURCE_TYPES, vlansOf } from "./business-terms";
 import { addDays, validDate } from "./calendar";
 import { InvalidRecord } from "./invalid-record";
+import { renewalInvoice } from "./lease-invoices";
 import { isCurrency, toMinor } from "./money";
 import { countSubnets, freeBlocks, networksOverlap, networkTree, nextSubnets, readBlock, readNetwork, subnetPrefixes } from "./network";
 import { settleNotices } from "./notices";
+import { endedBefore } from "./terms";
 
 type Tx = Prisma.TransactionClient;
 export const LEASE_NOTICE = "租用到期", CONTRACT_NOTICE = "合同到期", RELEASE_NOTICE = "自动退租";
@@ -216,10 +218,27 @@ export async function renewLease(tx: Tx, id: string, form: FormData, today: stri
   const expiresOn = readDate(readField(form, "expiresOn"), "新到期日");
   if (expiresOn <= lease.expiresOn) throw new InvalidRecord("新到期日须晚于当前到期日 " + lease.expiresOn);
   const amount = readMoney(readField(form, "amount"), lease.currency);
+  const chosen = readField(form, "invoiceId"), invoice = chosen ? await renewalInvoice(tx, lease, chosen) : null;
   // Matching the date the person saw keeps a double click from renewing twice.
   const moved = await tx.lease.updateMany({ where: { id, status: "租用中", expiresOn: readField(form, "prior") }, data: { expiresOn } });
   if (!moved.count) throw new InvalidRecord("这份租用刚刚更新过，请刷新核对");
-  await tx.leaseLog.create({ data: { leaseId: id, action: "续费", date: today, startsOn: addDays(lease.expiresOn, 1), expiresOn, amount, currency: lease.currency, detail: readField(form, "detail") } });
+  await tx.leaseLog.create({ data: { leaseId: id, action: "续费", date: today, startsOn: addDays(lease.expiresOn, 1), expiresOn, amount, currency: lease.currency, invoiceId: invoice?.id, detail: [invoice && "WHMCS 账单 " + invoice.name, readField(form, "detail")].filter(Boolean).join("；") } });
+  await settleNotices(tx, LEASE_NOTICE, id);
+  return expiresOn;
+}
+
+/** The renewal that set the day a lease ends now, which is the one that can be taken back. */
+export const lastRenewal = <T extends Pick<LeaseLog, "action" | "startsOn" | "expiresOn">>(lease: { status: string; expiresOn: string; logs: T[] }) =>
+  lease.status === "租用中" ? lease.logs.find(l => l.action === "续费" && l.startsOn && l.expiresOn === lease.expiresOn) ?? null : null;
+/** Takes back a renewal made by mistake. Its invoice can then be used again. */
+export async function undoLeaseRenewal(tx: Tx, id: string, logId: string, today: string) {
+  const lease = await tx.lease.findUniqueOrThrow({ where: { id }, include: { logs: { orderBy: { createdAt: "desc" } } } }), log = lastRenewal(lease);
+  if (!log || log.id !== logId) throw new InvalidRecord("只能撤销最近一次续费，请刷新核对");
+  const expiresOn = addDays(log.startsOn!, -1);
+  if (lease.graceDays !== null && addDays(expiresOn, lease.graceDays) < today) throw new InvalidRecord(`撤销后到期日是 ${expiresOn}，已超过保留天数，今天就会自动退租。请先编辑这份租用，把「到期后保留天数」留空`);
+  await tx.lease.update({ where: { id }, data: { expiresOn } });
+  await tx.leaseLog.delete({ where: { id: log.id } });
+  await tx.leaseLog.create({ data: { leaseId: id, action: "变更", date: today, detail: [`撤销续费，到期日由 ${log.expiresOn} 改回 ${expiresOn}`, log.detail].filter(Boolean).join("；") } });
   await settleNotices(tx, LEASE_NOTICE, id);
   return expiresOn;
 }
@@ -233,7 +252,7 @@ export async function renewLeases(tx: Tx, customerId: string, form: FormData, to
   for (const lease of leases) {
     const one = new FormData();
     for (const key of ["prior", "expiresOn", "amount"]) one.set(key, readField(form, `${key}:${lease.id}`));
-    one.set("detail", readField(form, "detail"));
+    for (const key of ["detail", "invoiceId"]) one.set(key, readField(form, key));
     try { await renewLease(tx, lease.id, one, today); } catch (error) { throw error instanceof InvalidRecord ? new InvalidRecord(`${leaseTitle(lease)}：${error.message}`) : error; }
   }
   return leases.length;
@@ -303,7 +322,6 @@ export async function saveContract(tx: Tx, id: string, form: FormData) {
   const ids = [...new Set(form.getAll("resourceIds").map(String))];
   const chosen = await tx.resource.findMany({ where: { id: { in: ids } } });
   if (chosen.length !== ids.length || chosen.some(r => r.archived && !old?.resources.some(o => o.id === r.id))) throw new InvalidRecord("所选资源不可用，请刷新核对");
-  if (chosen.some(r => r.entityId !== entityId)) throw new InvalidRecord("关联的资源须属于我方主体，请核对");
   const resources = ids.map(resource => ({ id: resource }));
   if (!old) return tx.contract.create({ data: { ...data, resources: { connect: resources } } });
   // A signed copy belongs to whichever subject the contract names.
@@ -318,6 +336,7 @@ export async function endContract(tx: Tx, id: string, on: string, reason: string
   const ended = await tx.contract.updateMany({ where: { id, status: "有效" }, data: { status: "已终止", endedOn: on, endReason: reason } });
   if (!ended.count) throw new InvalidRecord("这份合同已终止，请刷新核对");
   await settleNotices(tx, CONTRACT_NOTICE, id);
+  for (const item of await tx.recurringItem.findMany({ where: { contractId: id }, include: { contract: true } })) if (endedBefore(item, item.nextDue)) await settleNotices(tx, "周期事项", item.id);
 }
 
 /** Records with history are archived instead of deleted. */

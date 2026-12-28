@@ -76,8 +76,8 @@ export async function replaceCard(tx: Tx, id: string, next: string | NewCard, cl
     let number: Partial<ReturnType<typeof readCardNumber>> = {};
     try { if (next.number) number = readCardNumber(next.number); } catch (error) { throw new InvalidRecord((error as Error).message + "，也可以只填后四位"); }
     if (next.expiresOn && (!validDate(next.expiresOn) || next.expiresOn <= today)) throw new InvalidRecord("新卡有效期须晚于今天");
-    const { entityId, bankId, type, issuer, currency, extraCurrencies, termsCurrency, creditLimit, statementDay, paymentDay, annualFee, annualFeeDate } = old;
-    newId = (await tx.card.create({ data: { entityId, bankId, type, issuer, currency, extraCurrencies, termsCurrency, creditLimit, statementDay, paymentDay, annualFee, annualFeeDate,
+    const { entityId, bankId, drawsOnId, type, issuer, currency, extraCurrencies, termsCurrency, creditLimit, statementDay, paymentDay, annualFee, annualFeeDate } = old;
+    newId = (await tx.card.create({ data: { entityId, bankId, drawsOnId, type, issuer, currency, extraCurrencies, termsCurrency, creditLimit, statementDay, paymentDay, annualFee, annualFeeDate,
       name: next.name, ...number, expiresOn: next.expiresOn || null } })).id;
   }
   await moveCharges(tx, id, newId, today);

@@ -86,12 +86,12 @@ test("IP 表合并单元格的公司往下填，较早的到期日不默认勾�
 })
 
 test("域名、公司和用户表", async () => {
-  const domains = workbook([["主机商", "域名", "到期时间", "续费价格", "CF账号", "登录密码"], ["新注册商", "Example.org", "2028/5/1", "2.99EUR", "cf@example.com", "secret"], ["", "example.net", "2028/6/1", "9", "", ""]])
+  const domains = workbook([["主机商", "域名", "到期时间", "续费价格", "CF账号", "登录密码"], ["新注册商", "Example.org", "2028/5/1", "3.50EUR", "cf@example.com", "secret"], ["", "example.net", "2028/6/1", "9", "", ""]])
   const first = await plan(domains, { entityId: "b" })
   assert.deepEqual(changes(first).map(c => [c[0], c[1], c[4]]), [["example.org", "Cloudflare 账号", true], ["example.org", "域名到期", false], ["example.org", "续费价格", true], ["example.net", "添加域名", true]])
   await apply(domains, first.items.flatMap(i => i.changes.filter(c => c.tick).map(c => c.id)), { entityId: "b" })
   const org = await db.domain.findUniqueOrThrow({ where: { name: "example.org" } })
-  assert.deepEqual([org.registrar, org.expiresOn, org.renewalPrice, org.renewalCurrency, org.cloudflareAccount], ["旧注册商", "2027-05-01", 299n, "EUR", "cf@example.com"])
+  assert.deepEqual([org.registrar, org.expiresOn, org.renewalPrice, org.renewalCurrency, org.cloudflareAccount], ["旧注册商", "2027-05-01", 350n, "EUR", "cf@example.com"])
   const companies = workbook([["公司名", "注册时间", "注册代理账单", "EIN", "ARIN申请人", "ARIN电话"], ["Example Cloud LLC", "02/21/2025", "01/22/2027", "00-0000000", "Someone", "555"], ["别的公司", "", "", "", "", ""]])
   const second = await plan(companies)
   assert.match(second.skipped.join(), /别的公司/)
@@ -101,4 +101,19 @@ test("域名、公司和用户表", async () => {
   const customers = workbook([["用户名称", "邮箱", "微信号"], ["甲用户", "user@example.com", "wx1"], ["丙", "", "wx2"]]), third = await plan(customers, { kind: "customer" })
   await apply(customers, third.items.flatMap(i => i.changes.map(c => c.id)), { kind: "customer" })
   assert.deepEqual((await db.customer.findMany({ where: { wechat: { not: "" } }, orderBy: { wechat: "asc" } })).map(c => c.name), ["甲用户", "丙"])
+})
+
+test("新增用户以「用户名称」为准，同名的按 Telegram 区分", async () => {
+  await db.customer.create({ data: { id: "same", name: "同名用户", telegram: "@first" } }); await db.customer.create({ data: { id: "tgname", name: "onlytg" } })
+  const row = (address: string, name: string, telegram: string) => [address, name, telegram, "已租", "月付", 10, later]
+  const file = workbook([["IP 地址", "用户名称", "用户 Telegram", "状态", "付款周期", "每期金额", "到期日期"], row("100.64.0.0/24", "新用户", "@newone"), row("100.64.1.0/24", "新用户", "@newone"), row("100.64.2.0/24", "同名用户", "@second"), row("100.64.3.0/24", "同名用户", "first"), row("100.64.4.0/24", "某某", "@onlytg"), row("100.64.5.0/24", "", "@nameless")])
+  const first = await plan(file, { entityId: "b" })
+  await apply(file, first.items.flatMap(i => i.changes.map(c => c.id)), { entityId: "b" })
+  const leases = await db.lease.findMany({ where: { uses: { some: { resource: { address: { startsWith: "100.64." } } } } }, include: { customer: true, uses: { include: { resource: true } } } })
+  const by = new Map(leases.map(l => [l.uses[0].resource.address, l.customer])), at = (n: number) => by.get(`100.64.${n}.0/24`)!
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map(n => [at(n).name, at(n).telegram]), [["新用户", "newone"], ["新用户", "newone"], ["同名用户", "second"], ["同名用户", "@first"], ["onlytg", ""], ["nameless", "nameless"]])
+  assert.equal(at(0).id, at(1).id); assert.deepEqual([at(3).id, at(4).id], ["same", "tgname"])
+  // Everything matches now, and another person of the same name is pointed out.
+  assert.deepEqual((await plan(file, { entityId: "b" })).items, [])
+  assert.match((await plan(workbook([["IP 地址", "用户名称", "用户 Telegram"], ["100.64.2.0/24", "同名用户", "@third"]]))).items[0].notes.join(), /同名用户（Telegram third）/)
 })

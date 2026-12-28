@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArchiveOrDelete, BusinessForm, Facts } from "@/components/business";
 import { DataTable } from "@/components/data-table";
+import { ConfirmBusiness } from "@/components/delete-record";
 import { Drawer } from "@/components/drawer";
 import { Notes } from "@/components/notes";
 import { FilterForm } from "@/components/filter-form";
@@ -12,9 +13,12 @@ import { db } from "@/lib/db";
 import { formatMoney, fromMinor } from "@/lib/money";
 import { canPreview, FilePreview, fileSize } from "../files/entry-files";
 import { DraftForm } from "./draft-form";
+import { CurrencyOptions } from "@/components/currency-options";
+import { DIRECTIONS, FEE_KINDS } from "@/lib/terms";
+import { feeRows } from "@/lib/term-view";
 import { ContractFields } from "./fields";
 
-type Query = { open?: string; edit?: string; view?: string; preview?: string; customer?: string; q?: string; notice?: string; error?: string; draft?: string; lease?: string };
+type Query = { open?: string; edit?: string; view?: string; preview?: string; customer?: string; q?: string; notice?: string; error?: string; draft?: string; lease?: string; fee?: string };
 const views = { "": "有效", due: "即将到期与已过期", ended: "已终止", archived: "已归档" } as const;
 
 export default async function Contracts({ searchParams }: { searchParams: Promise<Query> }) {
@@ -24,10 +28,10 @@ export default async function Contracts({ searchParams }: { searchParams: Promis
   const id = query.edit && query.edit !== "new" ? query.edit : query.open;
   const [found, record, entities, customers, resources, filterable] = await Promise.all([
     db.contract.findMany({ where: search ? { OR: (["title", "number", "ourName", "otherName"] as const).map(key => ({ [key]: { contains: search } })) } : {}, include: { entity: true, customer: true, resources: true, files: { where: { archived: false } } }, orderBy: [{ expiresOn: { sort: "asc", nulls: "last" } }, { createdAt: "desc" }] }),
-    id ? db.contract.findUnique({ where: { id }, include: { entity: true, customer: true, resources: true, files: { where: { archived: false }, orderBy: { uploadedAt: "desc" } } } }) : null,
+    id ? db.contract.findUnique({ where: { id }, include: { billPlans: { select: { id: true, firstDue: true }, orderBy: { createdAt: "asc" } }, recurringItems: { select: { id: true, title: true, firstDue: true }, orderBy: { title: "asc" } }, entity: true, customer: true, resources: { include: { entity: true } }, files: { where: { archived: false }, orderBy: { uploadedAt: "desc" } } } }) : null,
     query.edit ? db.entity.findMany({ include: { profile: true }, orderBy: [{ type: "asc" }, { name: "asc" }] }) : [],
     query.edit ? db.customer.findMany({ orderBy: { name: "asc" } }) : [],
-    query.edit ? db.resource.findMany({ include: { entity: true }, orderBy: [{ type: "asc" }, { name: "asc" }] }) : [],
+    query.edit ? db.resource.findMany({ include: { entity: true, uses: { where: { releasedOn: null }, select: { id: true } } }, orderBy: [{ type: "asc" }, { name: "asc" }] }) : [],
     db.customer.findMany({ where: { OR: [{ contracts: { some: {} } }, { id: customer }] }, select: { id: true, name: true, company: true }, orderBy: { name: "asc" } }),
   ]);
   const only = filterable.find(c => c.id === customer), contracts = only ? found.filter(c => c.customerId === only.id) : found;
@@ -38,6 +42,7 @@ export default async function Contracts({ searchParams }: { searchParams: Promis
   const editing = query.edit === "new" || (query.edit && record);
   const party = (c: { name: string; company: string; email: string; phone: string; wechat: string; telegram: string }) => ({ name: c.company || c.name, number: "", address: "", contact: [c.company && c.name, c.email || c.phone || (c.wechat && "微信 " + c.wechat) || c.telegram].filter(Boolean).join("，") });
   const buyer = customers.find(c => c.id === query.customer && !c.archived), none = { name: "", number: "", address: "", contact: "" };
+  const fees = record && query.open ? await feeRows(db, record.id, record.billPlans[0]?.firstDue ?? record.recurringItems[0]?.firstDue ?? null, today) : [], fee = fees.find(f => f.id === query.fee);
   const shown = record?.files.find(f => f.id === query.preview) ?? record?.files.find(canPreview);
   return <><PageHead title="合同管理" description="已签订的合同、双方信息、关联资源和合同文件。"><Link className="btn secondary" href="/contracts/templates">合同模板</Link><Link className="btn secondary" href={at({ draft: "1" })} scroll={false}>用模板生成</Link><Link className="btn" href={at({ edit: "new" })} scroll={false}>添加合同</Link></PageHead>
     {query.notice && <p className="notice" role="status">{query.notice}</p>}
@@ -55,7 +60,7 @@ export default async function Contracts({ searchParams }: { searchParams: Promis
       <section><BusinessForm kind="contract" op="save" id={record?.id} submitLabel={record ? "保存修改" : "保存，下一步上传文件"} cancelHref={at()}><ContractFields
         entities={entities.filter(e => !e.archived || e.id === record?.entityId).map(e => ({ id: e.id, label: e.name, name: e.profile?.fullName || e.name, number: e.profile?.registrationNumber ?? "", address: e.profile?.registeredAddress ?? "", contact: "" }))}
         customers={customers.filter(c => !c.archived || c.id === record?.customerId).map(c => ({ id: c.id, label: c.name + (c.company && "（" + c.company + "）"), ...party(c) }))}
-        resources={resources.filter(r => !r.archived || record?.resources.some(x => x.id === r.id)).map(r => ({ id: r.id, name: r.name, type: r.type, entityId: r.entityId, entity: r.entity.name, detail: [r.address !== r.name && r.address, r.location].filter(Boolean).join(" · ") }))}
+        resources={resources.filter(r => !r.archived || record?.resources.some(x => x.id === r.id)).map(r => ({ id: r.id, name: r.name, type: r.type, entityId: r.entityId, entity: r.entity.name, detail: [r.address !== r.name && r.address, r.location, r.uses.length > 0 && "租用中"].filter(Boolean).join(" · ") }))}
         initial={record ? { title: record.title, number: record.number, entityId: record.entityId, customerId: record.customerId ?? "", ours: { name: record.ourName, number: record.ourNumber, address: record.ourAddress, contact: record.ourContact },
           other: { name: record.otherName, number: record.otherNumber, address: record.otherAddress, contact: record.otherContact }, signedOn: record.signedOn ?? "", startsOn: record.startsOn ?? "", expiresOn: record.expiresOn ?? "",
           amount: record.amount === null || !record.currency ? "" : fromMinor(record.amount, record.currency), currency: record.currency ?? "USD", reminderDays: record.reminderDays, notes: record.notes, resourceIds: record.resources.map(r => r.id) }
@@ -68,14 +73,17 @@ export default async function Contracts({ searchParams }: { searchParams: Promis
         ["终止日期", record.endedOn], ["终止原因", record.endReason]]}/>
         <div className="grid" style={{ marginTop: 18 }}>{([["我方", record.ourName, record.ourNumber, record.ourAddress, record.ourContact], ["对方", record.otherName, record.otherNumber, record.otherAddress, record.otherContact]]).map(([side, name, number, address, contact]) =>
           <div className="party" key={side}><small>{side}</small><strong>{name}</strong>{number && <span>编号 {number}</span>}{address && <span>{address}</span>}{contact && <span>{contact}</span>}</div>)}</div>
-        <p className="row-actions"><Link href={at({ edit: record.id })} scroll={false}>编辑合同</Link>{record.customer && <Link href={"/customers?open=" + record.customer.id}>用户资料</Link>}</p>
+        <p className="row-actions"><Link href={at({ edit: record.id })} scroll={false}>编辑合同</Link>{record.billPlans.map((p, i) => <Link key={p.id} href={"/recurring?plan=" + p.id}>每期收款{record.billPlans.length > 1 && ` ${i + 1}`}</Link>)}{record.recurringItems.map(i => <Link key={i.id} href={"/recurring?open=" + i.id}>每期付款{record.recurringItems.length > 1 && `：${i.title}`}</Link>)}{record.status === "有效" && !record.recurringItems.length && <Link href={"/bills?view=plans&plan=new&contract=" + record.id}>按合同新建循环账单</Link>}{record.customer && <Link href={"/customers?open=" + record.customer.id}>用户资料</Link>}</p>
         {record.notes && <Notes>{record.notes}</Notes>}</section>
+      <section id="fees"><h3>押金和一次性费用</h3>{fees.length ? <ul className="file-list">{fees.map(f => <li key={f.id}><div><strong>{f.title}</strong><small>{[f.title !== f.kind && f.kind, f.direction, f.withFirst ? "随首期支付" + (f.due ? ` ${f.due}` : "") : f.due, f.notes].filter(Boolean).join(" · ")}</small></div>
+          <span className="row-actions"><strong>{formatMoney(f.amount, f.currency)} {f.currency}</strong><Badge>{f.state}</Badge><Link href={at({ open: record.id, fee: f.id }) + "#fee"}>编辑</Link></span></li>)}</ul> : <p className="muted">合同里有押金、安装费等只付一次的费用时，在这里登记。</p>}
+        {fee ? <FeeForm key={fee.id}/> : <details key={fees.length} id="fee"><summary>添加费用</summary><FeeForm/></details>}</section>
       {record.body && <section><h3>合同正文</h3>{!record.signedOn && <p className="muted">请核对正文后下载 PDF，双方签字后在这里登记签订日期并上传扫描件。</p>}
         <div className="file-preview"><iframe src={`/api/contracts/${record.id}?preview=1`} title={record.title}/></div>
         <p className="row-actions"><a href={"/api/contracts/" + record.id}>下载 PDF</a></p>
         {!record.signedOn && !record.archived && <><details><summary>修改正文</summary><BusinessForm key={record.body.length} kind="contract" op="body" id={record.id} submitLabel="保存正文" inline><label>正文<textarea name="body" required maxLength={60000} defaultValue={record.body} rows={22}/><small># 开头为标题，## 开头为小标题，- 开头为条目，{"{签字栏}"} 是签字位置。</small></label></BusinessForm></details>
           <BusinessForm kind="contract" op="sign" id={record.id} submitLabel="标为已签订" inline><div className="grid" style={{ marginTop: 14 }}><label><span className="required">签订日期</span><input type="date" name="on" required max={today} defaultValue={today}/></label></div></BusinessForm></>}</section>}
-      <section><h3>关联资源</h3>{record.resources.length ? <ul className="file-list">{record.resources.map(r => <li key={r.id}><div><Link href={"/resources?open=" + r.id}>{r.name}</Link><small>{[r.type, r.address !== r.name && r.address, r.location].filter(Boolean).join(" · ")}</small></div></li>)}</ul> : <p className="muted">没有关联资源。</p>}</section>
+      <section><h3>关联资源</h3>{record.resources.length ? <ul className="file-list">{record.resources.map(r => <li key={r.id}><div><Link href={"/resources?open=" + r.id}>{r.name}</Link><small>{[r.type, r.address !== r.name && r.address, r.location, r.entityId !== record.entityId && "属于 " + r.entity.name].filter(Boolean).join(" · ")}</small></div></li>)}</ul> : <p className="muted">没有关联资源。</p>}</section>
       <section><h3>合同文件</h3>
         {record.files.length > 0 && <ul className="file-list">{record.files.map(f => <li key={f.id} aria-current={f === shown || undefined}><div><strong>{f.title}</strong><small>{f.originalName} · {fileSize(f.size)}</small></div>
           <span className="row-actions">{canPreview(f) && (f === shown ? <span className="muted">预览中</span> : <Link href={at({ open: record.id, preview: f.id })} scroll={false}>预览</Link>)}<a href={"/api/files/" + f.id}>下载</a><Link href={"/files?edit=" + f.id}>管理</Link></span></li>)}</ul>}
@@ -87,4 +95,16 @@ export default async function Contracts({ searchParams }: { searchParams: Promis
         <p className="muted">续签时请编辑到期日期，并上传新文件。终止合同不会自动退租。</p></BusinessForm> : <BusinessForm kind="contract" op="reopen" id={record.id} submitLabel="恢复为有效" inline/>}</section>}
     </Drawer>}
   </>;
+
+  function FeeForm() {
+    return <div id={fee && "fee"} style={{ marginTop: 14 }}>{fee && <h4>编辑{fee.title}</h4>}<BusinessForm kind="fee" op="save" id={fee?.id} submitLabel={fee ? "保存修改" : "添加"} cancelHref={fee && at({ open: record!.id })} inline><input type="hidden" name="contractId" value={record!.id}/><div className="grid">
+      <label><span className="required">类型</span><select name="feeKind" defaultValue={fee?.kind}>{FEE_KINDS.map(k => <option key={k}>{k}</option>)}</select></label>
+      <label>名称<input name="title" maxLength={200} defaultValue={fee?.title} placeholder="留空则用类型，会写在首期账单上"/></label>
+      <label><span className="required">金额</span><input name="amount" required inputMode="decimal" defaultValue={fee && fromMinor(fee.amount, fee.currency)}/></label>
+      <label>币种<select name="currency" defaultValue={fee?.currency ?? record!.currency ?? "USD"}><CurrencyOptions/></select></label>
+      <label>收支方向<select name="direction" defaultValue={fee?.direction ?? (record!.customerId ? "收入" : "支出")}>{DIRECTIONS.map(d => <option key={d}>{d}</option>)}</select></label>
+      <label>付款日期<input type="date" name="dueOn" defaultValue={fee && !fee.withFirst ? fee.due ?? "" : ""}/><small>留空表示随首期一起支付。</small></label>
+      <label className="wide">备注<input name="notes" maxLength={1000} defaultValue={fee?.notes}/></label></div></BusinessForm>
+      {fee && <ConfirmBusiness kind="fee" op="delete" id={fee.id} label="删除这项费用" question={`删除「${fee.title}」？`} danger/>}</div>;
+  }
 }

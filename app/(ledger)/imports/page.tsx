@@ -11,6 +11,7 @@ import { importAccounts, readSettings, suggestRows } from "@/lib/imports";
 import { formatMoney } from "@/lib/money";
 import { accountName, canFundWallet, isWallet } from "@/lib/payment";
 import { COLUMN_NAMES, columnsProblem, type Column } from "@/lib/statement";
+import { templateHref } from "@/lib/table-templates";
 import { submitImport } from "./actions";
 import { ImportButton, ImportReview } from "./review";
 
@@ -27,7 +28,7 @@ const label = (c: { name: string; type: string; currency: string; extraCurrencie
 
 async function List({ query }: { query: Query }) {
   const [batches, accounts] = await Promise.all([db.importBatch.findMany({ include: { card: { include: { bank: true } }, rows: { select: { state: true, date: true } } }, orderBy: { createdAt: "desc" } }), query.new ? importAccounts() : []]);
-  return <><PageHead title="流水导入" description="上传银行、支付宝或微信的流水，核对后批量记入收支。"><Link className="btn" href="/imports?new=1" scroll={false}>导入流水</Link></PageHead>
+  return <><PageHead title="流水导入" description="上传银行、支付宝或微信的流水，核对后批量记入收支。"><a className="btn secondary" href={templateHref("statement")} download>下载 CSV 模板</a><Link className="btn" href="/imports?new=1" scroll={false}>导入流水</Link></PageHead>
     {query.notice && <p className="notice" role="status">{query.notice}</p>}
     <section className="panel flush"><DataTable headers={["文件", "账户", "日期范围", "待处理", "已入账", "已忽略", "操作"]} numeric={[3, 4, 5]} empty="还没有导入过流水。" rows={batches.map(b => { const n = (state: string) => b.rows.filter(r => r.state === state).length, days = b.rows.map(r => r.date).sort(); return [
       <Link key="open" href={"/imports?batch=" + b.id}><strong>{b.fileName}</strong></Link>, accountName(b.card), days.length ? `${days[0]} 至 ${days.at(-1)}` : "待设置各列", n("待处理"), n("已入账"), n("已忽略"),
@@ -36,7 +37,7 @@ async function List({ query }: { query: Query }) {
       {accounts.length ? <section><form action="/api/imports" method="post" encType="multipart/form-data"><div className="grid">
         <label className="wide"><span className="required">流水属于哪个账户</span><select name="cardId" required defaultValue=""><option value="" disabled>请选择</option>{accounts.map(c => <option key={c.id} value={c.id}>{label(c)}</option>)}</select></label>
         <label className="wide"><span className="required">流水文件</span><input type="file" name="file" accept=".csv,.txt,.xlsx" required/><small>CSV 或 xlsx，最大 8 MB，一次最多 5,000 行。</small></label></div><p><button>上传并核对</button></p></form>
-        <ul className="muted hints"><li>支付宝：在账单页申请「用于个人对账」的明细，解压后上传 CSV。</li><li>微信：在账单页下载「用于个人对账」的账单，解压后上传。</li><li>银行：在网银的交易明细里导出 CSV 或 Excel。</li><li>上传后只是待核对，确认入账前不会影响收支和报表。</li></ul></section>
+        <ul className="muted hints"><li>支付宝：在账单页申请「用于个人对账」的明细，解压后上传 CSV。</li><li>微信：在账单页下载「用于个人对账」的账单，解压后上传。</li><li>银行：在网银的交易明细里导出 CSV 或 Excel。</li><li>只有 PDF 月结单，或想自己整理时：<a href={templateHref("statement")} download>下载 CSV 模板</a>，按列填写后上传。</li><li>上传后只是待核对，确认入账前不会影响收支和报表。</li></ul></section>
         : <p>请先在「银行与账户」添加<Link href="/records?tab=cards">支付账户</Link>。</p>}</Drawer>}
   </>;
 }
@@ -54,6 +55,7 @@ async function Batch({ id, query }: { id: string; query: Query }) {
       <ImportButton id={id} op="delete" label="删除流水" question="删除这份流水？已入账的收支不受影响。"/></PageHead>
     {query.notice && <p className="notice" role="status">{query.notice}</p>}
     {settings.unsureDates && !arranging && !view && <p className="notice warning">日期像 03/04/2026 这样，无法判断先日还是先月，目前按「日/月/年」读取。不对时请在「<Link href={at({ columns: "1" })}>设置各列</Link>」里更改。</p>}
+    {Boolean(settings.shortened) && !arranging && <p className="notice warning">有 {settings.shortened} 行的流水号已被 Excel 改成 2.02E+19 这样的写法，不同的流水可能变成同一个号码，所以没有保存，也不用来判断重复。需要流水号时，请上传没有用 Excel 保存过的原文件，或把那一列设为文本格式后重新填写。</p>}
     {Boolean(settings.unreadable) && !arranging && <p className="notice warning">有 {settings.unreadable} 行读不出金额，没有列出，请对照原文件核对。</p>}
     {arranging ? <Columns id={id} table={table} settings={settings} cancel={unset ? "/imports" : at()} account={batch.card}/> : <>
       <Tabs label="处理状态" links={Object.entries(views).map(([key, name]) => ({ href: at(key ? { view: key } : {}), text: `${name} ${batch.rows.filter(r => r.state === name).length}`, active: key === view }))}/>

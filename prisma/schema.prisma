@@ -55,6 +55,8 @@ model Entity {
   loansGiven      EntityLoan[]     @relation("LoanFrom")
   loansTaken      EntityLoan[]     @relation("LoanTo")
   complianceSkips ComplianceSkip[]
+  whmcsSites      WhmcsSite[]
+  billPlans BillPlan[]
 }
 
 model CompanyProfile {
@@ -72,6 +74,11 @@ model CompanyProfile {
   shareholders       String  @default("")
   secretaryCompany   String  @default("")
   agentExpiresOn     String?
+  /// The registered agent that is paid, which may act under another name in the register.
+  agentSiteId        String?
+  agentSite          Website? @relation(fields: [agentSiteId], references: [id], onDelete: SetNull)
+  agentFee           BigInt?
+  agentCurrency      String  @default("USD")
   ein                String  @default("")
   asn                String  @default("")
   arinOrg            String  @default("")
@@ -108,11 +115,16 @@ model Card {
   replacementId   String?
   replacement     Card?           @relation("Replacement", fields: [replacementId], references: [id], onDelete: Restrict, onUpdate: NoAction)
   replacedCards   Card[]          @relation("Replacement")
+  /// The bank account a debit card takes its money from.
+  drawsOnId       String?
+  drawsOn         Card?           @relation("DrawsOn", fields: [drawsOnId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  debitCards      Card[]          @relation("DrawsOn")
   extraCurrencies String          @default("")
   accountNumber   String?
   accountHolder   String          @default("")
   bankName        String          @default("")
   swift           String          @default("")
+  routingNumber   String          @default("")
   bankAddress     String          @default("")
   fpsId           String          @default("")
   termsCurrency   String?
@@ -132,6 +144,22 @@ model Card {
   transfersIn     Transfer[]      @relation("TransferTo")
   imports         ImportBatch[]
   recurringItems  RecurringItem[]
+  whmcsGateways   WhmcsGateway[]
+  balanceChecks   BalanceCheck[]
+}
+
+/// What an account really held at the end of a day.
+model BalanceCheck {
+  id        String   @id @default(cuid())
+  cardId    String
+  card      Card     @relation(fields: [cardId], references: [id], onDelete: Restrict)
+  currency  String
+  date      String
+  amount    BigInt
+  notes     String   @default("")
+  createdAt DateTime @default(now())
+
+  @@unique([cardId, currency, date])
 }
 
 model CardStatusLog {
@@ -153,11 +181,14 @@ model Website {
   id             String          @id @default(cuid())
   name           String
   url            String          @default("")
+  category       String          @default("")
   notes          String          @default("")
   archived       Boolean         @default(false)
   accounts       Account[]
   expenses       Expense[]
   recurringItems RecurringItem[]
+  whmcsSites     WhmcsSite[]
+  agentFor       CompanyProfile[]
 }
 
 model Account {
@@ -190,10 +221,11 @@ model Binding {
 }
 
 model Category {
-  id       String    @id @default(cuid())
-  name     String    @unique
-  kind     String    @default("支出")
-  expenses Expense[]
+  id         String      @id @default(cuid())
+  name       String      @unique
+  kind       String      @default("支出")
+  expenses   Expense[]
+  whmcsSites WhmcsSite[]
 }
 
 // Holds spending and income alike; kind tells them apart.
@@ -237,6 +269,9 @@ model Expense {
   createdAt        DateTime       @default(now())
   files            StoredFile[]
   importRow        ImportRow?
+  whmcsPayment     WhmcsPayment?
+  stripeFees StripeFee[]
+  terms      TermPayment[]
 
   @@unique([recurringId, occurrenceDate])
   @@index([date, deleted, status])
@@ -291,6 +326,15 @@ model RecurringItem {
   expenses       Expense[]
   files          StoredFile[]
   logs           RecurringLog[]
+  contractId     String?
+  contract       Contract?      @relation(fields: [contractId], references: [id], onDelete: SetNull)
+  /// The first payment, and the day it covers from.
+  firstDue       String?
+  coversFrom     String?
+  /// What it costs from a day on.
+  laterAmount    BigInt?
+  laterFrom      String?
+  payments       TermPayment[]
 
   @@index([status, nextDue])
 }
@@ -435,24 +479,58 @@ model TelegramBot {
 model Preference {
   id           Int    @id @default(1)
   baseCurrency String @default("USD")
+  // When rates are fetched: every so many hours, counted from a time of day.
+  ratesOn      Boolean   @default(true)
+  ratesTime    String    @default("09:15")
+  ratesEvery   Int       @default(24)
+  ratesCoins   Boolean   @default(true)
+  lastAt       DateTime?
+  lastTriedAt  DateTime?
+  lastError    String    @default("")
+  // When due items are checked and announced each day. Without a time the one in .env applies.
+  notifyTime      String?
+  notifyCheckedOn String  @default("")
+}
+
+// How one topic of reminders is sent, changed from the usual way. days replaces the days set on each record.
+model NotifyRule {
+  id       String  @id
+  telegram Boolean @default(true)
+  mail     Boolean @default(true)
+  days     String  @default("")
+  overdue  String  @default("每天")
+}
+
+// A regular report. lastPeriod is the first day of the last period it was sent for, or that had gone by when it was turned on.
+model NotifyReport {
+  id         String  @id
+  enabled    Boolean @default(false)
+  day        Int     @default(1)
+  time       String  @default("09:00")
+  telegram   Boolean @default(true)
+  mail       Boolean @default(true)
+  parts      String
+  lastPeriod String  @default("")
 }
 
 // Someone who rents resources or signs contracts. This is not a login.
 model Customer {
-  id        String     @id @default(cuid())
-  name      String
-  company   String     @default("")
-  email     String     @default("")
-  phone     String     @default("")
-  wechat    String     @default("")
-  telegram  String     @default("")
-  whatsapp  String     @default("")
-  notes     String     @default("")
-  archived  Boolean    @default(false)
-  createdAt DateTime   @default(now())
-  leases    Lease[]
-  contracts Contract[]
-  bills     Bill[]
+  id           String        @id @default(cuid())
+  name         String
+  company      String        @default("")
+  email        String        @default("")
+  phone        String        @default("")
+  wechat       String        @default("")
+  telegram     String        @default("")
+  whatsapp     String        @default("")
+  notes        String        @default("")
+  archived     Boolean       @default(false)
+  createdAt    DateTime      @default(now())
+  leases       Lease[]
+  contracts    Contract[]
+  bills        Bill[]
+  whmcsClients WhmcsClient[]
+  billPlans BillPlan[]
 }
 
 // A server, a block of addresses or anything else a subject lets. Whether it is free follows from its uses.
@@ -543,8 +621,13 @@ model LeaseLog {
   currency  String?
   detail    String   @default("")
   createdAt DateTime @default(now())
+  /// The WHMCS invoice a renewal was paid with.
+  invoiceId String?
+  invoice   WhmcsInvoice? @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
 
+  @@unique([leaseId, invoiceId])
   @@index([leaseId, createdAt])
+  @@index([invoiceId])
 }
 
 // The details of both sides are kept as signed, whatever changes later in the profile or the customer.
@@ -580,6 +663,9 @@ model Contract {
   createdAt    DateTime     @default(now())
   resources    Resource[]
   files        StoredFile[]
+  billPlans BillPlan[]
+  recurringItems RecurringItem[]
+  fees      ContractFee[]
 
   @@index([status, expiresOn])
 }
@@ -692,8 +778,13 @@ model Bill {
   closeNote    String     @default("")
   createdAt    DateTime   @default(now())
   lines        BillLine[]
+  /// The plan that wrote this bill, and the payment day it is for.
+  planId String?
+  plan BillPlan? @relation(fields: [planId], references: [id], onDelete: SetNull)
+  planDue String?
 
   @@unique([entityId, number])
+  @@unique([planId, planDue])
   @@index([status, dueOn])
 }
 
@@ -808,4 +899,215 @@ model OffsiteUpload {
   uploadedAt DateTime @default(now())
 
   @@unique([place, name])
+}
+
+/// A WHMCS installation whose invoices and payments belong to one subject. Only ever read from.
+model WhmcsSite {
+  id          String         @id @default(cuid())
+  name        String
+  url         String         @unique
+  entityId    String
+  entity      Entity         @relation(fields: [entityId], references: [id], onDelete: Restrict)
+  websiteId   String?
+  website     Website?       @relation(fields: [websiteId], references: [id], onDelete: Restrict)
+  categoryId  String
+  category    Category       @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  identifier  String
+  secret      String
+  accessKey   String         @default("")
+  /// A restricted key that can only read charges.
+  stripeKey   String         @default("")
+  startOn     String
+  everyHours  Int            @default(24)
+  autoBook    Boolean        @default(false)
+  /// The invoice line that passes the cost of paying on to the client.
+  feeItem     String         @default("Payment Processing Fee")
+  createdAt   DateTime       @default(now())
+  lastTriedAt DateTime?
+  lastSyncAt  DateTime?
+  lastError   String         @default("")
+  /// The latest tests and syncs with their outcome, newest first, as JSON.
+  log         String         @default("[]")
+  gateways    WhmcsGateway[]
+  clients     WhmcsClient[]
+  invoices    WhmcsInvoice[]
+  payments    WhmcsPayment[]
+  /// Whether what Stripe charges apart from its payments is written down as spending.
+  stripeFees Boolean @default(true)
+  stripeFeeMonths StripeFee[]
+}
+
+/// Where the money of one payment method arrives.
+model WhmcsGateway {
+  id     String    @id @default(cuid())
+  siteId String
+  site   WhmcsSite @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  module String
+  name   String
+  cardId String?
+  card   Card?     @relation(fields: [cardId], references: [id], onDelete: Restrict)
+  /// What the platform keeps: 账单 as charged on the invoice, 费率 from feeRate (percent) and feeFixed, WHMCS as recorded there.
+  feeFrom  String  @default("账单")
+  feeRate  String  @default("")
+  feeFixed String  @default("")
+
+  @@unique([siteId, module])
+}
+
+model WhmcsClient {
+  id         String    @id @default(cuid())
+  siteId     String
+  site       WhmcsSite @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  remoteId   Int
+  name       String
+  company    String    @default("")
+  email      String    @default("")
+  customerId String?
+  customer   Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+
+  @@unique([siteId, remoteId])
+}
+
+// Copies of what WHMCS holds, with its own numbers in remoteId, clientId, invoiceId and refundOf. Amounts stay the text it sent, since it may use currencies the ledger does not.
+model WhmcsInvoice {
+  id        String    @id @default(cuid())
+  siteId    String
+  site      WhmcsSite @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  remoteId  Int
+  number    String    @default("")
+  clientId  Int
+  issuedOn  String
+  dueOn     String?
+  paidOn    String?
+  status    String
+  currency  String
+  total     String
+  credit    String    @default("0")
+  received  String    @default("0")
+  refunded  String    @default("0")
+  gateway   String    @default("")
+  gone      Boolean   @default(false)
+  items     String    @default("")
+  stamp     String    @default("")
+  itemStamp String    @default("")
+  renewals  LeaseLog[]
+
+  @@unique([siteId, remoteId])
+  @@index([status, issuedOn])
+}
+
+model WhmcsPayment {
+  id          String    @id @default(cuid())
+  siteId      String
+  site        WhmcsSite @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  remoteId    Int
+  invoiceId   Int       @default(0)
+  clientId    Int       @default(0)
+  refundOf    Int       @default(0)
+  date        String
+  gateway     String    @default("")
+  transid     String    @default("")
+  description String    @default("")
+  currency    String    @default("")
+  amountIn    String    @default("0")
+  amountOut   String    @default("0")
+  fee         String    @default("0")
+  gatewayAs   String    @default("")
+  feeAs       String    @default("")
+  /// What the platform says arrived, where its records count instead of the amounts in WHMCS.
+  actualCurrency String @default("")
+  actualAmount   String @default("")
+  actualFee      String @default("")
+  state       String    @default("待入账")
+  alert       String    @default("")
+  linked      Boolean   @default(false)
+  expenseId   String?   @unique
+  expense     Expense?  @relation(fields: [expenseId], references: [id], onDelete: SetNull)
+
+  @@unique([siteId, remoteId])
+  @@index([state, date])
+}
+
+/// A bill that comes back on a fixed day of the month.
+model BillPlan {
+  id          String    @id @default(cuid())
+  entityId    String
+  entity      Entity    @relation(fields: [entityId], references: [id], onDelete: Restrict)
+  customerId  String
+  customer    Customer  @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  contractId  String?
+  contract    Contract? @relation(fields: [contractId], references: [id], onDelete: SetNull)
+  payDay      Int
+  cycleMonths Int       @default(1)
+  nextDue     String
+  /// How long before the payment day the bill is written.
+  leadDays    Int       @default(10)
+  endDate     String?
+  status      String    @default("进行中")
+  /// What the bills say, as JSON.
+  draft       String
+  /// Earlier prices and the payment day each was in force until, as JSON.
+  pastPrices  String    @default("[]")
+  createdAt   DateTime  @default(now())
+  bills       Bill[]
+  /// The first payment, and the day it covers from.
+  firstDue    String?
+  coversFrom  String?
+  payments    TermPayment[]
+
+  @@index([status, nextDue])
+}
+
+/// What Stripe charged in a month apart from its payments, for example for Radar.
+model StripeFee {
+  id        String    @id @default(cuid())
+  siteId    String
+  site      WhmcsSite @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  month     String
+  currency  String
+  amount    String
+  expenseId String?
+  expense   Expense?  @relation(fields: [expenseId], references: [id], onDelete: SetNull)
+
+  @@unique([siteId, month, currency])
+}
+
+/// What a contract asks for once. A deposit is owed back, so it is neither income nor spending.
+model ContractFee {
+  id         String        @id @default(cuid())
+  contractId String
+  contract   Contract      @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  direction  String
+  kind       String
+  title      String
+  amount     BigInt
+  currency   String
+  /// Empty when it is paid together with the first period.
+  dueOn      String?
+  notes      String        @default("")
+  createdAt  DateTime      @default(now())
+  payments   TermPayment[]
+
+  @@index([contractId])
+}
+
+/// The part of an entry that pays one period, or one of those fees.
+model TermPayment {
+  id          String         @id @default(cuid())
+  expenseId   String
+  expense     Expense        @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  recurringId String?
+  recurring   RecurringItem? @relation(fields: [recurringId], references: [id], onDelete: Cascade)
+  planId      String?
+  plan        BillPlan?      @relation(fields: [planId], references: [id], onDelete: Cascade)
+  due         String?
+  feeId       String?
+  fee         ContractFee?   @relation(fields: [feeId], references: [id], onDelete: Restrict)
+  amount      BigInt
+  createdAt   DateTime       @default(now())
+
+  @@index([expenseId])
+  @@index([recurringId, due])
+  @@index([planId, due])
+  @@index([feeId])
 }

@@ -1,5 +1,5 @@
 /** Parts of an address that open or close something over a list, rather than change what it lists. */
-export const PANELS = ["open", "edit", "new", "preview", "manage", "together", "handle", "remove", "files", "notice", "error", "resource", "draft", "lease", "copy", "into", "site", "abuse"];
+export const PANELS = ["open", "edit", "log", "new", "preview", "manage", "together", "handle", "remove", "files", "notice", "error", "problem", "resource", "draft", "lease", "copy", "into", "site", "abuse"];
 
 /** The filters in an address in a fixed order, to tell whether two addresses list the same thing. */
 export function filterText(query: Iterable<[string, string]>, panels: readonly string[] = PANELS) {

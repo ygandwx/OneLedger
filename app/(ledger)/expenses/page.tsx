@@ -1,3 +1,4 @@
+import { SiteOptions } from "@/components/site-options";
 import { noteTitle } from "@/lib/notes";
 import Link from "next/link";
 import type { Prisma } from "@prisma/client";
@@ -34,7 +35,7 @@ export default async function Expenses({ searchParams }: { searchParams: Promise
   };
   const [count, entities, websites, accounts, cards, categories] = await Promise.all([
     db.expense.count({ where }), db.entity.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }),
-    db.website.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    db.website.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true, category: true } }),
     db.account.findMany({ orderBy: { identifier: "asc" }, select: { id: true, identifier: true, website: { select: { name: true } }, entity: { select: { name: true } } } }),
     db.card.findMany({ orderBy: [{ bank: { name: "asc" } }, { name: "asc" }], select: { id: true, name: true, type: true, bank: { select: { name: true } } } })
       .then(rows => rows.map(c => ({ id: c.id, type: c.type, name: accountName(c) }))),
@@ -73,7 +74,7 @@ export default async function Expenses({ searchParams }: { searchParams: Promise
         {filter("kind", "收支类型", ENTRY_KINDS.map(kind => ({ id: kind, name: kind })))}
         {filter("entity", "主体", entities)}</div>
       <details open={more > 0} style={{ marginTop: 14 }}><summary>更多筛选{more > 0 && `（已用 ${more} 项）`}</summary><div className="grid" style={{ marginTop: 12 }}>
-        {filter("website", "网站", websites)}
+        <label>网站<select defaultValue={field("website")} name="website"><option value="">全部</option><SiteOptions sites={websites}/></select></label>
         {filter("account", "账号", accounts.map(a => ({ id: a.id, name: [a.website.name, a.identifier, a.entity.name].join(" · ") })))}
         {filter("card", "实际收付款账户", cards)}{filter("wallet", "支付渠道（钱包）", cards.filter(c => isWallet(c.type)))}
         {filter("funding", "钱包资金来源", Object.entries(FUNDING_FILTERS).map(([id, name]) => ({ id, name })))}{filter("category", "分类", categories)}

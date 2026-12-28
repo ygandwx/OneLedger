@@ -128,3 +128,49 @@ test("公司间往来：垫付、代收、借还款相抵，结清后不再计�
   await assert.rejects(db.$transaction(tx => lib.settleAdvances(tx, [lunch.id])), /请勾选/)
   assert.deepEqual(await state(), [])
 })
+
+test("下载的模板能被直接认出，示例行不会导入", async () => {
+  const { template, isTemplate } = await import("../lib/table-templates"), { detectTable } = await import("../lib/table-import"), { readWorkbook } = await import("../lib/table-file"), { TABLE_FIELDS, TABLE_KINDS } = await import("../lib/table-fields")
+  assert.equal(isTemplate("toString"), false)
+  const statement = template("statement").body
+  assert.throws(() => readTable(Buffer.from(statement)), /没有读到/)
+  const filled = readTable(Buffer.from(statement + "2026-12-03,收入,1200.50,USD,甲客户,货款,R9,\r\n2026-12-04,支出,15,HKD,示例银行,手续费,,\r\n")), settings = detectColumns(filled)
+  assert.deepEqual(Object.keys(settings.columns).sort(), ["amount", "counterparty", "currency", "date", "description", "direction", "order"])
+  assert.deepEqual(readStatement(filled, { ...settings, currency: "HKD" }).rows.map(r => [r.date, r.kind, r.amount, r.currency, r.counterparty, r.description, r.orderNumber, r.state]), [["2026-12-03", "收入", 120050n, "USD", "甲客户", "货款", "R9", "待处理"], ["2026-12-04", "支出", 1500n, "HKD", "示例银行", "手续费", "", "待处理"]])
+  for (const kind of Object.keys(TABLE_KINDS) as (keyof typeof TABLE_KINDS)[]) {
+    const { body } = template(kind), [titles, example] = readCsv(body)
+    assert.ok(example.every(Boolean), kind); assert.equal(titles.length, TABLE_FIELDS[kind].length + 1)
+    // The example filled in as a row of one's own shows that every column is known.
+    const [sheet] = readWorkbook(Buffer.from(body + example.slice(0, -1).join(",") + "\r\n")), found = detectTable(sheet.rows)!
+    assert.deepEqual([sheet.rows.length, sheet.numbers, found.kind, found.columns], [2, [1, 3], kind, [...TABLE_FIELDS[kind].map(f => f.key), ""]], kind)
+  }
+  // Excel writes the example back in its own way. A row that says anything else is no longer the example.
+  const titles = ["交易日期", "收支方向", "金额", "币种", "对方名称", "摘要", "流水号", "填写说明"], own = ["2026-12-01", "支出", "100", "HKD", "乙供应商", "服务器月费", "T0001", "模板示例，没有改动"]
+  for (const day of ["2026/12/1", "12/1/2026", "1/12/2026", 46357]) assert.equal(readWorkbook(workbook([titles, [day, "支出", 100, "HKD", "示例商户", "服务器月费", "T0001", "模板示例，不会导入"], own]))[0].rows.length, 2, String(day))
+  assert.deepEqual(readWorkbook(Buffer.from(template("customer").body.replaceAll("+85200000000", "8.52E+10") + "甲,,,,,,,\r\n"))[0].rows.map(r => r[0]), ["用户名称", "甲"])
+  assert.equal(readTable(Buffer.from([titles, own].map(r => r.join(",")).join("\n")))[1][4], "乙供应商")
+})
+
+test("被 Excel 改短的长数字不当作流水号", async () => {
+  const read = (table: string[][]) => readStatement(table, { ...detectColumns(table), currency: "HKD" })
+  const csv = read(readCsv("日期,金额,流水号\n2026-10-01,-10,2.02612E+19\n2026-10-02,-10,2.02612E+19\n2026-10-03,-10,20261200000000000001"))
+  assert.deepEqual([csv.shortened, csv.rows.map(r => r.orderNumber)], [2, ["", "", "20261200000000000001"]])
+  const { withoutSecrets } = await import("../lib/table-import"), { readWorkbook } = await import("../lib/table-file")
+  const book = workbook([["日期", "金额", "流水号"], ["2026-10-01", -10, 1234567890123450], ["2026-10-02", -10, "1234567890123450"], ["2026-10-03", -10, 85200000000]])
+  const xlsx = read(readTable(book))
+  assert.deepEqual([xlsx.shortened, xlsx.rows.map(r => r.orderNumber)], [1, ["", "1234567890123450", "85200000000"]])
+  const { sheets, dropped } = withoutSecrets(readWorkbook(Buffer.from("用户名称,电话\n甲,8.52E+10\n乙,+85200000001")))
+  assert.deepEqual(sheets[0].rows.map(r => r[1]), ["电话", "", "+85200000001"]); assert.match(dropped.join(), /1 个长数字/)
+})
+
+test("借记卡已记的收支，导入所属账户的流水时提示重复", async () => {
+  await db.card.createMany({ data: [{ id: "acc", bankId: "b", entityId: "me", type: "银行账户", name: "账户", currency: "HKD" }, { id: "dc", bankId: "b", entityId: "me", type: "借记卡", name: "卡", currency: "HKD", drawsOnId: "acc" }, { id: "cc", bankId: "b", entityId: "me", type: "信用卡", name: "信用卡", currency: "HKD" }] })
+  const entry = (cardId: string, amount: bigint, walletId: string | null = null) => db.expense.create({ data: { kind: "支出", date: "2026-10-05", cardId, walletId, payerId: "me", ownerId: "me", categoryId: "cat-other", originalAmount: amount, originalCurrency: "HKD", bookedAmount: amount, bookedCurrency: "HKD", status: "已入账" } })
+  await entry("dc", 1000n); await entry("dc", 2000n, "ali"); await entry("acc", 4000n)
+  await db.transfer.create({ data: { date: "2026-10-05", type: "信用卡还款", fromCardId: "dc", toCardId: "cc", fromAmount: 3000n, fromCurrency: "HKD", toAmount: 3000n, toCurrency: "HKD" } })
+  const table = "日期,支出,收入,摘要\n" + [10, 20, 30, 40, 50].map(n => `2026-10-05,${n},,付款`).join("\n"), hints = async (cardId: string) => {
+    const batch = await lib.createBatch({ name: cardId + ".csv", bytes: Buffer.from(table + (cardId === "dc" ? "\n" : "")) }, cardId), card = await db.card.findUniqueOrThrow({ where: { id: cardId } }), rows = await db.importRow.findMany({ where: { batchId: batch.id }, orderBy: { position: "asc" } })
+    const found = await db.$transaction(tx => lib.suggestRows(tx, card, rows)); return rows.map(r => Boolean(found.get(r.id)!.duplicate))
+  }
+  assert.deepEqual(await hints("acc"), [true, true, true, true, false]); assert.deepEqual(await hints("dc"), [true, true, true, true, false])
+})

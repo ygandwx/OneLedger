@@ -5,11 +5,14 @@ import { revalidatePath } from "next/cache";
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
-import { convertMinor, isCurrency, normalizeRate, toMinor } from "@/lib/money";
+import { addDays } from "@/lib/calendar";
+import { convertMinor, isCrypto, isCurrency, normalizeRate, toMinor } from "@/lib/money";
 import { isLedgerDate, ledgerToday } from "@/lib/expense-date";
 import { ENTRY_INVOICE_STATUSES, ENTRY_STATUSES, entryKind, entryNet } from "@/lib/expense-form";
 import { isWallet, paymentError } from "@/lib/payment";
-import { lookupRate, syncRates } from "@/lib/rates";
+import { isBack } from "@/lib/back";
+import { linkPayment, readTarget, refitLinks, releaseEntries, settleLinked } from "@/lib/terms";
+import { lookupRate, syncCoins, syncRates } from "@/lib/rates";
 
 function expenseChanged() {
   for (const path of ["/expenses", "/reports", "/"]) revalidatePath(path);
@@ -35,7 +38,8 @@ async function readExpense(form: FormData) {
   } else {
     let rate = rateOverride ?? await lookupRate(date, originalCurrency, bookedCurrency);
     if (!rate) {
-      try { await syncRates(date); } catch { /* The manual paths remain available offline. */ }
+      // The manual paths remain available offline.
+      await Promise.allSettled([syncRates(date), ...([originalCurrency, bookedCurrency].some(isCrypto) ? [syncCoins(date, addDays(date, -7))] : [])]);
       rate = await lookupRate(date, originalCurrency, bookedCurrency);
     }
     if (!rate) throw new Error("缺少交易日汇率，请填写实际入账金额、覆盖汇率或在汇率页补录报价");
@@ -60,6 +64,7 @@ function friendlyError(error: unknown) {
 export async function saveExpense(id: string | null, _: string, form: FormData) {
   await requireUser();
   let savedId: string;
+  const target = id ? null : readTarget(String(form.get("term") ?? ""));
   try {
     const data = await readExpense(form);
     savedId = await db.$transaction(async tx => {
@@ -93,11 +98,15 @@ export async function saveExpense(id: string | null, _: string, form: FormData) 
       if ((website?.archived && website.id !== current?.websiteId) || (card?.archived && card.id !== current?.cardId) || (wallet?.archived && wallet.id !== current?.walletId && wallet.id !== current?.cardId)) throw new Error("所选资料已归档");
       if (current?.occurrenceDate && data.recurringId !== current.recurringId) throw new Error("自动生成的支出必须保留其周期事项");
       const saved = id ? await tx.expense.update({ where: { id }, data }) : await tx.expense.create({ data });
+      if (current) await refitLinks(tx, saved.id, current);
+      if (target) await linkPayment(tx, target, saved.id, "");
       return saved.id;
     });
   } catch (error) { return friendlyError(error); }
   expenseChanged();
-  redirect(form.get("afterSave") === "attach" ? "/expenses?files=" + savedId : "/expenses");
+  if (target) revalidatePath("/", "layout");
+  const back = String(form.get("back") ?? "");
+  redirect(form.get("afterSave") === "attach" ? "/expenses?files=" + savedId : target && isBack(back) ? back : "/expenses");
 }
 
 export async function refundExpense(id: string) {
@@ -115,6 +124,7 @@ export async function refundExpense(id: string) {
         bookedCurrency: source.bookedCurrency, fee: -source.fee, status: "已退款", settled: source.settled,
         rateOverride: source.rateOverride, notes: `退回 ${source.date} 的${source.kind}`,
       } });
+      await settleLinked(tx, source.id);
     });
   } catch (error) { message = friendlyError(error); }
   expenseChanged();
@@ -123,8 +133,10 @@ export async function refundExpense(id: string) {
 
 export async function removeExpense(id: string) {
   await requireUser();
-  const result = await db.expense.updateMany({
-    where: { id, deleted: false, refunds: { none: { deleted: false } } }, data: { deleted: true },
+  const result = await db.$transaction(async tx => {
+    const removed = await tx.expense.updateMany({ where: { id, deleted: false, refunds: { none: { deleted: false } } }, data: { deleted: true } });
+    if (removed.count) await releaseEntries(tx, [id]);
+    return removed;
   });
   expenseChanged();
   redirect("/expenses?notice=" + encodeURIComponent(result.count ? "已移除记录" : "请先移除关联的退款"));

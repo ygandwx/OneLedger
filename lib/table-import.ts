@@ -9,8 +9,8 @@ import { formatMoney, fromMinor, isCurrency, toMinor } from "./money";
 import { networkTree, readBlock, readNetwork } from "./network";
 import { daysBetween } from "./recurrence-dates";
 import { dateOrderOf, headerText, readCurrency, readDay } from "./statement";
+import { isShortened, readWorkbook, type Sheet } from "./table-file";
 import { TABLE_FIELDS, TABLE_KEYS, TABLE_KINDS, type TableKind } from "./table-fields";
-import { readWorkbook, type Sheet } from "./table-file";
 
 type Tx = Prisma.TransactionClient;
 type Row = { number: number; get: (key: string) => string; joint: (key: string) => boolean };
@@ -30,7 +30,9 @@ export function withoutSecrets(sheets: Sheet[]) {
     if (titles.some(t => CARD_DATA.test(t.text))) { dropped.push(`工作表「${name || "未命名"}」含银行卡资料，没有读取`); continue; }
     const hidden = new Set(titles.filter(t => SECRET.test(t.text)).map(t => t.column));
     if (hidden.size) dropped.push(`${name ? `工作表「${name}」的` : ""}密码栏位，没有读取`);
-    left.push({ name, numbers, shared, rows: rows.map(row => row.map((text, column) => hidden.has(column) || isCardNumber(text) ? "" : text)) });
+    const shortened = rows.flat().filter(isShortened).length;
+    if (shortened) dropped.push(`${name ? `工作表「${name}」的` : ""}${shortened} 个长数字已被 Excel 改成 1.23E+11 这样的写法，没有读取，请把那些列设为文本格式后重新填写`);
+    left.push({ name, numbers, shared, rows: rows.map(row => row.map((text, column) => hidden.has(column) || isShortened(text) || isCardNumber(text) ? "" : text)) });
   }
   return { sheets: left, dropped };
 }
@@ -162,8 +164,8 @@ async function planResources(tx: Tx, kind: "server" | "network", rows: Row[], { 
     if (row.get("expiresOn") && !expiresOn) skipped.push(`${where}：看不懂到期日「${row.get("expiresOn").slice(0, 20)}」`);
     const asked: Wanted = { row, expiresOn, cycle: cycleOf(row.get("cycle")), amount: row.joint("amount") ? "" : row.get("amount"), deposit: row.joint("deposit") ? "" : row.get("deposit"), contract: contractOf(row.get("contractState")), ips: kind === "server" ? addressesOf(row.get("ips")).filter(ip => !within(ip)) : [] };
     if (row.joint("amount") && row.get("amount") && !rows.some(r => r.number === row.number - 1 && r.joint("amount") && r.get("amount") === row.get("amount"))) skipped.push(`${where}：金额 ${row.get("amount")} 由几行共用（合并单元格），没有核对金额`);
-    const email = row.get("email"), telegram = row.get("telegram").replace(/^@/, ""), named = row.get("customer"), who = telegram || named || email;
-    const customer = customers.find(c => email && c.email.toLowerCase() === email.toLowerCase()) ?? customers.find(c => telegram && c.telegram.replace(/^@/, "").toLowerCase() === telegram.toLowerCase()) ?? customers.find(c => who && same(c.name, who));
+    const email = row.get("email"), telegram = row.get("telegram").replace(/^@/, ""), named = row.get("customer"), who = named || telegram || email;
+    const customer = findCustomer(customers, { name: who, email, telegram });
 
     const free: Holding[] = [];
     for (const { found, facts, address } of target) {
@@ -173,7 +175,7 @@ async function planResources(tx: Tx, kind: "server" | "network", rows: Row[], { 
       if (purpose && purpose !== found.purpose) { if (lease) notes.push(`表格写${purpose}，系统里正租给 ${lease.customer.name}`); else changes.push(change(found.id, "purpose", "用途", found.purpose || "可出租", purpose, purpose, !found.purpose)); }
       if (lease && /空闲|闲置/.test(state)) notes.push(`表格写${state}，系统里正租给 ${lease.customer.name}`);
       if (subject && subject.id !== found.entityId) notes.push(`表格的主体是 ${subject.name}，系统里是 ${found.entity.name}`);
-      if (lease && who && (customer ? customer.id !== lease.customerId : !same(lease.customer.name, who))) notes.push(`表格的用户是 ${who}，系统里租给 ${lease.customer.name}`);
+      if (lease && who && (customer ? customer.id !== lease.customerId : !findCustomer([lease.customer], { name: who, email, telegram }))) notes.push(`表格的用户是 ${who}${telegram && same(lease.customer.name, who) ? `（Telegram ${telegram}）` : ""}，系统里租给 ${lease.customer.name}`);
       else if (lease) { const group = wanted.get(lease.id) ?? { lease, rows: [] }; if (!group.rows.some(w => w.row === row)) group.rows.push(asked); wanted.set(lease.id, group); }
       if (!lease && !found.purpose && !purpose && !tree.children(found.id).length) free.push(found);
       if (changes.length || notes.length) items.push({ title: found.name, detail: [found.entity.name, address !== found.name && address].filter(Boolean).join(" · "), group: type, changes, notes, apply: async (inner, picked) => { await saveResource(inner, found.id, formOf({ ...resourceForm(found), ...Object.fromEntries(picked) })); } });
@@ -212,10 +214,16 @@ async function planResources(tx: Tx, kind: "server" | "network", rows: Row[], { 
   return { items, same: unchanged, skipped, missing: kind === "server" ? own.filter(r => !seen.has(r.id)).map(r => r.name) : [] };
 }
 const plainAmount = (text: string, currency: string) => { const amount = amountOf(text, currency); return amount === null ? "" : fromMinor(amount, currency); };
-async function findOrAddCustomer(tx: Tx, who: { name: string; email: string; telegram: string }) {
+type Who = { name: string; email: string; telegram: string };
+/** The address or Telegram account tells who it is before the name does. Two people of one name are told apart by Telegram. */
+function findCustomer<C extends Who>(all: C[], { name, email, telegram }: Who): C | undefined {
+  const account = (text: string) => text.trim().replace(/^@/, "").toLowerCase(), theirs = account(telegram);
+  return all.find(c => email && c.email.toLowerCase() === email.toLowerCase()) ?? all.find(c => theirs && account(c.telegram) === theirs)
+    ?? all.find(c => name && same(c.name, name) && !(theirs && c.telegram)) ?? all.find(c => theirs && !c.telegram && account(c.name) === theirs);
+}
+async function findOrAddCustomer(tx: Tx, who: Who) {
   // An earlier row of the same table may have added them.
-  const all = await tx.customer.findMany({ where: { archived: false } });
-  return all.find(c => (who.email && c.email.toLowerCase() === who.email.toLowerCase()) || (who.telegram && c.telegram === who.telegram) || same(c.name, who.name)) ?? await saveCustomer(tx, "", formOf(who));
+  return findCustomer(await tx.customer.findMany({ where: { archived: false } }), who) ?? await saveCustomer(tx, "", formOf(who));
 }
 type Subject = { id: string; name: string; profile: { fullName: string } | null };
 /** Names are written with and without dots, spaces and endings. A shortened name counts when it can only mean one. */

@@ -1,5 +1,5 @@
 import type { Prisma } from "@prisma/client";
-import { BILL_TYPES, billTotals, LANGUAGES } from "./bill-terms";
+import { BILL_TYPES, billTotals, LANGUAGES, TO_FILL_IN } from "./bill-terms";
 import { readField, readMoney, readReminderDays } from "./business";
 import { cycleName, periodEnd } from "./business-terms";
 import { addDays, validDate } from "./calendar";
@@ -30,28 +30,35 @@ function readLines(text: string, currency: string) {
   });
 }
 
-export async function saveBill(tx: Tx, id: string, form: FormData) {
-  const old = id ? await tx.bill.findUniqueOrThrow({ where: { id }, include: { leases: { select: { id: true } } } }) : null;
-  if (old && old.status !== "未付") throw new InvalidRecord("已付或已作废的账单不能修改");
+/** What a bill says, apart from its number and dates. */
+export async function readBill(tx: Tx, form: FormData, old: { entityId: string; customerId: string } | null) {
   const entityId = readField(form, "entityId"), customerId = readField(form, "customerId");
-  const leaseIds = old ? old.leases.map(l => l.id) : [...new Set(form.getAll("leaseIds").map(String).filter(Boolean))];
   if (old?.entityId !== entityId && !await tx.entity.count({ where: { id: entityId, archived: false } })) throw new InvalidRecord("请选择开票主体");
   if (old?.customerId !== customerId && !await tx.customer.count({ where: { id: customerId, archived: false } })) throw new InvalidRecord("请选择用户");
-  if (leaseIds.length && await tx.lease.count({ where: { id: { in: leaseIds }, entityId, customerId } }) !== leaseIds.length) throw new InvalidRecord("账单的主体和用户须与租用一致");
   const type = readField(form, "type"), language = readField(form, "language"), currency = readField(form, "currency");
   if (!BILL_TYPES.some(t => t === type) || !LANGUAGES.some(([key]) => key === language)) throw new InvalidRecord("请选择账单类型和语言");
   const lines = readLines(readField(form, "lines", 200000), currency), taxRate = readField(form, "taxRate") || "0";
   if (!/^\d{1,2}(\.\d{1,3})?$/.test(taxRate)) throw new InvalidRecord("税率须为 0 至 99 之间的数字");
   try { billTotals(lines, taxRate); } catch { throw new InvalidRecord("金额超出范围"); }
-  const issuedOn = readField(form, "issuedOn"), dueOn = readField(form, "dueOn") || null;
-  if (!validDate(issuedOn) || (dueOn && !validDate(dueOn))) throw new InvalidRecord("请填写有效的日期");
-  if (dueOn && dueOn < issuedOn) throw new InvalidRecord("付款期限不能早于账单日期");
-  const data = { type, language, entityId, customerId, currency, issuedOn, dueOn, taxRate, taxName: readField(form, "taxName", 40), number: readField(form, "number", 60),
+  const data = { type, language, entityId, customerId, currency, taxRate, taxName: readField(form, "taxName", 40),
     ourName: readField(form, "ourName"), ourNumber: readField(form, "ourNumber", 100), ourAddress: readField(form, "ourAddress", 500), ourContact: readField(form, "ourContact"),
     otherName: readField(form, "otherName"), otherNumber: readField(form, "otherNumber", 100), otherAddress: readField(form, "otherAddress", 500), otherContact: readField(form, "otherContact"),
     payTo: readField(form, "payTo", 2000), notes: readField(form, "notes", 5000), reminderDays: readReminderDays(readField(form, "reminderDays"), "3,1") };
-  if (!data.number) throw new InvalidRecord("请填写账单编号");
   if (!data.ourName || !data.otherName) throw new InvalidRecord("请填写双方名称");
+  return { ...data, lines };
+}
+
+export async function saveBill(tx: Tx, id: string, form: FormData) {
+  const old = id ? await tx.bill.findUniqueOrThrow({ where: { id }, include: { leases: { select: { id: true } } } }) : null;
+  if (old && old.status !== "未付") throw new InvalidRecord("已付或已作废的账单不能修改");
+  const { lines, ...said } = await readBill(tx, form, old), { entityId, customerId } = said;
+  const leaseIds = old ? old.leases.map(l => l.id) : [...new Set(form.getAll("leaseIds").map(String).filter(Boolean))];
+  if (leaseIds.length && await tx.lease.count({ where: { id: { in: leaseIds }, entityId, customerId } }) !== leaseIds.length) throw new InvalidRecord("账单的主体和用户须与租用一致");
+  const issuedOn = readField(form, "issuedOn"), dueOn = readField(form, "dueOn") || null;
+  if (!validDate(issuedOn) || (dueOn && !validDate(dueOn))) throw new InvalidRecord("请填写有效的日期");
+  if (dueOn && dueOn < issuedOn) throw new InvalidRecord("付款期限不能早于账单日期");
+  const data = { ...said, issuedOn, dueOn, number: readField(form, "number", 60) };
+  if (!data.number) throw new InvalidRecord("请填写账单编号");
   if (await tx.bill.count({ where: { entityId, number: data.number, id: { not: id } } })) throw new InvalidRecord(`这个主体已有编号 ${data.number}，请换一个`);
   if (old) await tx.billLine.deleteMany({ where: { billId: id } });
   const create = lines.map((line, position) => ({ ...line, position }));
@@ -81,10 +88,10 @@ export function leaseCharge(lease: LeaseInfo, language: string) {
   return language === "en" ? `Lease of ${what}, ${from} to ${to}` : `租用 ${what}，${from} 至 ${to}（${cycleName(lease.cycleMonths)}）`;
 }
 
-type Account = { type: string; name: string; accountNumber: string | null; address: string; network: string; accountHolder: string; bankName: string; swift: string; bankAddress: string; fpsId: string; bank: { name: string } | null };
-/** How to pay into an account, one item a line. */
+type Account = { type: string; name: string; accountNumber: string | null; address: string; network: string; accountHolder: string; bankName: string; swift: string; routingNumber: string; bankAddress: string; fpsId: string; bank: { name: string } | null };
+/** How to pay into an account, one item a line. A number that is not known leaves a line to write on. */
 export function payToText(account: Account, holder: string, language: string) {
   const en = language === "en", line = (zh: string, english: string, value: string | null | undefined) => value ? `${en ? english + ": " : zh + "："}${value.replace(/\s*\n\s*/g, ", ")}` : "";
-  if (account.type === "链上钱包") return [line("网络", "Network", account.network), line("收款地址", "Address", account.address)].filter(Boolean).join("\n");
-  return [line("收款方", "Beneficiary", account.accountHolder || holder), line("开户银行", "Bank", account.bankName || (account.bank?.name ?? account.name)), line("SWIFT/BIC", "SWIFT/BIC", account.swift), line("银行地址", "Bank address", account.bankAddress), line("账号", "Account number", account.accountNumber), line("FPS ID", "FPS ID", account.fpsId)].filter(Boolean).join("\n");
+  if (account.type === "链上钱包") return [line("网络", "Network", account.network), line("收款地址", "Address", account.address || TO_FILL_IN)].filter(Boolean).join("\n");
+  return [line("收款方", "Beneficiary", account.accountHolder || holder), line("开户银行", "Bank", account.bankName || (account.bank?.name ?? account.name)), line("SWIFT/BIC", "SWIFT/BIC", account.swift), line("路由号码", "Routing number", account.routingNumber), line("银行地址", "Bank address", account.bankAddress), line("账号", "Account number", account.accountNumber || TO_FILL_IN), line("FPS ID", "FPS ID", account.fpsId)].filter(Boolean).join("\n");
 }

@@ -1,0 +1,1 @@
+ALTER TABLE "Card" ADD COLUMN "routingNumber" TEXT NOT NULL DEFAULT '';

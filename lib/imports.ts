@@ -9,10 +9,11 @@ import { canFundWallet, isWallet } from "./payment";
 import { closedCardStatuses } from "./records";
 import { columnsProblem, detectColumns, readStatement, type Column, COLUMN_NAMES, type Settings } from "./statement";
 import { MAX_TABLE_FILE, readTable } from "./table-file";
+import { releaseEntries } from "./terms";
 
 type Tx = Prisma.TransactionClient;
 const UNREADABLE = "币种 ";
-export const readSettings = (batch: { settings: string }) => JSON.parse(batch.settings) as Settings & { unreadable?: number; unsureDates?: boolean };
+export const readSettings = (batch: { settings: string }) => JSON.parse(batch.settings) as Settings & { unreadable?: number; shortened?: number; unsureDates?: boolean };
 
 export async function createBatch(file: { name: string; bytes: Buffer }, cardId: string) {
   const card = await db.card.findFirst({ where: { id: cardId, archived: false } });
@@ -35,11 +36,11 @@ export async function applySettings(tx: Tx, id: string, settings: Settings) {
   if (!batch.table || await tx.importRow.count({ where: { batchId: id, state: "已入账" } })) throw new InvalidRecord("这份流水已有入账的记录，不能再改列设置。需要时请先撤销入账");
   const problem = columnsProblem(settings.columns);
   if (problem) throw new InvalidRecord(problem);
-  const { rows, unreadable, unsureDates } = readStatement(JSON.parse(batch.table), settings);
+  const { rows, unreadable, shortened, unsureDates } = readStatement(JSON.parse(batch.table), settings);
   if (!rows.length) throw new InvalidRecord("按这个设置没有读到任何记录，请核对标题行和各列");
   await tx.importRow.deleteMany({ where: { batchId: id } });
   await tx.importRow.createMany({ data: rows.map(row => ({ ...row, batchId: id })) });
-  await tx.importBatch.update({ where: { id }, data: { settings: JSON.stringify({ ...settings, unreadable, unsureDates }) } });
+  await tx.importBatch.update({ where: { id }, data: { settings: JSON.stringify({ ...settings, unreadable, shortened, unsureDates }) } });
 }
 export function settingsFrom(form: FormData, card: Pick<Card, "currency" | "extraCurrencies">, width: number, height: number): Settings {
   const columns: Settings["columns"] = {};
@@ -67,11 +68,13 @@ export type Suggestion = { source: string; duplicate: string; categoryId: string
 export async function suggestRows(reader: Tx, card: Card, rows: ImportRow[]): Promise<Map<string, Suggestion>> {
   if (!rows.length) return new Map();
   const days = rows.map(r => r.date).sort(), from = addDays(days[0], -3), to = addDays(days.at(-1)!, 3), names = [...new Set(rows.map(r => r.counterparty).filter(Boolean))], orders = [...new Set(rows.map(r => r.orderNumber).filter(Boolean))];
-  const mine = { OR: [{ cardId: card.id }, { walletId: card.id }] };
+  // A debit card and the account it draws on are one and the same money, whichever of them an entry names.
+  const linked = await reader.card.findMany({ where: { type: "借记卡", drawsOnId: { not: null }, OR: [{ drawsOnId: card.id }, { id: card.id }] }, select: { id: true, drawsOnId: true } });
+  const ids = [...new Set([card.id, ...linked.map(c => c.id === card.id ? c.drawsOnId! : c.id)])], mine = { OR: [{ cardId: { in: ids } }, { walletId: card.id }] };
   const [near, sameOrder, transfers, history, websites, cards] = await Promise.all([
     reader.expense.findMany({ where: { deleted: false, date: { gte: from, lte: to }, refundOfId: null, ...mine }, include: { website: true }, orderBy: { date: "asc" } }),
     reader.expense.findMany({ where: { deleted: false, refundOfId: null, orderNumber: { not: "" }, ...mine }, select: { orderNumber: true, date: true, kind: true } }).then(found => new Map(found.filter(e => orders.includes(e.orderNumber)).map(e => [e.kind + e.orderNumber, e.date]))),
-    reader.transfer.findMany({ where: { deleted: false, date: { gte: from, lte: to }, OR: [{ fromCardId: card.id }, { toCardId: card.id }] } }),
+    reader.transfer.findMany({ where: { deleted: false, date: { gte: from, lte: to }, OR: [{ fromCardId: { in: ids } }, { toCardId: { in: ids } }] } }),
     reader.expense.findMany({ where: { deleted: false, refundOfId: null, OR: [{ counterparty: { not: "" } }, { websiteId: { not: null } }] }, orderBy: [{ createdAt: "asc" }], select: { kind: true, counterparty: true, websiteId: true, categoryId: true, ownerId: true } }),
     reader.website.findMany({ where: { archived: false } }), reader.card.findMany({ where: { archived: false } }),
   ]);
@@ -83,7 +86,7 @@ export async function suggestRows(reader: Tx, card: Card, rows: ImportRow[]): Pr
     const closest = <T extends { id: string; date: string }>(list: T[]) => list.filter(x => !spent.has(x.id) && distance(x.date) <= 3 * 864e5).sort((a, b) => distance(a.date) - distance(b.date))[0];
     const ordered = row.orderNumber && sameOrder.get(row.kind + row.orderNumber);
     const entry = ordered ? undefined : closest(near.filter(e => e.kind === row.kind && ((e.bookedCurrency === row.currency && total(e) === row.amount) || (e.originalCurrency === row.currency && e.originalAmount === row.amount))));
-    const moved = ordered || entry ? undefined : closest(transfers.filter(t => row.kind === "支出" ? t.fromCardId === card.id && t.fromCurrency === row.currency && (t.fromAmount === row.amount || t.fromAmount + t.fee === row.amount) : t.toCardId === card.id && t.toCurrency === row.currency && t.toAmount === row.amount));
+    const moved = ordered || entry ? undefined : closest(transfers.filter(t => row.kind === "支出" ? ids.includes(t.fromCardId) && t.fromCurrency === row.currency && (t.fromAmount === row.amount || t.fromAmount + t.fee === row.amount) : ids.includes(t.toCardId) && t.toCurrency === row.currency && t.toAmount === row.amount));
     if (entry) spent.add(entry.id);
     if (moved) spent.add(moved.id);
     const known = byName.get(row.kind + row.counterparty), text = (row.counterparty + " " + row.description).toLowerCase();
@@ -133,6 +136,7 @@ export async function undoImport(tx: Tx, batchId: string) {
   const rows = await tx.importRow.findMany({ where: { batchId, state: "已入账" }, include: { expense: { include: { refunds: { where: { deleted: false }, take: 1 }, files: { take: 1 } } } } });
   const back = rows.filter(r => !r.expense?.refunds.length && !r.expense?.files.length);
   await tx.expense.updateMany({ where: { id: { in: back.map(r => r.expenseId!).filter(Boolean) } }, data: { deleted: true } });
+  await releaseEntries(tx, back.flatMap(r => r.expenseId ?? []));
   await tx.importRow.updateMany({ where: { id: { in: back.map(r => r.id) } }, data: { state: "待处理", expenseId: null } });
   return { undone: back.length, kept: rows.length - back.length };
 }

@@ -9,8 +9,7 @@ export async function lookupRate(date: string, from: string, to: string): Promis
   if (!isLedgerDate(date)) throw new Error("无效的交易日期");
   if (from === to && isCurrency(from)) return "1";
   // A coin's price may be quoted in a third currency, so its lookup needs every pair.
-  if (isCrypto(from) || isCrypto(to)) return resolveRate(await db.exchangeRate.findMany({ where: { date: { lte: date } } }), date, from, to);
-  const pair = { OR: [{ base: { in: [from, to] } }, { quote: { in: [from, to] } }] };
+  const pair = isCrypto(from) || isCrypto(to) ? {} : { OR: [{ base: { in: [from, to] } }, { quote: { in: [from, to] } }] };
   // The latest day that can form a rate wins, so older history only matters when the last weeks have none.
   const recent = await db.exchangeRate.findMany({ where: { date: { lte: date, gte: addDays(date, -40) }, ...pair } });
   const rate = resolveRate(recent, date, from, to);
@@ -54,8 +53,44 @@ export async function syncRates(date?: string, from?: string): Promise<number> {
         (date && row.date > date) || (typeof row.rate !== "number" && typeof row.rate !== "string")) {
       throw new Error("汇率服务返回无效报价");
     }
-    return { date: row.date as string, base: "EUR", quote: row.quote as string, rate: normalizeRate(String(row.rate)), source: "自动" };
+    return { date: row.date as string, base: "EUR", quote: row.quote as string, rate: normalizeRate(String(row.rate)) };
   });
+  return store(points);
+}
+
+// Pairs of Kraken's public price list, each against USD.
+const COIN_PAIRS = { USDT: "USDTUSD", USDC: "USDCUSD", XMR: "XMRUSD" } as const;
+
+/** Daily closing prices of the coins in USD. The current day has its latest price so far. The service keeps about two years. */
+export async function syncCoins(date: string, from: string): Promise<number> {
+  if (!isLedgerDate(date) || !isLedgerDate(from) || from > date) throw new Error("无效的报价日期");
+  const read = async ([coin, pair]: [string, string]) => {
+    const endpoint = new URL("https://api.kraken.com/0/public/OHLC");
+    endpoint.searchParams.set("pair", pair);
+    endpoint.searchParams.set("interval", "1440");
+    endpoint.searchParams.set("since", String(Date.parse(addDays(from, -1) + "T00:00:00Z") / 1000));
+    const response = await fetch(endpoint, { cache: "no-store", signal: AbortSignal.timeout(15000) });
+    if (!response.ok) throw new Error("虚拟货币报价服务暂时不可用");
+    const { error, result } = await response.json() as { error?: unknown[]; result?: Record<string, unknown> };
+    const days = Object.entries(result ?? {}).find(([key]) => key !== "last")?.[1];
+    if (error?.length || !Array.isArray(days)) throw new Error("虚拟货币报价服务响应格式无效");
+    return days.map(day => {
+      if (!Array.isArray(day) || typeof day[0] !== "number" || typeof day[4] !== "string") throw new Error("虚拟货币报价服务返回无效报价");
+      return { date: new Date(day[0] * 1000).toISOString().slice(0, 10), base: coin, quote: "USD", rate: normalizeRate(day[4]) };
+    }).filter(point => point.date >= from && point.date <= date);
+  };
+  return store((await Promise.all(Object.entries(COIN_PAIRS).map(read))).flat());
+}
+
+/** Both kinds for the same days. One that cannot be reached does not hold up the other; `failed` names it. */
+export async function syncQuotes(date: string, from: string, coins = true, coinsFrom = from) {
+  const kinds: [string, () => Promise<number>][] = [["法币", () => syncRates(date, from)]];
+  if (coins) kinds.push(["虚拟货币", () => syncCoins(date, coinsFrom)]);
+  const done = await Promise.allSettled(kinds.map(([, run]) => run()));
+  return { count: done.reduce((sum, d) => sum + (d.status === "fulfilled" ? d.value : 0), 0), failed: kinds.filter((_, i) => done[i].status === "rejected").map(([name]) => name) };
+}
+
+async function store(points: { date: string; base: string; quote: string; rate: string }[]) {
   if (!points.length) throw new Error("该日期没有可用报价");
   // An atomic conditional write preserves a user's manual quote if a cron
   // refresh and the settings form run concurrently.

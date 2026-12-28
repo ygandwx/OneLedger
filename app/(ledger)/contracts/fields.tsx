@@ -33,7 +33,7 @@ export function ContractFields({ initial, entities, customers, resources }: { in
     <label>合同金额<input name="amount" inputMode="decimal" defaultValue={initial.amount}/></label>
     <label>币种<select name="currency" defaultValue={initial.currency}><CurrencyOptions/></select></label>
     <label>到期前几天提醒<input name="reminderDays" defaultValue={initial.reminderDays}/></label>
-    {entityId ? <ResourcePicker resources={resources} initial={initial.resourceIds} entityId={entityId} legend="关联资源（可多选）" empty="这个主体名下还没有资源。"/> : <p className="muted wide">选择我方主体后，可关联它名下的资源。</p>}
+    <ResourcePicker resources={resources} initial={initial.resourceIds} first={entityId} legend="关联资源（可多选，租用中的也可以选）" empty="还没有资源，请先在「资源管理」添加。"/>
     <NotesField initial={initial.notes}/>
   </div>;
 }

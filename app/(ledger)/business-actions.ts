@@ -3,18 +3,22 @@ import { Prisma } from "@prisma/client";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/auth";
-import { archiveBusiness, deleteBusiness, deleteLease, endContract, endLease, mergeResource, renewLease, renewLeases, resumeLease, saveContract, saveCustomer, saveLease, saveResource, splitResource } from "@/lib/business";
+import { archiveBusiness, deleteBusiness, deleteLease, endContract, endLease, mergeResource, renewLease, renewLeases, resumeLease, saveContract, saveCustomer, saveLease, saveResource, splitResource, undoLeaseRenewal } from "@/lib/business";
 import { deleteBill, saveBill, setBillStatus } from "@/lib/bills";
+import { issueBills, resumePlan, savePlan, stopPlan } from "@/lib/bill-plans";
 import { todayLocal } from "@/lib/calendar";
 import { draftContract, saveContractBody, saveTemplate, signContract } from "@/lib/contracts-draft";
 import { db } from "@/lib/db";
+import { markNoCost } from "@/lib/recurring-lifecycle";
 import { reviewFilings } from "@/lib/compliance";
 import { checkDomain, closeDomain, saveDomain } from "@/lib/domains";
 import { saveLoan, settleAdvances, sortTransfer } from "@/lib/intercompany";
 import { InvalidRecord } from "@/lib/invalid-record";
 import { checkNetwork, saveAbuse } from "@/lib/network-check";
+import { isBack } from "@/lib/back";
+import { deleteFee, linkPayment, readTarget, saveFee, undoFinish, unlinkPayment } from "@/lib/terms";
 
-const pages = { customer: "/customers", resource: "/resources", lease: "/leases", contract: "/contracts", domain: "/domains", abuse: "/resources", compliance: "/compliance", bill: "/bills", template: "/contracts/templates", loan: "/intercompany" } as const;
+const pages = { customer: "/customers", resource: "/resources", lease: "/leases", contract: "/contracts", domain: "/domains", abuse: "/resources", compliance: "/compliance", bill: "/bills", plan: "/bills", template: "/contracts/templates", loan: "/intercompany", term: "/recurring", fee: "/contracts" } as const;
 type Kind = keyof typeof pages;
 
 /** Every form of the business pages. Returns the problem to show beside the form, or goes back to the list with the record open. */
@@ -37,6 +41,26 @@ export async function submitBusiness(_previous: string, form: FormData): Promise
         else if (op === "reopen") { await setBillStatus(tx, id, "未付", "", "", today); notice = "已改回未付"; }
         else if (op === "delete") { await deleteBill(tx, id); notice = "已删除这份账单"; open = ""; }
         else throw new InvalidRecord("无效操作");
+      } else if (kind === "plan") {
+        const told = (issued: { number: string }[]) => issued.length ? `，并生成账单 ${issued.map(b => b.number).join("、")}` : "";
+        if (op === "save") { const { plan, issued } = await savePlan(tx, id, form, today); open = plan.id; notice = "循环账单已保存" + told(issued); }
+        else if (op === "stop") { await stopPlan(tx, id); notice = "已停止，不再生成新账单"; }
+        else if (op === "resume") notice = "已恢复循环" + told(await resumePlan(tx, id, today));
+        else if (op === "delete") { await tx.billPlan.delete({ where: { id } }); notice = "已删除这份循环账单，已生成的账单保留"; open = ""; }
+        else throw new InvalidRecord("无效操作");
+      } else if (kind === "term") {
+        const target = readTarget(value("target"));
+        if (op === "link" && target) { const { fees } = await linkPayment(tx, target, value("expenseId"), value("amount"), today); notice = "已关联" + (fees ? `，同时结清 ${fees} 项随首期支付的费用` : ""); }
+        else if (op === "nocost") { await markNoCost(tx, id, value("due")); notice = value("due") + " 这一期已标为没有支出"; }
+        else if (op === "undo") { await undoFinish(tx, id, value("due"), today); notice = value("due") + " 这一期已恢复为未完成"; }
+        else if (op === "unlink") { await unlinkPayment(tx, id, today); notice = "已取消关联，收支记录保留"; }
+        else throw new InvalidRecord("无效操作");
+        open = "";
+      } else if (kind === "fee") {
+        open = value("contractId");
+        if (op === "save") { await saveFee(tx, id, form); notice = id ? "费用已更新" : "已添加费用"; }
+        else if (op === "delete") { open = (await deleteFee(tx, id)).contractId; notice = "已删除这项费用"; }
+        else throw new InvalidRecord("无效操作");
       } else if (kind === "loan") {
         open = value("pair");
         if (op === "save") { await saveLoan(tx, id, form, today); notice = id ? "往来记录已更新" : "已记录往来"; }
@@ -49,12 +73,12 @@ export async function submitBusiness(_previous: string, form: FormData): Promise
         else if (op === "delete") notice = "已删除「" + (await tx.contractTemplate.delete({ where: { id } })).name + "」";
         else throw new InvalidRecord("无效操作");
         open = "";
-      } else if (kind === "contract" && op === "draft") { open = (await draftContract(tx, form)).id; notice = "合同已生成，请核对正文后导出签字"; }
+      } else if (kind === "contract" && op === "draft") { const { id: made, concerns } = await draftContract(tx, form); open = made; notice = ["合同已生成，请核对正文后导出签字", ...concerns].join("。"); }
       else if (kind === "contract" && op === "body") { await saveContractBody(tx, id, form); notice = "合同正文已更新"; }
       else if (kind === "contract" && op === "sign") { await signContract(tx, id, value("on"), today); notice = "已标为已签订，请上传签好的合同"; }
       else if (kind === "compliance") {
         const added = await reviewFilings(tx, id, form, today);
-        notice = added ? `已加入 ${added} 项提醒，可在「周期事项」查看和修改` : "已保存"; open = "";
+        notice = added ? `已加入 ${added} 项提醒，可在下面的列表查看和修改` : "已保存"; open = "";
       } else if (kind === "domain") {
         if (op === "save") open = (await saveDomain(tx, id, form)).id;
         else if (op === "archive" || op === "restore") { await closeDomain(tx, id, false, op === "archive"); notice = op === "archive" ? "已归档" : "已恢复"; open = ""; }
@@ -67,10 +91,13 @@ export async function submitBusiness(_previous: string, form: FormData): Promise
           : kind === "lease" ? await saveLease(tx, id, form, today) : await saveContract(tx, id, form);
         open = saved.id;
         if (!id) notice = kind === "lease" ? "已登记租用" : "已添加";
+        // A renewed contract may set its bills going again.
+        if (id && kind === "contract") { const { issued } = await issueBills(tx, today, { contractId: id }); if (issued.length) notice += `，并生成账单 ${issued.map(b => b.number).join("、")}`; }
       } else if (op === "end" && kind === "lease") {
         await endLease(tx, id, value("on"), value("reason").slice(0, 200), today); notice = "已退租，资源已释放";
       } else if (op === "renew" && kind === "lease") notice = "已续费至 " + await renewLease(tx, id, form, today);
       else if (op === "renewMany" && kind === "lease") { notice = `已一起续费 ${await renewLeases(tx, id, form, today)} 份租用`; open = ""; }
+      else if (op === "undoRenew" && kind === "lease") notice = "已撤销续费，到期日改回 " + await undoLeaseRenewal(tx, id, value("log"), today);
       else if (op === "resume" && kind === "lease") { await resumeLease(tx, id, form, today); notice = "已恢复租用"; }
       else if (op === "split" && kind === "resource") { const parts = await splitResource(tx, id, form); notice = `已拆出 ${parts.length} 个子网：${parts[0]}` + (parts.length > 1 ? ` 至 ${parts.at(-1)}` : ""); }
       else if (op === "merge" && kind === "resource") { const { merged, archived } = await mergeResource(tx, id); notice = `已合并 ${merged} 个子网` + (archived ? `，其中 ${archived} 个有历史或填写过资料，已归档保留` : ""); }
@@ -95,5 +122,6 @@ export async function submitBusiness(_previous: string, form: FormData): Promise
     throw error;
   }
   revalidatePath("/", "layout");
-  redirect(pages[kind] + "?" + new URLSearchParams({ ...(open && { open }), notice }));
+  if (isBack(value("back"))) redirect(value("back") + "&" + new URLSearchParams({ notice }));
+  redirect(pages[kind] + "?" + new URLSearchParams({ ...(kind === "plan" ? { view: "plans", ...(open && { plan: open }) } : open && { open }), notice }));
 }

@@ -36,6 +36,6 @@ export const registeredIn = (profile?: { jurisdiction: string; state: string } |
 
 /** Adding a company with its place of registration starts a profile. Until more is filled in, it holds no history of its own. */
 export function isBareProfile(profile: CompanyProfile, entityName: string) {
-  const { entityId: _id, fullName, jurisdiction: _place, state: _state, ...details } = profile;
+  const { entityId: _id, fullName, jurisdiction: _place, state: _state, agentCurrency: _currency, ...details } = profile;
   return fullName === entityName && Object.values(details).every(value => !value);
 }

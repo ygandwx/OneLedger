@@ -10,6 +10,7 @@ import { toMinor } from "@/lib/money";
 import { noDetails, readAccountDetails, usesFps } from "@/lib/account-details";
 import { readAccountNumber, readCardNumber, storeExtraCurrencies } from "@/lib/account-currencies";
 import { isCoinAccount, isWallet } from "@/lib/payment";
+import { saveCheck } from "@/lib/balances";
 import { closeBinding, destroyCard, finalRepayment, moveCharges, renewCard, replaceCard } from "@/lib/card-lifecycle";
 import { isBareProfile, readState } from "@/lib/jurisdictions";
 import { InvalidRecord } from "@/lib/invalid-record";
@@ -118,7 +119,7 @@ async function save(tx: Tx, tab: RecordType, id: string, data: FormData) {
   }
   if (tab === "websites") {
     const url = webAddress(val("url"));
-    const row = {name:required(name, "网站名称"), url, notes};
+    const row = {name:required(name, "网站名称"), url, category:val("category").slice(0,40), notes};
     return id ? tx.website.update({where:{id},data:row}) : tx.website.create({data:row});
   }
   if (tab === "banks") {
@@ -185,12 +186,14 @@ async function save(tx: Tx, tab: RecordType, id: string, data: FormData) {
       throw new InvalidRecord("该支付账户已作为钱包的扣款卡使用，请另建交易所账户或链上钱包");
     }
     // 已更换 and 已销毁 come from handling the card; the form may only keep them.
+    const drawsOnId = type === "借记卡" && val("drawsOnId") || null;
+    if (drawsOnId && !await tx.card.count({where:{id:drawsOnId,type:"银行账户",bankId,entityId}})) throw new InvalidRecord("扣款账户须是同一银行、同一主体的银行账户");
     const status = choice(val("status"), old ? [...cardStatuses, old.status] : cardStatuses);
     const row = {
       network: onChain ? val("network") : "", address: onChain ? val("address") : "",
       name:required(name, "支付账户昵称"), type, entityId, bankId, issuer:bankId ? "" : val("issuer"),
       extraCurrencies:accountInput(() => storeExtraCurrencies(type, currency, data.getAll("extraCurrencies").map(String))), accountNumber,
-      currency, last4, expiresOn:date(val("expiresOn")), status,
+      drawsOnId, currency, last4, expiresOn:date(val("expiresOn")), status,
       ...details, fpsId, ...terms, notes,
     };
     if (bankId) await tx.bank.update({where:{id:bankId},data:{entities:{connect:{id:entityId}}}});
@@ -350,4 +353,16 @@ export async function handleCard(_previous: string, data: FormData): Promise<str
   } catch (e) { return explain(e); }
   revalidatePath("/", "layout");
   redirect("/records?" + params);
+}
+
+/** Notes down what an account really holds, or takes such a note back. */
+export async function saveBalance(_previous: string, data: FormData): Promise<string> {
+  await requireUser();
+  const id = field(data,"id"), op = field(data,"op"), bank = field(data,"bank");
+  try {
+    if (op === "delete") await db.balanceCheck.deleteMany({where:{id:field(data,"check"),cardId:id}});
+    else await db.$transaction(tx => saveCheck(tx,data,today()));
+  } catch (e) { return explain(e); }
+  revalidatePath("/", "layout");
+  redirect("/records?" + new URLSearchParams({tab:"cards",...(bank && {bank}),balance:id,currency:field(data,"currency"),notice:op === "delete" ? "已删除这次核对" : "已保存余额"}));
 }

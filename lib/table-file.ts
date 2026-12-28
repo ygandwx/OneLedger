@@ -1,5 +1,6 @@
 import { inflateRawSync } from "node:zlib";
 import { InvalidRecord } from "./invalid-record";
+import { isExampleRow } from "./table-templates";
 
 export const MAX_ROWS = 5000, MAX_TABLE_FILE = 8 * 1024 * 1024;
 const MAX_COLUMNS = 60, MAX_PART = 64 * 1024 * 1024;
@@ -88,7 +89,7 @@ function sheetRows(sheet: string, strings: string[], fill: boolean) {
       row[column] = clean(text);
     }
     // Only rows that hold something of their own are filled in.
-    if (!row.some(Boolean)) continue;
+    if (!row.some(Boolean) || isExampleRow(row)) continue;
     for (const m of merged) if (number >= m.from && number <= m.to && m.to > m.from) shared.add(rows.length + ":" + m.column);
     for (const m of merged) if (number === m.from) m.text = row[m.column] ?? ""; else if (number > m.from && number <= m.to && m.text) { while (row.length <= m.column) row.push(""); row[m.column] ||= m.text; }
     rows.push(row); numbers.push(number);
@@ -96,8 +97,11 @@ function sheetRows(sheet: string, strings: string[], fill: boolean) {
   }
   return { rows, numbers, shared };
 }
-/** Excel keeps 12.3 as 12.300000000000001. */
-const plainNumber = (value: string) => /^\d{16,}$/.test(value) ? value : Number(Number(value).toPrecision(15)).toLocaleString("en", { useGrouping: false, maximumFractionDigits: 12 });
+/** Excel keeps 12.3 as 12.300000000000001, and only the first 15 digits of longer numbers. */
+const plainNumber = (value: string) => Math.abs(Number(value)) >= 1e15 && /e|^\d{15}0+$/i.test(value) ? Number(value).toExponential().toUpperCase() : /^\d{16,}$/.test(value) ? value : Number(Number(value).toPrecision(15)).toLocaleString("en", { useGrouping: false, maximumFractionDigits: 12 });
+
+/** A long number that lost its last digits, such as 2.02612E+19. Different ones can end up looking the same. */
+export const isShortened = (text: string) => /^\d(\.\d+)?E\+\d{2,}$/i.test(text);
 
 function checkFormat(bytes: Buffer) {
   if (bytes.subarray(0, 4).toString("hex") === "d0cf11e0") throw new InvalidRecord("暂不支持旧版 xls 或加密的 Excel 文件，请另存为 xlsx 或 CSV");
@@ -107,7 +111,7 @@ function checkFormat(bytes: Buffer) {
   return zip;
 }
 export function readTable(bytes: Buffer): string[][] {
-  const rows = checkFormat(bytes) ? readSheets(bytes, false, false)[0].rows : readCsv(decodeText(bytes));
+  const rows = (checkFormat(bytes) ? readSheets(bytes, false, false)[0].rows : readCsv(decodeText(bytes))).filter(row => !isExampleRow(row));
   if (rows.length < 2) throw new InvalidRecord("文件里没有读到表格内容");
   if (rows.length > MAX_ROWS) throw new InvalidRecord(`一次最多导入 ${MAX_ROWS} 行，请缩短导出的日期范围`);
   return rows;
@@ -115,7 +119,7 @@ export function readTable(bytes: Buffer): string[][] {
 
 /** Every sheet of a workbook, or the one table of a CSV file. */
 export function readWorkbook(bytes: Buffer): Sheet[] {
-  const sheets = (checkFormat(bytes) ? readSheets(bytes, true, true) : [readCsv(decodeText(bytes))].map(rows => ({ name: "", rows, numbers: rows.map((_, i) => i + 1), shared: new Set<string>() }))).filter(s => s.rows.length > 1);
+  const sheets = (checkFormat(bytes) ? readSheets(bytes, true, true) : [readCsv(decodeText(bytes)).map((row, i) => ({ row, number: i + 1 })).filter(r => !isExampleRow(r.row))].map(found => ({ name: "", rows: found.map(r => r.row), numbers: found.map(r => r.number), shared: new Set<string>() }))).filter(s => s.rows.length > 1);
   if (!sheets.length) throw new InvalidRecord("文件里没有读到表格内容");
   if (sheets.some(s => s.rows.length > MAX_ROWS)) throw new InvalidRecord(`一张表最多 ${MAX_ROWS} 行`);
   return sheets;
