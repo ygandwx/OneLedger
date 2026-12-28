@@ -315,6 +315,8 @@ dl.facts dd { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .table-wrap .menu > div { position: static; min-width: 0; padding: 4px 0 0; border: 0; box-shadow: none; background: none; gap: 4px; }
 .table-wrap .menu > div :is(a, button.link) { padding: 0; }
 .table-wrap .row-actions { align-items: flex-start; }
+/* A drawer is narrower than a page, so its rows break their links over lines instead of running past the edge. */
+.drawer .row-actions { flex-wrap: wrap; row-gap: 4px; }
 
 .drawer-body.roomy { width: min(780px, 100%); }
 .file-list { list-style: none; margin: 0 0 14px; padding: 0; border: 1px solid var(--line); border-radius: 6px; }

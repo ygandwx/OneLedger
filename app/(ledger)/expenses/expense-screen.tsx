@@ -10,6 +10,7 @@ import { ledgerToday } from "@/lib/expense-date";
 import { accountName, isWallet } from "@/lib/payment";
 import { accountCurrency, currencyNote } from "@/lib/account-currencies";
 import { PageHead } from "@/components/page";
+import { targetText } from "@/lib/term-files";
 import { EntryFiles } from "../files/entry-files";
 import { ExpenseEditor } from "./editor";
 
@@ -23,8 +24,9 @@ export async function ExpenseScreen({ id, copy, preview = "", kind: requested, t
   // The last entry for the same thing says who is paid, from where and as what.
   const like = asked ? await db.expense.findFirst({ where: { deleted: false, refundOfId: null, kind: asked.direction, terms: { some: "recurringId" in target! ? { recurringId: target.recurringId } : "planId" in target! ? { planId: target.planId } : { fee: { contractId: asked.contract!.id } } } }, orderBy: [{ date: "desc" }, { createdAt: "desc" }] }) : null;
   const extra = asked?.first ? await firstFees(db, asked.contract?.id, asked.direction, asked.currency, asked.plan?.id) : [], total = asked && asked.expected !== null ? asked.expected + extra.reduce((sum, f) => sum + f.amount, 0n) : null;
+  const ahead = target ? await db.storedFile.count({ where: { term: { in: [targetText(target), ...extra.map(f => "fee." + f.id)] }, expenseId: null } }) : 0;
   const kind = source ? entryKind(source.kind) : entryKind(asked?.direction ?? requested), income = kind === "收入";
-  const attachments = id && <section className="panel entry-form"><div className="panel-head"><h2>发票与附件</h2><Link href={"/expenses?files=" + id}>上传发票</Link></div><EntryFiles expenseId={id} base={"/expenses/" + id} preview={preview}/></section>;
+  const attachments = id && <section className="panel entry-form"><div className="panel-head"><h2>发票与附件</h2><Link href={"/expenses?files=" + id}>上传发票</Link></div><EntryFiles of={{ expenseId: id }} base={"/expenses/" + id} preview={preview}/></section>;
   if (id && source && (source.refundOfId || source._count.refunds)) return <><p><Link href="/expenses">返回收支明细</Link></p><PageHead title="关联退款" description="请在收支列表移除退款后再编辑原记录。" />{attachments}</>;
   const keep = (...existing: (string | null | undefined)[]) => ({ OR: [{ archived: false }, ...(id ? existing.flatMap(e => e ? [{ id: e }] : []) : [])] });
   const [entities, websites, cards, accounts, categories, recurring, history] = await Promise.all([
@@ -68,7 +70,7 @@ export async function ExpenseScreen({ id, copy, preview = "", kind: requested, t
   }
   const backTo = isBack(back) ? back : "";
   return <><p>{backTo ? <Link href={backTo}>返回</Link> : <Link href="/expenses">返回收支明细</Link>}</p>
-    {asked && <p className="notice">保存后会关联到「{asked.title}」{"due" in target! ? ` ${target.due} 这一期` : ""}。{extra.length > 0 && `金额已加上随首期支付的${extra.map(f => `${f.title} ${formatMoney(f.amount, f.currency)}`).join("、")}。`}请按实际账单修改金额，{asked.direction === "收入" ? "到账" : "付款"}后把状态改为「已入账」。</p>}
+    {asked && <p className="notice">保存后会关联到「{asked.title}」{"due" in target! ? ` ${target.due} 这一期` : ""}。{extra.length > 0 && `金额已加上随首期支付的${extra.map(f => `${f.title} ${formatMoney(f.amount, f.currency)}`).join("、")}。`}请按实际账单修改金额，{asked.direction === "收入" ? "到账" : "付款"}后把状态改为「已入账」。{ahead > 0 && `已上传的 ${ahead} 份附件会一起带到这笔${asked.direction}。`}</p>}
     <PageHead title={(id ? "编辑" : copy ? "复制上一条" : "记") + kind} />
     {(!entities.length || !cards.length) && <p className="notice">首次录入前，请先添加<Link href="/records?tab=entities">主体</Link>和<Link href="/records?tab=cards">支付账户</Link>。</p>}
     <ExpenseEditor kind={kind} id={id ?? null} initial={initial} options={options} term={asked ? term : ""} back={backTo} preserveCurrencies={Boolean(source || asked)} generated={Boolean(id && source?.recurringId)} />

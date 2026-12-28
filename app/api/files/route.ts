@@ -2,6 +2,8 @@ import { requireUser } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
 import { FileInputError, MAX_FILE, renewFile, storeUpload } from "@/lib/files";
 import { InvalidRecord } from "@/lib/invalid-record";
+import { isBack } from "@/lib/back";
+import { readTarget } from "@/lib/terms";
 
 export const runtime = "nodejs";
 function toLibrary(params: Record<string,string>) {
@@ -46,15 +48,19 @@ export async function POST(request: Request) {
     for (const [key, value] of Object.entries(params)) entryPage!.set(key, value);
     return new Response(null, {status:303, headers:{Location: "/expenses?" + entryPage, "Cache-Control":"no-store"}});
   };
+  const term = String(form.get("term") ?? ""), schedule = term && readTarget(term) && isBack(back) ? back : "";
+  const toTerm = (params: Record<string,string>) => new Response(null, {status:303, headers:{Location: `${schedule}&${new URLSearchParams(params)}${params.files ? "#files" : ""}`, "Cache-Control":"no-store"}});
   const contractId = String(form.get("contractId") ?? ""), resourceId = String(form.get("resourceId") ?? "");
   const owner = contractId ? ["/contracts", contractId] : resourceId ? ["/resources", resourceId] : null;
   const toOwner = (params: Record<string,string>) => new Response(null, {status:303, headers:{Location: owner![0] + "?" + new URLSearchParams({open:owner![1],...params}), "Cache-Control":"no-store"}});
   try {
     const file = await storeUpload(form);
+    if (schedule) { revalidatePath("/", "layout"); return toTerm({notice:file.expenseId ? "文件已上传，并放到已关联的那笔收支" : "文件已上传，关联收支后会自动带过去",...(!file.expenseId && {files:term,preview:file.id})}); }
     if (owner) { revalidatePath("/", "layout"); return toOwner({notice:"文件已上传"}); }
     if (entryPage) return toEntry({preview:file.id, fileNotice:"文件已上传"});
     return toLibrary({notice:"文件已上传", ...(file.expenseId ? {expenseId:file.expenseId} : {entityId:file.entityId})});
   } catch (error) {
+    if (error instanceof FileInputError && schedule) return toTerm({files:term,fileError:error.message});
     if (error instanceof FileInputError && owner) return toOwner({error:error.message});
     if (error instanceof FileInputError && entryPage) return toEntry({fileError:error.message});
     if (error instanceof FileInputError) return toLibrary({new:"1",error:error.message});

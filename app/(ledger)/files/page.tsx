@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { FILE_CATEGORIES } from "@/lib/files";
 import { FILE_GROUPS, fileDate, fileGroup, filePeriods, groupFiles, periodLabel } from "@/lib/file-groups";
+import { termPage } from "@/lib/term-files";
 import { INVOICE_CATEGORY } from "@/lib/invoice";
 import { formatMoney, fromMinor, isFiat } from "@/lib/money";
 import { GroupedTable } from "@/components/data-table";
@@ -77,7 +78,7 @@ export default async function Files({searchParams}:{searchParams:Promise<Query>}
     <span key="name">{f.title}<small>{f.originalName} · {fileSize(f.size)}</small></span>,
     <span key="category">{f.category}{f.status !== "有效" ? <small>{f.endedOn} 终止 <Badge>已终止</Badge></small> : f.expiresOn && <small>到期 {f.expiresOn}{f.expiresOn < today && <> <Badge>已过期</Badge></>}</small>}{f.periods.length > 0 && <small>共 {f.periods.length + 1} 期</small>}</span>, f.entity.name,
     <span key="date" style={{whiteSpace:"nowrap"}}>{fileDate(f)}</span>,
-    entryOf(f) || (f.contract && <Link key="contract" href={"/contracts?open="+f.contract.id}>{f.contract.title}<small>合同</small></Link>) || f.recurring?.title || <Link key="link" href={at({edit:f.id})} scroll={false}>关联收支</Link>,
+    entryOf(f) || (f.term && <Link key="term" href={termPage(f.term,f.contractId)}>{f.recurring?.title || f.contract?.title || "循环账单"}<small>{f.term.split(".")[2] ? f.term.split(".")[2]+" 这一期" : "押金和一次性费用"}，还没有收支记录</small></Link>) || (f.contract && <Link key="contract" href={"/contracts?open="+f.contract.id}>{f.contract.title}<small>合同</small></Link>) || f.recurring?.title || <Link key="link" href={at({edit:f.id})} scroll={false}>关联收支</Link>,
     f.invoiceNumber || f.sellerName || f.buyerName || f.taxAmount != null ? <span key="invoice">{f.invoiceNumber}{f.sellerName && <small>销售方 {f.sellerName}</small>}{f.buyerName && <small>购买方 {f.buyerName}</small>}{taxOf(f) && <small>税额 {taxOf(f)}</small>}</span> : "—",
     <div key="actions" className="row-actions">{canPreview(f) && <Link href={at({preview:documentPeriods(f)[0].fileId})} scroll={false}>预览</Link>}<a href={"/api/files/"+documentPeriods(f)[0].fileId}>下载</a>{(f.expiresOn || f.category === "合同" || f.periods.length > 0) && <Link href={at({manage:f.id})} scroll={false}>续期与历史</Link>}<details className="menu"><summary>更多</summary><div><Link href={at({edit:f.id})} scroll={false}>编辑信息</Link>
       <form action={archiveFile}><input type="hidden" name="id" value={f.id}/><input type="hidden" name="archive" value={hidden?"0":"1"}/><button className="link">{hidden?"恢复":"归档"}</button></form>{hidden && <DeleteFile id={f.id} title={f.title}/>}</div></details></div>] })) }));
