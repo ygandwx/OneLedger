@@ -2,14 +2,19 @@
 
 import { NotesField } from "@/components/notes-field";
 import { useState } from "react";
+import type { AccountDetails } from "@/lib/account-details";
 import { holdsSeveral } from "@/lib/account-currencies";
 import { bankGroups, cardGroups, cardStatuses, closedCardStatuses, currencies } from "@/lib/records";
 import { CurrencyPicker } from "@/components/currency-picker";
 
 type Props = {
-  entities: {id:string; name:string; currency:string}[];
+  /** `holder` is the legal name, which the account is usually held in. */
+  entities: {id:string; name:string; currency:string; holder:string}[];
   banks: {id:string; name:string}[];
   initialBankId: string;
+  details: AccountDetails;
+  /** What earlier accounts at each bank say about the bank itself. */
+  bankDefaults: Record<string, Partial<AccountDetails>>;
   /** Which kinds a new entry offers. An existing one may become any kind. */
   scope: "bank" | "other" | null;
   editing: boolean;
@@ -45,6 +50,11 @@ export function CardFields(props: Props) {
   const [extras, setExtras] = useState(props.extraCurrencies);
   const [bank, setBank] = useState(props.initialBankId || (props.banks.length ? "" : "new"));
   const [status, setStatus] = useState(props.status);
+  const [typed, setTyped] = useState<Partial<AccountDetails>>(props.editing ? props.details : {});
+  const [entityId, setEntityId] = useState(props.initialEntityId);
+  // Suggestions follow the chosen subject and bank until something is typed over them.
+  const details: AccountDetails = { ...props.details, accountHolder: props.entities.find(e => e.id === entityId)?.holder ?? "", ...props.bankDefaults[bank], ...typed };
+  const detail = (key: keyof AccountDetails) => ({ name: key, value: details[key], autoComplete: "off", onChange: (event: { target: { value: string } }) => { const { value } = event.target; setTyped(current => ({ ...current, [key]: value })); } });
   const unit = props.fixedTermsCurrency || currency;
   const group = cardGroups.find(g => g.types.includes(type)) ?? cardGroups[0];
   const bankCard = group.name === "银行卡";
@@ -56,6 +66,7 @@ export function CardFields(props: Props) {
   const showLast4 = bankCard || Boolean(props.last4);
   const showExpiry = bankCard || Boolean(props.expiresOn);
   function selectEntity(id: string) {
+    setEntityId(id);
     if (props.editing || currencyTouched || creditLimit.trim() || annualFee.trim()) return;
     const entity = props.entities.find(entity => entity.id === id);
     if (entity) setCurrency(entity.currency);
@@ -100,6 +111,13 @@ export function CardFields(props: Props) {
         <label className="wide">收款地址<input name="address" maxLength={200} autoComplete="off" defaultValue={props.address}/><small>请勿填写私钥或助记词。</small></label>
       </>}
     </div></section>
+    {bankAccount && <section className="form-section"><h3>收款资料</h3><p className="muted">选填。填写后直接显示在账户下方，开账单时也会自动带出。</p><div className="grid">
+      <label className="wide">户名<input maxLength={200} placeholder="银行登记的账户持有人名称" {...detail("accountHolder")}/></label>
+      <label className="wide">银行名称<input maxLength={200} placeholder={props.banks.find(b => b.id === bank)?.name ?? "银行全称"} {...detail("bankName")}/><small>收款用的银行全称，例如英文名称。留空则使用所属银行的名称。</small></label>
+      <label>SWIFT/BIC<input maxLength={20} placeholder="8 或 11 位" {...detail("swift")}/></label>
+      <label>FPS ID<input maxLength={100} placeholder="选填" {...detail("fpsId")}/><small>香港转数快识别码，仅香港的银行账户需要。</small></label>
+      <label className="wide">银行地址<textarea maxLength={500} rows={2} {...detail("bankAddress")}/></label>
+    </div></section>}
     {type === "信用卡" && <section className="form-section"><h3>信用卡条款</h3><p className="muted">选填。填写还款日和年费日期后，会提前提醒。</p><div className="grid">
       <input type="hidden" name="termsUnit" value={unit}/>
       <label>信用额度（{unit}）<input name="creditLimit" inputMode="decimal" value={creditLimit} onChange={event => setCreditLimit(event.target.value)}/></label>

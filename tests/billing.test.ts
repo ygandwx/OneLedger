@@ -6,6 +6,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { PrismaClient } from "@prisma/client"
+import { noDetails } from "../lib/account-details"
 import { billState, billTotals } from "../lib/bill-terms"
 import { builtInTemplates, contractParagraphs, fillContract, templateProblem } from "../lib/contract-text"
 
@@ -72,8 +73,9 @@ test("按租用开账单，写明下一期和收款账户", async () => {
   assert.equal(lib.leaseCharge(lease, "en"), "Lease of 203.0.113.0/28, 2027-01-01 to 2027-01-31")
   await assert.rejects(bill({ leaseId: lease.id, entityId: "b" }), /一致/)
   await bill({ leaseId: lease.id, number: "INV-2026-0002" })
-  const account = { type: "银行账户", name: "美元户", accountNumber: "000000", address: "", network: "", bank: { name: "示例银行" } }
+  const account = { type: "银行账户", name: "美元户", accountNumber: "000000", address: "", network: "", ...noDetails, bank: { name: "示例银行" } }
   assert.equal(lib.payToText(account, "Example Ltd", "en"), "Beneficiary: Example Ltd\nBank: 示例银行\nAccount number: 000000")
+  assert.equal(lib.payToText({ ...account, accountHolder: "Holder Ltd", bankName: "Example Bank", swift: "ABCDHKHH", bankAddress: "1 Road\nHong Kong", fpsId: "1234567" }, "Example Ltd", "zh"), "收款方：Holder Ltd\n开户银行：Example Bank\nSWIFT/BIC：ABCDHKHH\n银行地址：1 Road, Hong Kong\n账号：000000\nFPS ID：1234567")
   assert.equal(lib.payToText({ ...account, type: "链上钱包", network: "TRON", address: "Txxx" }, "x", "zh"), "网络：TRON\n收款地址：Txxx")
 })
 
