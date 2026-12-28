@@ -163,6 +163,10 @@ test("部分退款只扣退回的部分，押金最后扣，账单保持已付",
   await db.termPayment.updateMany({ where: { planId: plan.id }, data: { amount: 10000n } }); await db.$transaction(tx => lib.settleLinked(tx, paid.id, TODAY)); assert.deepEqual(await now(), before)
   // Just the deposit is given back.
   const deposit = await refund(20000n); assert.deepEqual(await now(), [10000n, "已收款", "已退还", "已付", 10000n, 0n]); await undo(deposit.id)
+  // Linked again after a refund that happens to be as much as the deposit is now, and then refunded once more.
+  const early = await refund(10000n); for (const t of await db.termPayment.findMany({ where: { expenseId: paid.id } })) await db.$transaction(tx => lib.unlinkPayment(tx, t.id, TODAY))
+  await link("fee." + fee.id, paid.id, "100"); await link(target, paid.id, "100"); assert.deepEqual((await now()).slice(4), [10000n, 10000n])
+  const late = await refund(3000n); assert.deepEqual((await now()).slice(4), [7000n, 10000n]); await undo(late.id); await undo(early.id)
   await refund(30000n); const all = await now(); assert.deepEqual([all[0], all[3], all[4], all[5]], [0n, "未付", 0n, 0n])
   await assert.rejects(link("fee." + fee.id, paid.id), /全额退款/)
 })

@@ -87,11 +87,12 @@ export function readTarget(text: string): Target | null {
 export const sum = (list: { amount: bigint }[]) => list.reduce((all, x) => all + x.amount, 0n);
 
 /** What has to be read of an entry to tell what is left of it. */
-export const withRefunds = { id: true, bookedAmount: true, refunds: { where: { deleted: false }, select: { id: true, bookedAmount: true }, orderBy: [{ date: "asc" }, { createdAt: "asc" }] }, terms: { select: { id: true, amount: true, fee: { select: { kind: true } } }, orderBy: { createdAt: "asc" } } } satisfies Prisma.ExpenseSelect;
+export const withRefunds = { id: true, bookedAmount: true, refunds: { where: { deleted: false }, select: { id: true, bookedAmount: true, createdAt: true }, orderBy: { createdAt: "asc" } }, terms: { select: { id: true, amount: true, createdAt: true, fee: { select: { kind: true } } }, orderBy: { createdAt: "asc" } } } satisfies Prisma.ExpenseSelect;
 type Refundable = Prisma.ExpenseGetPayload<{ select: typeof withRefunds }>;
 /**
  * What refunds have left of an entry and of each thing it paid for. A refund of just the deposit gives that back. Any other takes what is not linked
- * first, then rent and fees, the last linked first, and the deposit at the end. Links made again after a refund fit in what is left and are not touched.
+ * first, then rent and fees, the last linked first, and the deposit at the end. Links made after a refund were made knowing it: they fit in what it left,
+ * and only later refunds are taken off them.
  */
 export function afterRefunds(entry: Refundable) {
   const left = new Map(entry.terms.map(t => [t.id, t.amount])), deposits = new Map<string, bigint>(), linked = sum(entry.terms);
@@ -100,9 +101,11 @@ export function afterRefunds(entry: Refundable) {
   if (linked > net) for (const refund of entry.refunds) {
     let rest = -refund.bookedAmount;
     const take = (terms: typeof held) => terms.reduce((all, t) => { const has = left.get(t.id)!, part = has < rest ? has : rest; left.set(t.id, has - part); rest -= part; return all + part; }, 0n);
-    const whole = held.reduce((all, t) => all + left.get(t.id)!, 0n) === rest, first = whole ? take(held) : 0n, free = spare < rest ? spare : rest;
+    const known = (terms: typeof held) => terms.filter(t => t.createdAt <= refund.createdAt), deposit = known(held);
+    const whole = deposit.reduce((all, t) => all + left.get(t.id)!, 0n) === rest, first = whole ? take(deposit) : 0n, free = spare < rest ? spare : rest;
     spare -= free; rest -= free;
-    take(others); deposits.set(refund.id, first + take(held));
+    take(known(others)); const then = take(deposit);
+    take(others); deposits.set(refund.id, first + then + take(held));
   }
   return { net, left, deposits, free: net - [...left.values()].reduce((all, amount) => all + amount, 0n) };
 }
