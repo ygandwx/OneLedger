@@ -164,13 +164,16 @@ table { width: 100%; border-collapse: collapse; font-size: 14px; }
 td, th { text-align: left; border-bottom: 1px solid var(--line); padding: 10px 12px; vertical-align: middle; }
 th { background: var(--head); font-size: 12px; font-weight: 550; color: var(--muted); white-space: nowrap; }
 td { overflow-wrap: anywhere; }
+/* Eight columns only fit a laptop screen when they stand closer together. */
+@media (min-width: 641px) { table:has(th:nth-child(8)) :is(td, th):not(:first-child, :last-child) { padding-inline: 8px; } }
 .words { overflow-wrap: break-word; word-break: keep-all; }
 .flush :is(td, th):first-child { padding-left: 20px; }
 .flush :is(td, th):last-child { padding-right: 20px; }
 .flush tbody tr:last-child td { border-bottom: 0; }
 tbody tr:hover td { background: #fafbfc; }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-td.fit, th.fit { white-space: nowrap; }
+td.fit, th.fit, .nowrap { white-space: nowrap; }
+td.fit small { white-space: normal; word-break: keep-all; }
 td small { display: block; line-height: 1.5; }
 .group-row td, .group-row:hover td { background: var(--head); padding-block: 8px; }
 .group-row div { display: flex; justify-content: space-between; align-items: center; gap: 8px 16px; flex-wrap: wrap; }
@@ -189,7 +192,13 @@ td small { display: block; line-height: 1.5; }
 .row-actions form { display: contents; }
 .empty { text-align: center; padding: 36px 20px; color: var(--muted); }
 .empty h2 { color: var(--ink); margin-bottom: 4px; }
-.pager { justify-content: flex-end; padding: 12px 20px; border-top: 1px solid var(--line); }
+.pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 20px; padding: 10px 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+.pager > span { margin-right: auto; }
+.pager label { display: flex; flex-direction: row; align-items: center; color: inherit; font-size: inherit; gap: 8px; font-weight: 400; white-space: nowrap; }
+.pager select { width: auto; min-height: 32px; margin: 0; padding-block: 4px; }
+.pager[aria-busy] { opacity: .6; }
+.foot-only .pager { border-top: 0; }
+.firm { display: block; color: var(--ink); }
 .badge { display: inline-block; padding: 1px 8px; border-radius: 4px; font-size: 12px; white-space: nowrap; background: #eceff3; color: #465264; }
 .badge.good { background: var(--good-soft); color: var(--good); }
 .badge.warn { background: var(--warn-soft); color: var(--warn); }

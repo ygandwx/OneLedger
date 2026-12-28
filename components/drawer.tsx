@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, type ReactNode } from "react";
+import { CompactLists } from "./paging";
 
 /** A side panel over the list it belongs to. The address holds its state, so closing it is a plain link. */
 export function Drawer({ title, description, closeHref, wide, children }: { wide?: boolean; title: string; description?: string; closeHref: string; children: ReactNode }) {
@@ -32,7 +33,7 @@ export function Drawer({ title, description, closeHref, wide, children }: { wide
     <div className={"drawer-body" + (wide ? " roomy" : "")} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} ref={body}>
       <header><div><h2>{title}</h2>{description && <p>{description}</p>}</div>
         <Link className="btn secondary" href={closeHref} scroll={false}>关闭</Link></header>
-      <div className="drawer-content">{children}</div>
+      <div className="drawer-content"><CompactLists>{children}</CompactLists></div>
     </div>
   </div>;
 }

@@ -54,12 +54,12 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
       <div className="actions" style={{ marginTop: 14 }}><button>更新报表</button></div>
     </form>
     {report.missing.length ? <section className="notice" role="alert"><strong>缺少折算汇率</strong><p>补录以下汇率后，才能显示完整合计。</p><ul>{report.missing.map(m => <li key={m}>{m}</li>)}</ul><a href="/rates">去补录汇率</a></section> : <>
-      <section className="panel flush"><h2>合计</h2><DataTable headers={["主体", "币种", "收入", "支出", "结余"]} numeric={[2,3,4]} empty="这段期间没有已入账的收支" rows={report.totals.map(t => [t.label, t.currency, formatMoney(t.income, t.currency), formatMoney(t.expense, t.currency), <strong key="net">{formatMoney(t.income - t.expense, t.currency)}</strong>])}/>
+      <section className="panel flush"><h2>合计</h2><DataTable compact headers={["主体", "币种", "收入", "支出", "结余"]} numeric={[2,3,4]} empty="这段期间没有已入账的收支" rows={report.totals.map(t => [t.label, t.currency, formatMoney(t.income, t.currency), formatMoney(t.expense, t.currency), <strong key="net">{formatMoney(t.income - t.expense, t.currency)}</strong>])}/>
         <p className="muted table-note">收入已扣手续费，支出含手续费。转账只计手续费。</p></section>
       {trends.length > 0 && <section className="panel"><div className="panel-head"><h2>月度趋势</h2><div className="legend"><span style={{ "--key": "var(--income)" } as CSSProperties}>收入</span><span style={{ "--key": "var(--expense)" } as CSSProperties}>支出</span></div></div>
         <div className="columns charts">{trends.map(t => <figure key={t.id}><figcaption>{t.title}</figcaption><Trend points={t.points} currency={t.currency}/></figure>)}</div></section>}
       <div className={opt.split ? undefined : "columns"}>{groups.map(pivot => <section className="panel flush" key={pivot.kind}><h2>{pivot.kind}，按{GROUPS[opt.group]}</h2><DataTable headers={[GROUPS[opt.group], "币种", ...pivot.subjects.map(s => s.label)]} numeric={pivot.subjects.map((_, i) => i + 2)} empty={`没有${pivot.kind}`} rows={pivot.rows.map(row => numbered(row, 2))}/></section>)}</div>
-      <section className="panel flush"><h2>未结清的垫付与代收</h2><DataTable headers={["应收回方 → 应归还方", "币种", "金额"]} numeric={[2]} empty="没有未结清的款项" rows={report.advances.map(a => [a.label, a.currency, formatMoney(a.amount, a.currency)])}/></section>
+      <section className="panel flush"><h2>未结清的垫付与代收</h2><DataTable compact headers={["应收回方 → 应归还方", "币种", "金额"]} numeric={[2]} empty="没有未结清的款项" rows={report.advances.map(a => [a.label, a.currency, formatMoney(a.amount, a.currency)])}/></section>
     </>}
   </>
 }

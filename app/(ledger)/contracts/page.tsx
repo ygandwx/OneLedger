@@ -3,8 +3,9 @@ import { ArchiveOrDelete, BusinessForm, Facts } from "@/components/business";
 import { DataTable } from "@/components/data-table";
 import { Drawer } from "@/components/drawer";
 import { Notes } from "@/components/notes";
-import { Badge, PageHead, Tabs } from "@/components/page";
+import { Badge, PageHead, Tabs, Words } from "@/components/page";
 import { requireUser } from "@/lib/auth";
+import { contractStatus, CONTRACT_WARN_DAYS } from "@/lib/business-terms";
 import { addDays, todayLocal } from "@/lib/calendar";
 import { db } from "@/lib/db";
 import { formatMoney, fromMinor } from "@/lib/money";
@@ -18,32 +19,37 @@ const views = { "": "有效", due: "即将到期与已过期", ended: "已终止
 export default async function Contracts({ searchParams }: { searchParams: Promise<Query> }) {
   await requireUser();
   const query = await searchParams, today = todayLocal(), view = Object.hasOwn(views, query.view ?? "") ? query.view as keyof typeof views ?? "" : "", search = typeof query.q === "string" ? query.q.trim().slice(0, 100) : "";
+  const customer = typeof query.customer === "string" ? query.customer : "";
   const id = query.edit && query.edit !== "new" ? query.edit : query.open;
-  const [contracts, record, entities, customers, resources] = await Promise.all([
-    db.contract.findMany({ where: search ? { OR: (["title", "number", "ourName", "otherName"] as const).map(key => ({ [key]: { contains: search } })) } : {}, include: { entity: true, resources: true, files: { where: { archived: false } } }, orderBy: [{ expiresOn: { sort: "asc", nulls: "last" } }, { createdAt: "desc" }] }),
+  const [found, record, entities, customers, resources, filterable] = await Promise.all([
+    db.contract.findMany({ where: search ? { OR: (["title", "number", "ourName", "otherName"] as const).map(key => ({ [key]: { contains: search } })) } : {}, include: { entity: true, customer: true, resources: true, files: { where: { archived: false } } }, orderBy: [{ expiresOn: { sort: "asc", nulls: "last" } }, { createdAt: "desc" }] }),
     id ? db.contract.findUnique({ where: { id }, include: { entity: true, customer: true, resources: true, files: { where: { archived: false }, orderBy: { uploadedAt: "desc" } } } }) : null,
     query.edit ? db.entity.findMany({ include: { profile: true }, orderBy: [{ type: "asc" }, { name: "asc" }] }) : [],
     query.edit ? db.customer.findMany({ orderBy: { name: "asc" } }) : [],
     query.edit ? db.resource.findMany({ include: { entity: true }, orderBy: [{ type: "asc" }, { name: "asc" }] }) : [],
+    db.customer.findMany({ where: { OR: [{ contracts: { some: {} } }, { id: customer }] }, select: { id: true, name: true, company: true }, orderBy: { name: "asc" } }),
   ]);
-  const soon = addDays(today, 30);
+  const only = filterable.find(c => c.id === customer), contracts = only ? found.filter(c => c.customerId === only.id) : found;
+  const soon = addDays(today, CONTRACT_WARN_DAYS);
   const inView = (c: typeof contracts[number], name: string) => name === "archived" ? c.archived : !c.archived && (name === "ended" ? c.status === "已终止" : c.status === "有效" && (!name || Boolean(c.expiresOn && c.expiresOn <= soon)));
-  const state = (c: { status: string; expiresOn: string | null; body: string; signedOn: string | null }) => c.status !== "有效" ? c.status : c.body && !c.signedOn ? "待签字" : c.expiresOn && c.expiresOn < today ? "已过期" : c.status;
-  const at = (changes: Record<string, string> = {}) => "/contracts?" + new URLSearchParams({ ...(view && { view }), ...(search && { q: search }), ...changes });
+  const state = (c: Parameters<typeof contractStatus>[0]) => contractStatus(c, today);
+  const at = (changes: Record<string, string> = {}) => "/contracts?" + new URLSearchParams({ ...(view && { view }), ...(only && { customer: only.id }), ...(search && { q: search }), ...changes });
   const editing = query.edit === "new" || (query.edit && record);
   const party = (c: { name: string; company: string; email: string; phone: string; wechat: string; telegram: string }) => ({ name: c.company || c.name, number: "", address: "", contact: [c.company && c.name, c.email || c.phone || (c.wechat && "微信 " + c.wechat) || c.telegram].filter(Boolean).join("，") });
   const buyer = customers.find(c => c.id === query.customer && !c.archived), none = { name: "", number: "", address: "", contact: "" };
   const shown = record?.files.find(f => f.id === query.preview) ?? record?.files.find(canPreview);
   return <><PageHead title="合同管理" description="已签订的合同、双方信息、关联资源和合同文件。"><Link className="btn secondary" href="/contracts/templates">合同模板</Link><Link className="btn secondary" href={at({ draft: "1" })} scroll={false}>用模板生成</Link><Link className="btn" href={at({ edit: "new" })} scroll={false}>添加合同</Link></PageHead>
     {query.notice && <p className="notice" role="status">{query.notice}</p>}
-    <Tabs label="合同状态" links={Object.entries(views).map(([key, name]) => ({ href: "/contracts?" + new URLSearchParams({ ...(key && { view: key }), ...(search && { q: search }) }), text: `${name} ${contracts.filter(c => inView(c, key)).length}`, active: key === view }))}/>
-    <div className="toolbar"><form className="actions">{view && <input type="hidden" name="view" value={view}/>}<input type="search" name="q" aria-label="查找合同" defaultValue={search} placeholder="合同名称、编号或双方名称" style={{ width: 240 }}/><button className="secondary">查找</button></form></div>
-    <section className="panel flush"><DataTable headers={["合同", "我方", "对方", "期限", "关联资源", "文件", "状态", "操作"]} empty={search ? "没有符合条件的合同。" : view ? "这里没有合同。" : "还没有合同。添加后可上传已签订的文件。"} rows={contracts.filter(c => inView(c, view)).map(c => [
-      <Link key="open" href={at({ open: c.id })} scroll={false}><strong>{c.title}</strong>{c.number && <small>{c.number}</small>}</Link>, c.entity.name, c.otherName,
+    <Tabs label="合同状态" links={Object.entries(views).map(([key, name]) => ({ href: "/contracts?" + new URLSearchParams({ ...(key && { view: key }), ...(only && { customer: only.id }), ...(search && { q: search }) }), text: `${name} ${contracts.filter(c => inView(c, key)).length}`, active: key === view }))}/>
+    <div className="toolbar"><form className="actions">{view && <input type="hidden" name="view" value={view}/>}
+      <select name="customer" aria-label="用户" defaultValue={only?.id ?? ""} style={{ width: 200 }}><option value="">全部用户</option>{filterable.map(c => <option key={c.id} value={c.id}>{c.name + (c.company && "（" + c.company + "）")}</option>)}</select>
+      <input type="search" name="q" aria-label="查找合同" defaultValue={search} placeholder="合同名称、编号或双方名称" style={{ width: 240 }}/><button className="secondary">应用</button></form>{only && <Link href={"/customers?open=" + only.id}>用户资料</Link>}</div>
+    <section className="panel flush"><DataTable headers={["合同", "我方", "对方", "期限", "关联资源", "文件", "状态", "操作"]} unit="份" empty={search || only ? "没有符合条件的合同。" : view ? "这里没有合同。" : "还没有合同。添加后可上传已签订的文件。"} rows={contracts.filter(c => inView(c, view)).map(c => [
+      <Link key="open" href={at({ open: c.id })} scroll={false}><strong>{c.title}</strong>{c.number && <small>{c.number}</small>}</Link>, c.entity.name, <span key="other"><Words>{c.otherName}</Words>{c.customer && <small><Link href={"/customers?open=" + c.customer.id}>{c.customer.name === c.otherName ? "用户资料" : "用户 " + c.customer.name}</Link></small>}</span>,
       <span key="term">{c.startsOn ?? c.signedOn ?? "未填"} 至 {c.expiresOn ?? "长期"}</span>, c.resources.length ? `${c.resources.length} 项` : "—", c.files.length ? `${c.files.length} 份` : <span key="none" className="muted">未上传</span>,
       <Badge key="state">{state(c)}</Badge>, <span key="actions" className="row-actions"><Link href={at({ open: c.id })} scroll={false}>查看</Link><Link href={at({ edit: c.id })} scroll={false}>编辑</Link></span>])}/></section>
     {id && !record && <Drawer title="找不到这份合同" closeHref={at()}><p>记录可能已被删除，请返回列表核对。</p></Drawer>}
-    {query.draft && !query.open && !editing && <Drawer title="用模板生成合同" description="按租用和双方资料填好，导出后签字" closeHref={at()}><section><DraftForm lease={query.lease} cancelHref={at()}/></section></Drawer>}
+    {query.draft && !query.open && !editing && <Drawer title="用模板生成合同" description="按租用和双方资料填好，导出后签字" closeHref={at()}><section><DraftForm lease={query.lease} customer={only?.id} cancelHref={at()}/></section></Drawer>}
     {editing && <Drawer key={"edit" + query.edit} wide title={record ? "编辑合同" : "添加合同"} description={record?.title} closeHref={at()}>
       <section><BusinessForm kind="contract" op="save" id={record?.id} submitLabel={record ? "保存修改" : "保存，下一步上传文件"} cancelHref={at()}><ContractFields
         entities={entities.filter(e => !e.archived || e.id === record?.entityId).map(e => ({ id: e.id, label: e.name, name: e.profile?.fullName || e.name, number: e.profile?.registrationNumber ?? "", address: e.profile?.registeredAddress ?? "", contact: "" }))}

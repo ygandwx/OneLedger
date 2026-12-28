@@ -6,6 +6,7 @@ import { ActionForm } from "@/components/action-form";
 import { DataTable, GroupedTable, type RowGroup } from "@/components/data-table";
 import { Drawer } from "@/components/drawer";
 import { Badge, PageHead, Tabs } from "@/components/page";
+import { PagedItems } from "@/components/paging";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { bankDefaults, noDetails, pickDetails } from "@/lib/account-details";
@@ -126,7 +127,7 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
       ...cardGroups.filter(g=>!bankGroups.includes(g.name)).map(g=>({name:g.name,rows:shown.filter(x=>g.types.includes(x.type))}))].filter(g=>g.rows.length);
     list = <>
       {focus && <p><Link href={"/records?tab=cards"+(showArchived ? "&archived=1" : "")}>返回全部银行与账户</Link></p>}
-      {listed.map(b=>{
+      <PagedItems unit="家银行" compact={Boolean(focus)} items={listed.map(b=>{
         const own = shown.filter(x=>x.bankId===b.id), held = own.filter(x=>x.type === "银行账户"), plastic = own.filter(x=>x.type !== "银行账户");
         const idle = b.entities.filter(e=>!own.some(x=>x.entityId===e.id));
         return <section className="panel flush bank" key={b.id}>
@@ -139,8 +140,8 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
           {held.length > 0 && <>{plastic.length > 0 && <h3>账户 <small>{held.length} 个</small></h3>}<ul className="account-items">{held.map(accountItem)}</ul></>}
           {plastic.length > 0 && <>{held.length > 0 && <h3>银行卡 <small>{plastic.length} 张</small></h3>}<ul className="account-items">{plastic.map(plasticItem)}</ul></>}
         </section>;
-      })}
-      {others.length > 0 && <section className="panel flush bank"><h2>其他账户</h2>{others.map(g=><Fragment key={g.name}><h3>{g.name} <small>{g.rows.length} 个</small></h3><ul className="account-items">{g.rows.map(otherItem)}</ul></Fragment>)}</section>}
+      })}>
+      {others.length > 0 && <section className="panel flush bank"><h2>其他账户</h2>{others.map(g=><Fragment key={g.name}><h3>{g.name} <small>{g.rows.length} 个</small></h3><ul className="account-items">{g.rows.map(otherItem)}</ul></Fragment>)}</section>}</PagedItems>
       {!listed.length && !others.length && <section className="panel flush"><div className="empty"><h2>{showArchived ? "没有已归档的银行或账户" : "还没有银行或账户"}</h2>{!showArchived && "先添加银行，再在它下面添加银行卡和不同币种的账户。微信、支付宝和虚拟货币钱包用「添加其他账户」。"}</div></section>}
     </>;
   } else if (tab === "bindings") {

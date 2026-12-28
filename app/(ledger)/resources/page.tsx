@@ -61,7 +61,7 @@ export default async function Resources({ searchParams }: { searchParams: Promis
       empty={type || owner || use || search ? "没有符合条件的资源。" : archived ? "没有已归档的资源。" : "还没有资源。先添加各公司的服务器或 IP 地址，再登记租用。"} rows={shown.map(r => { const lease = r.uses[0]?.lease, split = state(r) === "split" ? usage(r) : null; return [
         <Link key="name" href={at({ open: r.id })} scroll={false}><strong><Words>{r.name}</Words></strong>{brief(r) && <small>{brief(r)}</small>}</Link>,
         r.type, r.entity.name, r.location || "—", <Badge key="state">{badge[state(r)]}</Badge>,
-        lease ? <Link key="lease" href={"/leases?open=" + lease.id}><Words>{lease.customer.name}</Words><small>到期 {lease.expiresOn}</small></Link> : split ? <Link key="split" href={at({ open: r.id })} scroll={false}>{split.parts.length} 个子网<small>已租 {split.rented}，未租 {split.unlet}</small></Link> : "—",
+        lease ? <Link key="lease" href={"/leases?open=" + lease.id}><Words>{lease.customer.name}</Words>{lease.customer.company && <span className="firm"><Words>{lease.customer.company}</Words></span>}<small>到期 {lease.expiresOn}</small></Link> : split ? <Link key="split" href={at({ open: r.id })} scroll={false}>{split.parts.length} 个子网<small>已租 {split.rented}，未租 {split.unlet}</small></Link> : "—",
         <span key="actions" className="row-actions"><Link href={at({ edit: r.id })} scroll={false}>编辑</Link>{!lease && !split && r.purpose !== "自用" && !r.archived && <Link href={"/leases?edit=new&resource=" + r.id}>登记租用</Link>}</span>]; })}/></section>
     {id && !record && <Drawer title="找不到这个资源" closeHref={at()}><p>记录可能已被删除，请返回列表核对。</p></Drawer>}
     {editing && <Drawer key={"edit" + query.edit} title={record ? "编辑资源" : "添加资源"} description={record?.name} closeHref={at()}>
