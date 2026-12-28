@@ -5,7 +5,7 @@ import { Badge, PageHead, Tabs } from "@/components/page";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { ProfileEditor } from "./editor";
-import { profileFields } from "./fields";
+import { optionalFields, profileFields } from "./fields";
 import { registeredIn } from "@/lib/jurisdictions";
 
 type Query = {entityId?:string; edit?:string; archived?:string; saved?:string};
@@ -45,7 +45,7 @@ export default async function Companies({searchParams}:{searchParams:Promise<Que
       <section className="panel"><div className="panel-head"><h2>注册与治理资料</h2>
       {!entity.archived && <Link className="btn" href={companyUrl(entity.id,true)}>{profile ? "编辑档案" : "建立档案"}</Link>}
       {entity.archived && <Badge>已归档</Badge>}</div>
-      {profile ? <dl className="facts">{profileFields.filter(({key})=>key !== "state" || profile.jurisdiction === "美国").map(({key,label})=><div key={key}>
+      {profile ? <dl className="facts">{profileFields.filter(({key})=>(key !== "state" || profile.jurisdiction === "美国") && (!optionalFields.has(key) || profile[key])).map(({key,label})=><div key={key}>
         <dt>{label}</dt><dd>{key === "notes" && profile.notes ? <Notes>{profile.notes}</Notes> : profile[key] || "—"}</dd>
       </div>)}</dl> : <p>尚未填写公司档案。</p>}
     </section>}

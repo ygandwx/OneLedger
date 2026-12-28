@@ -3,7 +3,7 @@ import { Prisma } from "@prisma/client";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/auth";
-import { archiveBusiness, deleteBusiness, deleteLease, endContract, endLease, mergeResource, renewLease, resumeLease, saveContract, saveCustomer, saveLease, saveResource, splitResource } from "@/lib/business";
+import { archiveBusiness, deleteBusiness, deleteLease, endContract, endLease, mergeResource, renewLease, renewLeases, resumeLease, saveContract, saveCustomer, saveLease, saveResource, splitResource } from "@/lib/business";
 import { deleteBill, saveBill, setBillStatus } from "@/lib/bills";
 import { todayLocal } from "@/lib/calendar";
 import { draftContract, saveContractBody, saveTemplate, signContract } from "@/lib/contracts-draft";
@@ -70,6 +70,7 @@ export async function submitBusiness(_previous: string, form: FormData): Promise
       } else if (op === "end" && kind === "lease") {
         await endLease(tx, id, value("on"), value("reason").slice(0, 200), today); notice = "已退租，资源已释放";
       } else if (op === "renew" && kind === "lease") notice = "已续费至 " + await renewLease(tx, id, form, today);
+      else if (op === "renewMany" && kind === "lease") { notice = `已一起续费 ${await renewLeases(tx, id, form, today)} 份租用`; open = ""; }
       else if (op === "resume" && kind === "lease") { await resumeLease(tx, id, form, today); notice = "已恢复租用"; }
       else if (op === "split" && kind === "resource") { const parts = await splitResource(tx, id, form); notice = `已拆出 ${parts.length} 个子网：${parts[0]}` + (parts.length > 1 ? ` 至 ${parts.at(-1)}` : ""); }
       else if (op === "merge" && kind === "resource") { const { merged, archived } = await mergeResource(tx, id); notice = `已合并 ${merged} 个子网` + (archived ? `，其中 ${archived} 个有历史或填写过资料，已归档保留` : ""); }

@@ -2,12 +2,12 @@ import { after, before, test } from "node:test"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
-import { deflateRawSync } from "node:zlib"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { PrismaClient } from "@prisma/client"
 import { dateOrderOf, detectColumns, readAmount, readDay, readStatement } from "../lib/statement"
 import { decodeText, readCsv, readTable } from "../lib/table-file"
+import { workbook } from "./workbook"
 import { balances, type Movement } from "../lib/intercompany"
 
 const root = mkdtempSync(join(tmpdir(), "oneledger-imports-"))
@@ -44,26 +44,6 @@ const ALIPAY = `----------------------------------------------------------------
 2026-12-06 09:00:00,退款,示例商店,abc***,退款-商品,不计收支,12.00,余额,退款成功,2026120600006\t,,,
 `
 /** The smallest workbook Excel would open: one sheet, shared strings, deflated parts. */
-function workbook(rows: (string | number)[][]) {
-  const strings = [...new Set(rows.flat().filter(c => typeof c === "string"))] as string[]
-  const files: Record<string, string> = {
-    "xl/workbook.xml": `<workbook><sheets><sheet name="a" sheetId="1" r:id="rId7"/></sheets></workbook>`,
-    "xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId7" Type="x" Target="worksheets/sheet9.xml"/></Relationships>`,
-    "xl/sharedStrings.xml": `<sst>${strings.map(s => `<si><t xml:space="preserve">${s.replaceAll("&", "&amp;")}</t></si>`).join("")}</sst>`,
-    "xl/worksheets/sheet9.xml": `<worksheet><sheetData>${rows.map((r, i) => `<row r="${i + 1}">${r.map((c, n) => c === "" ? "" : `<c r="${String.fromCharCode(65 + n)}${i + 1}" ${typeof c === "string" ? `t="s"><v>${strings.indexOf(c)}` : `><v>${c}`}</v></c>`).join("")}</row>`).join("")}</sheetData></worksheet>`,
-  }
-  const local: Buffer[] = [], central: Buffer[] = []; let at = 0
-  for (const [name, text] of Object.entries(files)) {
-    const data = deflateRawSync(Buffer.from(text)), head = Buffer.alloc(30), entry = Buffer.alloc(46)
-    head.writeUInt32LE(0x04034b50, 0); head.writeUInt16LE(8, 8); head.writeUInt16LE(name.length, 26)
-    entry.writeUInt32LE(0x02014b50, 0); entry.writeUInt16LE(8, 10); entry.writeUInt32LE(data.length, 20); entry.writeUInt16LE(name.length, 28); entry.writeUInt32LE(at, 42)
-    local.push(head, Buffer.from(name), data); central.push(entry, Buffer.from(name)); at += 30 + name.length + data.length
-  }
-  const directory = Buffer.concat(central), end = Buffer.alloc(22)
-  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(central.length / 2, 10); end.writeUInt32LE(at, 16)
-  return Buffer.concat([...local, directory, end])
-}
-
 test("识别支付宝流水的标题行、方向和不计收支", () => {
   const table = readCsv(ALIPAY), settings = { ...detectColumns(table), currency: "CNY" }, { rows, unreadable } = readStatement(table, settings)
   assert.equal(table[settings.header][0], "交易时间")

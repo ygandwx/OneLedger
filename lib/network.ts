@@ -34,6 +34,11 @@ export function readBlock(text: string): Block | null {
   return first % size ? null : { version: version as 4 | 6, first, last: first + size - 1n, prefix };
 }
 
+/** Whether a search text is an address inside a block, or a block that shares addresses with it. */
+export function addressMatches(search: string, address: string) {
+  const wanted = readBlock(search.trim().toLowerCase());
+  return Boolean(wanted && readBlock(address) && networksOverlap(search.trim().toLowerCase(), address));
+}
 /** One address or a block in CIDR form, tidied up. */
 export function readNetwork(input: string): string {
   const text = input.replace(/\s/g, "").toLowerCase();
