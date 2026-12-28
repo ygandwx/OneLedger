@@ -1,0 +1,251 @@
+import type { Prisma, Resource } from "@prisma/client";
+import { CYCLES, periodEnd, RESOURCE_TYPES } from "./business-terms";
+import { addDays, validDate } from "./calendar";
+import { InvalidRecord } from "./invalid-record";
+import { isCurrency, toMinor } from "./money";
+import { networksOverlap, readNetwork } from "./network";
+import { settleNotices } from "./notices";
+
+type Tx = Prisma.TransactionClient;
+export const LEASE_NOTICE = "租用到期", CONTRACT_NOTICE = "合同到期", RELEASE_NOTICE = "自动退租";
+
+export const readField = (form: FormData, key: string, limit = 200) => {
+  const value = String(form.get(key) ?? "").trim();
+  if (value.length > limit) throw new InvalidRecord(`填写的内容过长，每项最多 ${limit} 个字`);
+  return value;
+};
+export function readMoney(value: string, currency: string) {
+  if (!isCurrency(currency)) throw new InvalidRecord("请选择有效的币种");
+  if (!value) return null;
+  let amount = -1n;
+  try { amount = toMinor(value, currency); } catch {}
+  if (amount < 0n) throw new InvalidRecord("金额无效，请填写不小于零的数字，并检查小数位数");
+  return amount;
+}
+export function readReminderDays(value: string, fallback: string) {
+  const days = (value || fallback).split(/[,，\s]+/).filter(Boolean);
+  if (days.some(day => !/^\d{1,3}$/.test(day) || Number(day) > 365)) throw new InvalidRecord("提醒天数须为 0 至 365 的整数，用逗号分隔");
+  return [...new Set(days.map(Number))].sort((a, b) => b - a).join(",");
+}
+function readDate(value: string, label: string) {
+  if (!validDate(value)) throw new InvalidRecord("请填写有效的" + label);
+  return value;
+}
+const optionalDate = (value: string, label: string) => value ? readDate(value, label) : null;
+
+export async function saveCustomer(tx: Tx, id: string, form: FormData) {
+  const data = { name: readField(form, "name", 100), company: readField(form, "company"), email: readField(form, "email"), phone: readField(form, "phone", 60),
+    wechat: readField(form, "wechat", 100), telegram: readField(form, "telegram", 100), whatsapp: readField(form, "whatsapp", 100), notes: readField(form, "notes", 20000) };
+  if (!data.name) throw new InvalidRecord("请填写用户名称");
+  if (data.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email)) throw new InvalidRecord("邮箱格式无效");
+  return id ? tx.customer.update({ where: { id }, data }) : tx.customer.create({ data });
+}
+
+export async function saveResource(tx: Tx, id: string, form: FormData) {
+  const old = id ? await tx.resource.findUniqueOrThrow({ where: { id }, include: { uses: { take: 1 }, contracts: { take: 1 } } }) : null;
+  const type = readField(form, "type"), entityId = readField(form, "entityId");
+  if (!RESOURCE_TYPES.some(t => t === type)) throw new InvalidRecord("请选择资源类型");
+  if (old?.entityId !== entityId) {
+    if (!await tx.entity.count({ where: { id: entityId, archived: false } })) throw new InvalidRecord("请选择资源所属主体");
+    if (old?.uses.length || old?.contracts.length) throw new InvalidRecord("这个资源已有租用记录或合同，不能改换所属主体。请归档后在新主体下另建");
+  }
+  const network = type === "IP 地址", address = readField(form, "address", 500);
+  const data = { type, entityId, address: network ? readNetwork(address) : address, asn: network ? readField(form, "asn", 40) : "",
+    name: readField(form, "name", 100), location: readField(form, "location"), spec: network ? "" : readField(form, "spec", 500), supplier: readField(form, "supplier"), notes: readField(form, "notes", 20000) };
+  if (!data.name) data.name = network ? data.address : "";
+  if (!data.name) throw new InvalidRecord("请填写资源名称");
+  if (network && await tx.resource.count({ where: { type, address: data.address, archived: false, id: { not: id } } })) throw new InvalidRecord("已有相同的 IP 地址或地址段：" + data.address);
+  const saved = id ? await tx.resource.update({ where: { id }, data }) : await tx.resource.create({ data });
+  if (id && await tx.resourceUse.count({ where: { resourceId: id, releasedOn: null } })) await checkOverlap(tx, [saved]);
+  return saved;
+}
+
+/** Address blocks may be recorded whole and in parts, but the same address must not be let twice. */
+async function checkOverlap(tx: Tx, chosen: Resource[]) {
+  const blocks = chosen.filter(r => r.type === "IP 地址");
+  if (!blocks.length) return;
+  const rented = await tx.resource.findMany({ where: { type: "IP 地址", uses: { some: { releasedOn: null } } } });
+  for (const block of blocks) {
+    const clash = [...rented, ...blocks].find(other => other.id !== block.id && networksOverlap(block.address, other.address));
+    if (clash) throw new InvalidRecord(`${block.address} 与${rented.some(r => r.id === clash.id) ? "租用中" : "所选"}的 ${clash.address} 有重叠，请核对`);
+  }
+}
+
+async function take(tx: Tx, leaseId: string, entityId: string, ids: string[], startsOn: string) {
+  const chosen = await tx.resource.findMany({ where: { id: { in: ids } }, include: { uses: { where: { releasedOn: null } } } });
+  if (chosen.length !== ids.length || chosen.some(r => r.archived)) throw new InvalidRecord("所选资源不可用，请刷新核对");
+  if (chosen.some(r => r.entityId !== entityId)) throw new InvalidRecord("一份租用里的资源须属于同一个主体，不同主体请分开登记");
+  const busy = chosen.filter(r => r.uses.length);
+  if (busy.length) throw new InvalidRecord("已在租用中：" + busy.map(r => r.name).join("、"));
+  await checkOverlap(tx, chosen);
+  await tx.resourceUse.createMany({ data: ids.map(resourceId => ({ leaseId, resourceId, startsOn })) });
+  return chosen.map(r => r.name).join("、");
+}
+
+function readTerms(form: FormData) {
+  const currency = readField(form, "currency"), cycleMonths = Number(readField(form, "cycleMonths")), grace = readField(form, "graceDays");
+  if (!CYCLES.some(([n]) => n === cycleMonths)) throw new InvalidRecord("请选择付款周期");
+  if (grace && (!/^\d{1,3}$/.test(grace) || Number(grace) > 365)) throw new InvalidRecord("保留天数须为 0 至 365 的整数");
+  return { currency, cycleMonths, amount: readMoney(readField(form, "amount"), currency), graceDays: grace ? Number(grace) : null,
+    reminderDays: readReminderDays(readField(form, "reminderDays"), "7,3,1"), notes: readField(form, "notes", 20000) };
+}
+
+export async function saveLease(tx: Tx, id: string, form: FormData, today: string) {
+  const terms = readTerms(form), ids = [...new Set(form.getAll("resourceIds").map(String))];
+  if (!ids.length) throw new InvalidRecord("请至少选择一个资源");
+  const startsOn = readDate(readField(form, "startsOn"), "开始日期");
+  const expiresOn = readField(form, "expiresOn") ? readDate(readField(form, "expiresOn"), "到期日期") : periodEnd(startsOn, terms.cycleMonths);
+  if (expiresOn < startsOn) throw new InvalidRecord("到期日期不能早于开始日期");
+  if (!id) {
+    const customerId = readField(form, "customerId");
+    if (!await tx.customer.count({ where: { id: customerId, archived: false } })) throw new InvalidRecord("请选择租用用户");
+    if (terms.graceDays !== null && addDays(expiresOn, terms.graceDays) < today) throw new InvalidRecord("按填写的到期日和保留天数，这份租用今天就会自动退租。请核对日期，或把保留天数留空");
+    const first = await tx.resource.findUnique({ where: { id: ids[0] } });
+    if (!first) throw new InvalidRecord("所选资源不可用，请刷新核对");
+    const lease = await tx.lease.create({ data: { ...terms, customerId, entityId: first.entityId, startsOn, expiresOn } });
+    const names = await take(tx, lease.id, first.entityId, ids, startsOn);
+    await tx.leaseLog.create({ data: { leaseId: lease.id, action: "开通", date: today, startsOn, expiresOn, amount: terms.amount, currency: terms.currency, detail: names } });
+    return lease;
+  }
+  const lease = await tx.lease.findUniqueOrThrow({ where: { id }, include: { uses: { where: { releasedOn: null }, include: { resource: true } } } });
+  if (lease.status !== "租用中") throw new InvalidRecord("这份租用已退租，请先恢复再修改");
+  if (lease.expiresOn !== readField(form, "prior")) throw new InvalidRecord("到期日已更新，请刷新核对后再保存");
+  if (terms.graceDays !== null && addDays(expiresOn, terms.graceDays) < today) throw new InvalidRecord("按填写的到期日和保留天数，这份租用今天就会自动退租。请续费、办理退租，或把保留天数留空");
+  const dropped = lease.uses.filter(use => !ids.includes(use.resourceId)), added = ids.filter(r => !lease.uses.some(use => use.resourceId === r));
+  const changes: string[] = [];
+  if (dropped.length) {
+    for (const use of dropped) await tx.resourceUse.update({ where: { id: use.id }, data: { releasedOn: today < use.startsOn ? use.startsOn : today } });
+    changes.push("释放 " + dropped.map(use => use.resource.name).join("、"));
+  }
+  if (added.length) changes.push("新增 " + await take(tx, id, lease.entityId, added, today < startsOn ? startsOn : today));
+  if (startsOn !== lease.startsOn || expiresOn !== lease.expiresOn) changes.push(`起止日期由 ${lease.startsOn} 至 ${lease.expiresOn} 改为 ${startsOn} 至 ${expiresOn}`);
+  await tx.lease.update({ where: { id }, data: { ...terms, startsOn, expiresOn } });
+  if (startsOn !== lease.startsOn) await tx.resourceUse.updateMany({ where: { leaseId: id, startsOn: lease.startsOn, releasedOn: null }, data: { startsOn } });
+  if (changes.length) await tx.leaseLog.create({ data: { leaseId: id, action: "变更", date: today, detail: changes.join("；") } });
+  if (expiresOn !== lease.expiresOn) await settleNotices(tx, LEASE_NOTICE, id);
+  return lease;
+}
+
+export async function renewLease(tx: Tx, id: string, form: FormData, today: string) {
+  const lease = await tx.lease.findUniqueOrThrow({ where: { id } });
+  const expiresOn = readDate(readField(form, "expiresOn"), "新到期日");
+  if (expiresOn <= lease.expiresOn) throw new InvalidRecord("新到期日须晚于当前到期日 " + lease.expiresOn);
+  const amount = readMoney(readField(form, "amount"), lease.currency);
+  // Matching the date the person saw keeps a double click from renewing twice.
+  const moved = await tx.lease.updateMany({ where: { id, status: "租用中", expiresOn: readField(form, "prior") }, data: { expiresOn } });
+  if (!moved.count) throw new InvalidRecord("这份租用刚刚更新过，请刷新核对");
+  await tx.leaseLog.create({ data: { leaseId: id, action: "续费", date: today, startsOn: addDays(lease.expiresOn, 1), expiresOn, amount, currency: lease.currency, detail: readField(form, "detail") } });
+  await settleNotices(tx, LEASE_NOTICE, id);
+  return expiresOn;
+}
+
+/** Ends a lease and frees everything it held. The history stays. */
+export async function endLease(tx: Tx, id: string, on: string, reason: string, today: string, action = "退租") {
+  readDate(on, "退租日期");
+  if (on > today) throw new InvalidRecord("退租日期不能晚于今天");
+  const lease = await tx.lease.findUniqueOrThrow({ where: { id }, include: { uses: { where: { releasedOn: null }, include: { resource: true } } } });
+  if (lease.status !== "租用中") throw new InvalidRecord("这份租用已经退租");
+  if (lease.uses.some(use => use.startsOn > on)) throw new InvalidRecord("退租日期不能早于资源的开始日期");
+  await tx.lease.update({ where: { id }, data: { status: "已退租", endedOn: on, endReason: reason } });
+  await tx.resourceUse.updateMany({ where: { leaseId: id, releasedOn: null }, data: { releasedOn: on, closedByLease: true } });
+  await tx.leaseLog.create({ data: { leaseId: id, action, date: on, detail: [reason, "释放 " + lease.uses.map(use => use.resource.name).join("、")].filter(Boolean).join("；") } });
+  await settleNotices(tx, LEASE_NOTICE, id);
+}
+
+/** Takes back an ended lease, provided what it held is still free. */
+export async function resumeLease(tx: Tx, id: string, form: FormData, today: string) {
+  const lease = await tx.lease.findUniqueOrThrow({ where: { id }, include: { customer: true, uses: { where: { closedByLease: true } } } });
+  if (lease.status !== "已退租") throw new InvalidRecord("这份租用仍在进行");
+  if (lease.customer.archived) throw new InvalidRecord("用户已归档，请先恢复用户");
+  const expiresOn = readDate(readField(form, "expiresOn"), "到期日期");
+  if (expiresOn < today || expiresOn < lease.startsOn) throw new InvalidRecord("恢复后的到期日期不能早于今天");
+  const ids = lease.uses.map(use => use.resourceId);
+  await tx.lease.update({ where: { id }, data: { status: "租用中", endedOn: null, endReason: "", expiresOn } });
+  await tx.resourceUse.updateMany({ where: { leaseId: id, closedByLease: true }, data: { closedByLease: false } });
+  const names = await take(tx, id, lease.entityId, ids, today);
+  await tx.leaseLog.create({ data: { leaseId: id, action: "恢复", date: today, expiresOn, detail: names } });
+}
+
+export async function deleteLease(tx: Tx, id: string) {
+  if (await tx.leaseLog.count({ where: { leaseId: id, action: { notIn: ["开通", "变更"] } } })) throw new InvalidRecord("已有续费或退租记录，需保留历史，不能删除");
+  await settleNotices(tx, LEASE_NOTICE, id);
+  await tx.lease.delete({ where: { id } });
+}
+
+/** Releases what was not renewed within its grace days, and says which leases those were. */
+export async function endUnrenewed(tx: Tx, today: string) {
+  const late = await tx.lease.findMany({ where: { status: "租用中", graceDays: { not: null }, expiresOn: { lt: today } }, include: { customer: true, entity: true, uses: { where: { releasedOn: null }, include: { resource: true } } } });
+  const ended = late.filter(lease => addDays(lease.expiresOn, lease.graceDays!) < today && lease.uses.every(use => use.startsOn <= today));
+  for (const lease of ended) await endLease(tx, lease.id, today, `${lease.expiresOn} 到期后 ${lease.graceDays} 天内未续费`, today, RELEASE_NOTICE);
+  return ended.map(lease => ({ id: lease.id, expiresOn: lease.expiresOn, title: leaseTitle(lease), entity: lease.entity.name }));
+}
+
+export function leaseTitle(lease: { customer: { name: string }; uses: { resource: { name: string } }[] }) {
+  const names = lease.uses.map(use => use.resource.name);
+  return lease.customer.name + " · " + names.slice(0, 2).join("、") + (names.length > 2 ? ` 等 ${names.length} 项` : "");
+}
+
+export async function saveContract(tx: Tx, id: string, form: FormData) {
+  const old = id ? await tx.contract.findUniqueOrThrow({ where: { id }, include: { resources: true } }) : null;
+  const entityId = readField(form, "entityId"), customerId = readField(form, "customerId") || null;
+  if (old?.entityId !== entityId && !await tx.entity.count({ where: { id: entityId, archived: false } })) throw new InvalidRecord("请选择我方主体");
+  if (customerId && old?.customerId !== customerId && !await tx.customer.count({ where: { id: customerId, archived: false } })) throw new InvalidRecord("请选择有效的用户");
+  const currency = readField(form, "currency"), amount = readMoney(readField(form, "amount"), currency);
+  const data = { title: readField(form, "title"), number: readField(form, "number", 100), entityId, customerId,
+    ourName: readField(form, "ourName"), ourNumber: readField(form, "ourNumber", 100), ourAddress: readField(form, "ourAddress", 500), ourContact: readField(form, "ourContact"),
+    otherName: readField(form, "otherName"), otherNumber: readField(form, "otherNumber", 100), otherAddress: readField(form, "otherAddress", 500), otherContact: readField(form, "otherContact"),
+    signedOn: optionalDate(readField(form, "signedOn"), "签订日期"), startsOn: optionalDate(readField(form, "startsOn"), "生效日期"), expiresOn: optionalDate(readField(form, "expiresOn"), "到期日期"),
+    amount, currency: amount === null ? null : currency, reminderDays: readReminderDays(readField(form, "reminderDays"), "30,7,1"), notes: readField(form, "notes", 20000) };
+  if (!data.title) throw new InvalidRecord("请填写合同名称");
+  if (!data.ourName || !data.otherName) throw new InvalidRecord("请填写合同双方的名称");
+  if (data.startsOn && data.expiresOn && data.startsOn > data.expiresOn) throw new InvalidRecord("到期日期不能早于生效日期");
+  const ids = [...new Set(form.getAll("resourceIds").map(String))];
+  const chosen = await tx.resource.findMany({ where: { id: { in: ids } } });
+  if (chosen.length !== ids.length || chosen.some(r => r.archived && !old?.resources.some(o => o.id === r.id))) throw new InvalidRecord("所选资源不可用，请刷新核对");
+  if (chosen.some(r => r.entityId !== entityId)) throw new InvalidRecord("关联的资源须属于我方主体，请核对");
+  const resources = ids.map(resource => ({ id: resource }));
+  if (!old) return tx.contract.create({ data: { ...data, resources: { connect: resources } } });
+  // A signed copy belongs to whichever subject the contract names.
+  if (old.entityId !== entityId) await tx.storedFile.updateMany({ where: { OR: [{ contractId: id }, { renewalOf: { contractId: id } }] }, data: { entityId } });
+  if (old.expiresOn !== data.expiresOn) await settleNotices(tx, CONTRACT_NOTICE, id);
+  return tx.contract.update({ where: { id }, data: { ...data, resources: { set: resources } } });
+}
+
+export async function endContract(tx: Tx, id: string, on: string, reason: string, today: string) {
+  readDate(on, "终止日期");
+  if (on > today) throw new InvalidRecord("终止日期不能晚于今天");
+  const ended = await tx.contract.updateMany({ where: { id, status: "有效" }, data: { status: "已终止", endedOn: on, endReason: reason } });
+  if (!ended.count) throw new InvalidRecord("这份合同已终止，请刷新核对");
+  await settleNotices(tx, CONTRACT_NOTICE, id);
+}
+
+/** Records with history are archived instead of deleted. */
+export async function archiveBusiness(tx: Tx, kind: "customer" | "resource" | "contract", id: string, archived: boolean) {
+  if (kind === "customer") {
+    if (archived && await tx.lease.count({ where: { customerId: id, status: "租用中" } })) throw new InvalidRecord("该用户还有租用中的资源，请先办理退租");
+    await tx.customer.update({ where: { id }, data: { archived } });
+  } else if (kind === "resource") {
+    if (archived && await tx.resourceUse.count({ where: { resourceId: id, releasedOn: null } })) throw new InvalidRecord("该资源正在租用中，请先办理退租");
+    const resource = await tx.resource.update({ where: { id }, data: { archived } });
+    if (!archived && resource.type === "IP 地址" && await tx.resource.count({ where: { type: resource.type, address: resource.address, archived: false, id: { not: id } } })) throw new InvalidRecord("已有相同的 IP 地址或地址段：" + resource.address);
+  } else {
+    await tx.contract.update({ where: { id }, data: { archived } });
+    if (archived) await settleNotices(tx, CONTRACT_NOTICE, id);
+  }
+}
+
+export async function deleteBusiness(tx: Tx, kind: "customer" | "resource" | "contract", id: string) {
+  if (kind === "customer") {
+    const { _count: n } = await tx.customer.findUniqueOrThrow({ where: { id }, select: { _count: true } });
+    if (n.leases + n.contracts) throw new InvalidRecord("该用户已有租用记录或合同，需保留历史，请改用归档");
+    return (await tx.customer.delete({ where: { id } })).name;
+  }
+  if (kind === "resource") {
+    const { _count: n } = await tx.resource.findUniqueOrThrow({ where: { id }, select: { _count: true } });
+    if (n.uses + n.contracts) throw new InvalidRecord("该资源已有租用记录或合同，需保留历史，请改用归档");
+    return (await tx.resource.delete({ where: { id } })).name;
+  }
+  if (await tx.storedFile.count({ where: { contractId: id } })) throw new InvalidRecord("该合同已上传文件，请改用归档。确实要删除时，先在「文件与发票」归档并永久删除这些文件");
+  await settleNotices(tx, CONTRACT_NOTICE, id);
+  return (await tx.contract.delete({ where: { id } })).title;
+}

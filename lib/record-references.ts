@@ -31,7 +31,8 @@ export async function recordReferences(db: Prisma.TransactionClient, tab: Record
         where, select: { name: true, profile: true, _count: true },
       });
       return { 公司档案: Number(Boolean(profile && !isBareProfile(profile, name))), 支付账户: _count.cards, 账号: _count.accounts,
-        收付款记录: _count.paidExpenses, 归属记录: _count.ownedExpenses, 周期事项: _count.recurringItems, 文件: _count.files };
+        收付款记录: _count.paidExpenses, 归属记录: _count.ownedExpenses, 周期事项: _count.recurringItems, 文件: _count.files,
+        资源: _count.resources, 租用服务: _count.leases, 合同: _count.contracts };
     }
     case "websites": {
       const { _count } = await db.website.findUniqueOrThrow({ where, select: { _count: true } });

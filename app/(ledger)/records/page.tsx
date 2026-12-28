@@ -18,6 +18,7 @@ import { editRecord, saveRecord } from "./actions";
 import { AccountFields } from "./account-fields";
 import { CardFields } from "./card-fields";
 import { CardHandling } from "./card-handling";
+import { registeredIn } from "@/lib/jurisdictions";
 import { finalRepayment } from "@/lib/card-lifecycle";
 import { todayLocal } from "@/lib/calendar";
 
@@ -46,7 +47,7 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
   const selected = remove || edit;
   const showArchived = param("archived") === "1";
   const [entities, websites, accounts, cards, bindings, banks] = await Promise.all([
-    db.entity.findMany({include:{profile:{select:{jurisdiction:true}},_count:{select:{cards:{where:{archived:false}},accounts:{where:{archived:false}}}}},orderBy:[{type:"asc"},{name:"asc"}]}),
+    db.entity.findMany({include:{profile:{select:{jurisdiction:true,state:true}},_count:{select:{cards:{where:{archived:false}},accounts:{where:{archived:false}}}}},orderBy:[{type:"asc"},{name:"asc"}]}),
     db.website.findMany({orderBy:{name:"asc"}}),
     db.account.findMany({include:{website:true,entity:true},orderBy:{identifier:"asc"}}),
     db.card.findMany({include:{entity:true,replacement:{include:{bank:true}},bank:true},orderBy:[{bank:{name:"asc"}},{name:"asc"}]}),
@@ -94,7 +95,7 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
   let list: ReactNode;
   if (tab === "entities") {
     const rows = entities.filter(visible).map(x=>[
-      <strong key="name">{x.name}</strong>, x.type, accountCurrencies(x).join("、"), x.type === "公司" ? x.profile?.jurisdiction || "—" : "—", `${x._count.cards} 个`, `${x._count.accounts} 个`,
+      <strong key="name">{x.name}</strong>, x.type, accountCurrencies(x).join("、"), x.type === "公司" ? registeredIn(x.profile) || "—" : "—", `${x._count.cards} 个`, `${x._count.accounts} 个`,
       <span key="actions" className="row-actions">{editLink("entities",x.id)}{x.type === "公司" && <Link href={"/companies?entityId="+x.id}>{x.profile ? "公司档案" : "建立档案"}</Link>}</span>]);
     list = <section className="panel flush"><DataTable headers={["名称","类型","币种","注册地","支付账户","网站账号","操作"]} rows={rows}
       empty={showArchived ? "没有已归档的主体。" : "先添加本人和各家公司，账户和收支都会归到它们名下。"}/></section>;
@@ -230,7 +231,7 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
               <small>{entities.length ? "勾选后，这家银行会显示在对应主体下。已有银行卡或账户的主体会自动保留。" : <>还没有主体，请先<Link href="/records?tab=entities&edit=new">添加主体</Link>。</>}</small></fieldset>
             <NotesField initial={bank?.notes} placeholder={"收款户名: 某某有限公司\nSWIFT: ABCDHKHH\n客服电话: 1234 5678"}/>
           </div>}
-          {tab === "entities" && <EntityFields initial={{name:entity?.name ?? "",type:entity?.type || (param("type") === "company" ? "公司" : ""),jurisdiction:entity?.profile?.jurisdiction ?? "",
+          {tab === "entities" && <EntityFields initial={{name:entity?.name ?? "",type:entity?.type || (param("type") === "company" ? "公司" : ""),jurisdiction:entity?.profile?.jurisdiction ?? "",state:entity?.profile?.state ?? "",
             currencies:{currency:entity?.currency || "CNY",extras:entity ? accountCurrencies(entity).slice(1) : []},notes:entity?.notes ?? ""}}/>}
           {tab === "websites" && <div className="grid">
             <label className="wide"><span className="required">网站名称</span><input name="name" required defaultValue={website?.name} placeholder="例如 阿里云"/></label>

@@ -5,6 +5,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 const groups: { title: string; links: [string, string][] }[] = [
   { title: "记账", links: [["/", "总览"], ["/expenses", "收支明细"], ["/transfers", "转账记录"], ["/reports", "收支报表"]] },
   { title: "资料", links: [["/records?tab=cards", "银行与账户"], ["/records?tab=accounts", "网站与账号"], ["/records?tab=entities", "个人与公司"]] },
+  { title: "商业", links: [["/customers", "用户管理"], ["/resources", "资源管理"], ["/leases", "租用服务"], ["/contracts", "合同管理"]] },
   { title: "管理", links: [["/recurring", "周期事项"], ["/files", "文件与发票"], ["/rates", "汇率"], ["/settings", "设置与通知"]] },
 ];
 

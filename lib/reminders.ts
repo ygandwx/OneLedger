@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client"
 import { db } from "@/lib/db"
 import { accountCurrency } from "@/lib/account-currencies"
+import { RELEASE_NOTICE, endUnrenewed } from "@/lib/business"
 import { todayLocal } from "@/lib/calendar"
 import { convertMinor } from "@/lib/money"
 import { activeChannels, deliver } from "@/lib/notify-channels"
@@ -81,7 +82,10 @@ async function generateDue(today: string) {
 async function processDaily(today: string) {
   // Read and persist events together so deleting a tool cannot orphan its first reminder.
   await db.$transaction(async tx => {
+    const released = await endUnrenewed(tx, today)
     const events = await dueEvents(today, 365, true, tx)
+    for (const lease of released) events.push({ kind: RELEASE_NOTICE, id: lease.id, date: today, daysBefore: 0, entity: lease.entity, href: "/leases?open=" + lease.id,
+      title: `${lease.title} · 到期未续费，已自动退租` })
     await saveReminders(tx, today, events)
   }, { timeout: 30000 })
   await generateDue(today)

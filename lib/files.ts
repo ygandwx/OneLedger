@@ -26,6 +26,8 @@ export async function fileMetadata(form: FormData, currentEntityId?: string) {
   const days = (field(form, "reminderDays") || "30,7,1").split(/[,，\s]+/).filter(Boolean);
   if (days.some(day => !/^\d{1,3}$/.test(day) || Number(day) > 365)) throw new FileInputError("提醒天数须为 0 至 365 的整数，用逗号分隔。");
   const reminderDays = [...new Set(days.map(Number))].sort((a, b) => b - a).join(",");
+  const contractId = field(form, "contractId");
+  if (contractId && !await db.contract.count({ where: { id: contractId, entityId } })) throw new FileInputError("合同与文件所属主体不匹配。");
   if (expenseId && recurringId) throw new FileInputError("一份文件可关联一笔收支或一个周期事项。");
   const entity = await db.entity.findUnique({ where: {id: entityId} });
   if (!entity || (entity.archived && entityId !== currentEntityId)) throw new FileInputError("请选择有效的所属主体。");
@@ -37,7 +39,7 @@ export async function fileMetadata(form: FormData, currentEntityId?: string) {
   let invoice;
   try { invoice = readInvoice(form, category); }
   catch (error) { throw error instanceof InvoiceInputError ? new FileInputError(error.message) : error; }
-  return {entityId, category, title, startsOn, expiresOn, reminderDays, expenseId, recurringId, ...invoice};
+  return {entityId, category, title, startsOn, expiresOn, reminderDays, expenseId, recurringId, ...(contractId && {contractId}), ...invoice};
 }
 function detectType(b: Buffer) {
   if (b.subarray(0,5).toString("ascii") === "%PDF-") return "application/pdf";

@@ -1,0 +1,147 @@
+import { after, before, test } from "node:test"
+import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type { PrismaClient } from "@prisma/client"
+import { leaseState, periodEnd } from "../lib/business-terms"
+import { isBareProfile, readState } from "../lib/jurisdictions"
+import { addressCount, networksOverlap, readNetwork } from "../lib/network"
+
+const root = mkdtempSync(join(tmpdir(), "oneledger-business-"))
+process.env.DATA_DIR = root
+process.env.DATABASE_URL = "file:" + join(root, "ledger.db")
+delete process.env.TELEGRAM_BOT_TOKEN
+delete process.env.TELEGRAM_CHAT_ID
+const TODAY = "2026-12-24"
+let db: PrismaClient
+let lib: typeof import("../lib/business") & typeof import("../lib/due-items") & typeof import("../lib/reminders") & typeof import("../lib/files")
+
+function form(values: Record<string, string>, resources: string[] = []) {
+  const data = new FormData()
+  for (const [key, value] of Object.entries(values)) data.set(key, value)
+  for (const id of resources) data.append("resourceIds", id)
+  return data
+}
+const terms = { customerId: "cu", startsOn: "2026-11-25", expiresOn: "", cycleMonths: "1", amount: "99.5", currency: "USD", graceDays: "3", reminderDays: "" }
+const lease = (values: Record<string, string>, resources: string[], id = "", today = TODAY) => db.$transaction(tx => lib.saveLease(tx, id, form({ ...terms, ...values }, resources), today))
+const free = async (id: string) => await db.resourceUse.count({ where: { resourceId: id, releasedOn: null } }) === 0
+const resource = (id: string, extra = {}) => db.resource.create({ data: { id, entityId: "co", type: "服务器", name: id, ...extra } })
+
+before(async () => {
+  writeFileSync(join(root, "ledger.db"), "")
+  execFileSync("npx", ["prisma", "migrate", "deploy"], { env: process.env, stdio: "pipe" })
+  ;({ db } = await import("../lib/db"))
+  lib = { ...await import("../lib/business"), ...await import("../lib/due-items"), ...await import("../lib/reminders"), ...await import("../lib/files") }
+  await db.entity.createMany({ data: [{ id: "co", type: "公司", name: "甲" }, { id: "co2", type: "公司", name: "乙" }] })
+  await db.customer.create({ data: { id: "cu", name: "客户" } })
+})
+after(async () => { await db.$disconnect(); rmSync(root, { recursive: true, force: true }) })
+
+test("注册州只用于美国，且不算作历史资料", () => {
+  assert.equal(readState("美国", "新墨西哥州"), "新墨西哥州")
+  assert.equal(readState("英国", "新墨西哥州"), "")
+  assert.throws(() => readState("美国", "不存在"), /列表/)
+  const blank = { entityId: "x", fullName: "A", jurisdiction: "美国", state: "科罗拉多州", registrationNumber: "", incorporationDate: null, registeredAddress: "", officeAddress: "", fiscalYearEnd: null, directors: "", shareholders: "", secretaryCompany: "", notes: "" }
+  assert.ok(isBareProfile(blank, "A"))
+})
+
+test("IP 地址段的格式、重叠和数量", () => {
+  assert.equal(readNetwork(" 203.0.113.0/24 "), "203.0.113.0/24")
+  assert.equal(readNetwork("2001:DB8::/32"), "2001:db8::/32")
+  for (const bad of ["", "203.0.113.5/24", "300.1.1.1", "203.0.113.0/33", "abc", "1.2.3.4/8/9"]) assert.throws(() => readNetwork(bad), /IP/)
+  assert.ok(networksOverlap("203.0.113.0/24", "203.0.113.200"))
+  assert.ok(!networksOverlap("203.0.113.0/25", "203.0.113.128/25"))
+  assert.ok(networksOverlap("2001:db8::/32", "2001:db8:1::/48"))
+  assert.ok(!networksOverlap("::/0", "1.2.3.4"))
+  assert.equal(addressCount("203.0.113.0/29"), 8)
+})
+
+test("租期按开始日推算，月末不漂移", () => {
+  assert.equal(periodEnd("2026-12-27", 1), "2027-01-26")
+  assert.equal(periodEnd("2027-01-31", 1), "2027-02-27")
+  assert.equal(periodEnd("2027-01-31", 1, "2027-02-27"), "2027-03-30")
+  assert.equal(periodEnd("2026-01-01", 12), "2026-12-31")
+  assert.equal(leaseState({ status: "租用中", expiresOn: "2026-12-23" }, TODAY), "待续费")
+  assert.equal(leaseState({ status: "租用中", expiresOn: "2026-12-31" }, TODAY), "即将到期")
+})
+
+test("同一资源不能同时租给两人，续费后保留每期历史，重复提交不会续两次", async () => {
+  await resource("s1"); await resource("s2"); await resource("other", { entityId: "co2" })
+  const first = await lease({}, ["s1", "s2"])
+  assert.equal(first.expiresOn, "2026-12-24")
+  await assert.rejects(lease({}, ["s1"]), /已在租用中/)
+  await resource("s3")
+  await assert.rejects(lease({}, ["s3", "other"]), /同一个主体/)
+  assert.ok(await free("s3"))
+  const renew = () => db.$transaction(tx => lib.renewLease(tx, first.id, form({ prior: "2026-12-24", expiresOn: "2027-01-24", amount: "88" }), TODAY))
+  await renew()
+  await assert.rejects(renew(), /晚于当前到期日|刚刚更新/)
+  const logs = await db.leaseLog.findMany({ where: { leaseId: first.id }, orderBy: { createdAt: "asc" } })
+  assert.deepEqual(logs.map(l => [l.action, l.startsOn, l.expiresOn, l.amount]), [["开通", "2026-11-25", "2026-12-24", 9950n], ["续费", "2026-12-25", "2027-01-24", 8800n]])
+  await assert.rejects(db.$transaction(tx => lib.deleteLease(tx, first.id)), /保留历史/)
+  // Swapping a resource frees the old one and keeps its dates.
+  await lease({ prior: "2027-01-24", expiresOn: "2027-01-24" }, ["s1", "s3"], first.id)
+  assert.ok(await free("s2")); assert.ok(!await free("s3"))
+  await assert.rejects(db.$transaction(tx => lib.archiveBusiness(tx, "resource", "s1", true)), /正在租用中/)
+  await assert.rejects(db.$transaction(tx => lib.archiveBusiness(tx, "customer", "cu", true)), /退租/)
+  await db.$transaction(tx => lib.endLease(tx, first.id, TODAY, "不再需要", TODAY))
+  assert.ok(await free("s1") && await free("s3"))
+  await assert.rejects(db.$transaction(tx => lib.deleteBusiness(tx, "resource", "s1")), /租用记录/)
+  // Taking it up again brings back what it held at the end, not what was swapped out.
+  await db.$transaction(tx => lib.resumeLease(tx, first.id, form({ expiresOn: "2027-02-24" }), TODAY))
+  assert.ok(!await free("s1") && !await free("s3") && await free("s2"))
+  await db.$transaction(tx => lib.endLease(tx, first.id, TODAY, "", TODAY))
+  await lease({}, ["s1"])
+  await assert.rejects(db.$transaction(tx => lib.resumeLease(tx, first.id, form({ expiresOn: "2027-02-24" }), TODAY)), /已在租用中/)
+  assert.equal((await db.lease.findUniqueOrThrow({ where: { id: first.id } })).status, "已退租")
+})
+
+test("数据库本身不允许一个资源有两段未释放的租用", async () => {
+  await resource("db1")
+  const l = await lease({}, ["db1"])
+  await assert.rejects(db.resourceUse.create({ data: { leaseId: l.id, resourceId: "db1", startsOn: TODAY } }), /Unique/)
+})
+
+test("重叠的 IP 地址段不能同时出租", async () => {
+  await resource("net", { type: "IP 地址", address: "198.51.100.0/24" }); await resource("part", { type: "IP 地址", address: "198.51.100.8/29" })
+  await assert.rejects(lease({}, ["net", "part"]), /重叠/)
+  await lease({}, ["part"])
+  await assert.rejects(lease({}, ["net"]), /重叠/)
+})
+
+test("到期未续费先每天提醒，过了保留天数自动退租并释放资源；留空则不自动退租", async () => {
+  await resource("late"); await resource("kept")
+  const late = await lease({ startsOn: "2026-11-21", expiresOn: "2026-12-20", graceDays: "4" }, ["late"])
+  const kept = await lease({ startsOn: "2026-10-01", expiresOn: "2026-10-31", graceDays: "" }, ["kept"])
+  await lib.runDaily(TODAY)
+  assert.ok(!await free("late"))
+  assert.deepEqual((await lib.dueEvents(TODAY, 30)).filter(e => e.id === late.id).map(e => [e.kind, e.daysBefore, e.handle]), [["租用到期", -4, true]])
+  await lib.runDaily("2026-12-25"); await lib.runDaily("2026-12-25")
+  assert.ok(await free("late")); assert.ok(!await free("kept"))
+  const ended = await db.lease.findUniqueOrThrow({ where: { id: late.id }, include: { logs: { where: { action: "自动退租" } } } })
+  assert.deepEqual([ended.status, ended.endedOn, ended.logs.length], ["已退租", "2026-12-25", 1])
+  assert.equal(await db.notification.count({ where: { itemType: "自动退租", itemId: late.id } }), 1)
+  assert.equal(await db.notification.count({ where: { itemType: "租用到期", itemId: late.id, read: false } }), 0)
+  assert.equal((await db.lease.findUniqueOrThrow({ where: { id: kept.id } })).status, "租用中")
+  await assert.rejects(lease({ startsOn: "2026-01-01", expiresOn: "2026-01-31" }, ["late"]), /自动退租/)
+})
+
+test("合同关联多个资源和已签文件，更换主体时文件一起更换", async () => {
+  await resource("c1"); await resource("c2"); await resource("c3", { entityId: "co2" })
+  const base = { title: "租用合同", entityId: "co", customerId: "cu", ourName: "甲", otherName: "客户公司", currency: "USD", amount: "", startsOn: "2026-01-01", expiresOn: "2026-12-30" }
+  const contract = await db.$transaction(tx => lib.saveContract(tx, "", form(base, ["c1", "c2"])))
+  assert.equal(await db.resource.count({ where: { contracts: { some: { id: contract.id } } } }), 2)
+  await assert.rejects(db.$transaction(tx => lib.saveContract(tx, contract.id, form(base, ["c3"]))), /我方主体/)
+  const upload = form({ contractId: contract.id, entityId: "co", category: "合同" })
+  upload.set("file", new File(["%PDF-1.4 signed"], "signed.pdf"))
+  const file = await lib.storeUpload(upload)
+  assert.deepEqual([file.contractId, file.title, file.mimeType], [contract.id, "signed", "application/pdf"])
+  await assert.rejects(db.$transaction(tx => lib.deleteBusiness(tx, "contract", contract.id)), /文件/)
+  await db.$transaction(tx => lib.saveContract(tx, contract.id, form({ ...base, entityId: "co2" }, ["c3"])))
+  assert.equal((await db.storedFile.findUniqueOrThrow({ where: { id: file.id } })).entityId, "co2")
+  assert.deepEqual((await lib.dueEvents(TODAY, 30)).filter(e => e.id === contract.id).map(e => [e.kind, e.daysBefore]), [["合同到期", 6]])
+  await db.$transaction(tx => lib.endContract(tx, contract.id, TODAY, "", TODAY))
+  assert.equal((await lib.dueEvents(TODAY, 30)).filter(e => e.id === contract.id).length, 0)
+})
