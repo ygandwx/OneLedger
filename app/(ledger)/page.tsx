@@ -16,7 +16,7 @@ import { dueLabel } from "@/lib/recurrence-dates"
 import { DataTable } from "@/components/data-table"
 import { PageHead } from "@/components/page"
 import { reviewCharge } from "./dashboard-actions"
-import { finishOccurrence } from "./recurring/actions"
+import { FinishButton } from "./recurring/finish-button"
 
 export default async function Dashboard({ searchParams }: { searchParams: Promise<OverviewQuery & { notice?: string }> }) {
   await requireUser()
@@ -89,6 +89,6 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     <section className="panel flush"><h2>逾期与未来 30 天到期{overdue > 0 && <> <span className="badge bad">{overdue} 项逾期</span></>}</h2><DataTable headers={["到期日","事项","所属主体","类型","操作"]} empty="没有逾期事项，未来 30 天也没有到期事项" rows={due.map(e => [
       <span key="date">{e.date}{e.daysBefore < 0 ? <><br/><span className="badge bad">{dueLabel(e.daysBefore)}</span></> : <small>{dueLabel(e.daysBefore)}</small>}</span>,
       <a key="open" href={e.href}>{e.title}</a>, e.entity, e.kind === "卡片到期" ? "支付账户到期" : e.label ?? e.kind,
-      e.awaitingFinish ? <form key="finish" action={finishOccurrence}><input type="hidden" name="id" value={e.id}/><input type="hidden" name="priorDue" value={e.date}/><input type="hidden" name="from" value="home"/><button className="link" aria-label={`完成本期：${e.title}`}>完成本期</button></form> : e.handle ? <a key="handle" href={e.href} aria-label={`处理：${e.title}`}>处理</a> : null])}/></section>
+      e.awaitingFinish ? <FinishButton key="finish" id={e.id} title={e.title} due={e.date} next={e.awaitingFinish.next} costs={e.awaitingFinish.costs} from="home"/> : e.handle ? <a key="handle" href={e.href} aria-label={`处理：${e.title}`}>处理</a> : null])}/></section>
   </>
 }

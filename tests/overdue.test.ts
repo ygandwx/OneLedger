@@ -41,7 +41,7 @@ test("逾期未完成的事项一直显示，后续期次照常列出", async ()
     ["tax", "2026-11-20", -34, true], ["tax", "2027-01-20", 27, false],
   ])
   assert.ok((await dueEvents("2028-06-01", 30)).some(e => e.id === "audit" && e.date === "2026-12-20"))
-  assert.deepEqual((await dueEvents("2026-12-20", 0)).filter(e => e.id === "audit").map(e => [e.daysBefore, e.awaitingFinish]), [[0, true]])
+  assert.deepEqual((await dueEvents("2026-12-20", 0)).filter(e => e.id === "audit").map(e => [e.daysBefore, Boolean(e.awaitingFinish)]), [[0, true]])
 })
 
 test("逾期后每天提醒一次，只保留最新一条未读；完成后不再提醒", async () => {

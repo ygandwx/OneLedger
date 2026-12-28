@@ -5,11 +5,12 @@ import { CONTRACT_NOTICE, LEASE_NOTICE, leaseTitle } from "@/lib/business"
 import { BILL_NOTICE } from "@/lib/bills"
 import { CERTIFICATE_NOTICE, DOMAIN_NOTICE } from "@/lib/domains"
 import { accountName } from "@/lib/payment"
+import { costs } from "@/lib/recurring-lifecycle"
 import { closedCardStatuses } from "@/lib/records"
 import { endedBefore } from "@/lib/terms"
 import { daysBetween, followingDue, isCompanyItem, itemPage, repaymentDates } from "@/lib/recurrence-dates"
 
-export type DueEvent = { kind: string; id: string; date: string; title: string; entity: string; entityId?: string; daysBefore: number; href: string; awaitingFinish?: boolean; handle?: boolean; label?: string }
+export type DueEvent = { kind: string; id: string; date: string; title: string; entity: string; entityId?: string; daysBefore: number; href: string; awaitingFinish?: { next: string | null; costs: boolean }; handle?: boolean; label?: string }
 export async function dueEvents(today: string, horizon: number, forReminder = false, reader: Prisma.TransactionClient = db): Promise<DueEvent[]> {
   const end = addDays(today, horizon)
   const [items, cards, files, leases, contracts, domains, certificates, bills] = await Promise.all([
@@ -41,7 +42,7 @@ export async function dueEvents(today: string, horizon: number, forReminder = fa
     // A reminder-only item stays listed, and is announced daily, until its occurrence is finished.
     if (!item.autoGenerate && date <= today && !endedBefore(item, date)) {
       result.push({ kind: "周期事项", id: item.id, date, title: item.title, entity: item.entity.name, entityId: item.entityId, href,
-        daysBefore: daysBetween(today, date), awaitingFinish: true, ...label })
+        daysBefore: daysBetween(today, date), awaitingFinish: { next: followingDue(date, item.frequency, item.intervalMonths, item.anchorDay), costs: costs(item) }, ...label })
       date = followingDue(date, item.frequency, item.intervalMonths, item.anchorDay)
     }
     // Catch-up for auto-generated items runs separately; project dates inside the displayed horizon.

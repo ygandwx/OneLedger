@@ -7,8 +7,9 @@ import { isCurrency, toMinor } from "@/lib/money"
 import { todayLocal, validDate } from "@/lib/calendar"
 import { InvalidRecord } from "@/lib/invalid-record"
 import { settleNotices } from "@/lib/notices"
+import { listFilters } from "@/lib/item-sorts"
 import { inLedger } from "@/lib/terms"
-import { cancelItem, finishItem, pauseItem, resumeItem, unrecorded } from "@/lib/recurring-lifecycle"
+import { cancelItem, finishItem, pauseItem, profileDiffers, resumeItem, unrecorded } from "@/lib/recurring-lifecycle"
 import { FREQUENCIES, ITEM_TYPES, itemPage } from "@/lib/recurrence-dates"
 
 const field = (form: FormData, name: string) => String(form.get(name) || "").trim()
@@ -80,9 +81,10 @@ export async function finishOccurrence(form: FormData) {
   const id = field(form,"id"), item = await db.recurringItem.findUnique({ where: { id }, select: { type: true } })
   const due = field(form,"priorDue"), done = await db.$transaction(tx => finishItem(tx, id, due, todayLocal()))
   const after = done ? await db.recurringItem.findUnique({ where: { id }, include: { logs: true, payments: { where: inLedger, select: { due: true } }, expenses: { where: inLedger.expense, select: { occurrenceDate: true } } } }) : null
-  const notice = !after ? "" : `已完成「${after.title}」${due} 这一期` + (unrecorded(after).includes(due) ? "。这一期还没有登记支出，请在「待处理」里录入账单" : "")
+  const differs = after ? await profileDiffers(db, after) : ""
+  const notice = !after ? "" : `已完成「${after.title}」${due} 这一期` + (unrecorded(after).includes(due) ? "。这一期还没有登记支出，请在「待处理」里录入账单" : "") + (differs && "。" + differs) + "。点错了可以在「每期明细」里撤销"
   revalidatePath("/", "layout")
-  redirect(field(form,"from") === "home" ? "/" : itemPage(item?.type ?? "") + (notice && "?" + new URLSearchParams({ notice })))
+  redirect(field(form,"from") === "home" ? "/" : itemPage(item?.type ?? "") + "?" + new URLSearchParams([...new URLSearchParams(listFilters(field(form,"keep"))), ...(notice ? [["notice", notice]] : [])]))
 }
 /** Pauses, resumes or cancels an item, and keeps what was done in its history. */
 export async function handleItem(_previous: string, form: FormData): Promise<string> {

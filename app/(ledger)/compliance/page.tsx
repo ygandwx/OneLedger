@@ -9,13 +9,14 @@ import { todayLocal } from "@/lib/calendar";
 import { filingNote, filings } from "@/lib/compliance";
 import { db } from "@/lib/db";
 import { registeredIn } from "@/lib/jurisdictions";
+import { ITEM_SORTS, readSort, sortItems } from "@/lib/item-sorts";
 import { COMPANY_TYPES } from "@/lib/recurrence-dates";
 import { ENDED_STATUSES } from "@/lib/recurring-lifecycle";
 import { scheduleView } from "@/lib/term-view";
 import { ItemDrawers, toItemPage, type ItemQuery } from "../recurring/item-drawers";
 import { isEnded, isWaiting, ItemTable, listed } from "../recurring/item-table";
 
-type Query = ItemQuery & { review?: string; owner?: string; type?: string };
+type Query = ItemQuery & { review?: string; owner?: string; type?: string; sort?: string };
 
 export default async function Compliance({ searchParams }: { searchParams: Promise<Query> }) {
   await requireUser();
@@ -31,19 +32,21 @@ export default async function Compliance({ searchParams }: { searchParams: Promi
   });
   const checked = reviewed.find(r => r.company.id === query.review);
   const opened = text(query.open) && !query.edit && !query.new && !query.manage ? await scheduleView(db, "item", text(query.open), today) : null;
-  const ended = query.ended === "1" || Boolean(opened && [...ENDED_STATUSES, "已结束"].includes(opened.status)), owner = text(query.owner), type = text(query.type);
+  const ended = query.ended === "1" || Boolean(opened && [...ENDED_STATUSES, "已结束"].includes(opened.status)), owner = text(query.owner), type = text(query.type), sort = readSort(query.sort);
   const owners = [...new Map(items.map(i => [i.entityId, i.entity.name]))].sort((a, b) => a[1].localeCompare(b[1], "zh"));
-  const todo = query.todo === "1" && !ended, waiting = items.filter(i => isWaiting(i, today));
-  const shown = (todo ? waiting : items.filter(i => isEnded(i) === ended)).filter(i => (!owner || i.entityId === owner) && (!type || i.type === type));
-  const kept = new URLSearchParams([["owner", owner], ["type", type], ["ended", ended ? "1" : ""], ["todo", todo ? "1" : ""]].filter(([, v]) => v)).toString();
+  const todo = query.todo === "1" && !ended, matching = items.filter(i => (!owner || i.entityId === owner) && (!type || i.type === type)), waiting = matching.filter(i => isWaiting(i, today));
+  const shown = sortItems(todo ? waiting : matching.filter(i => isEnded(i) === ended), sort, i => ({ due: i.nextDue, owner: i.entity.name, title: i.title, type: i.type }));
+  const at = (tab = "") => { const next = new URLSearchParams([["owner", owner], ["type", type], ["sort", sort === "due" ? "" : sort], ["ended", tab === "ended" ? "1" : ""], ["todo", tab === "todo" ? "1" : ""]].filter(([, v]) => v)).toString(); return "/compliance" + (next && "?" + next); };
+  const here = at(ended ? "ended" : todo ? "todo" : ""), keep = here.replace("/compliance", "").replace("?", "&");
   return <><PageHead title="合规日历" description={<>各公司的年审、报税、代理和地址续费都在这里登记和提醒。商业上的定期收支在<Link href="/recurring">周期事项</Link>。</>}><Link className="btn" href="/compliance?new=1" scroll={false}>添加合规事项</Link></PageHead>
     {query.notice && !opened && <p className="notice" role="status">{query.notice}</p>}
-    <ItemDrawers q={query} page="/compliance" opened={opened} closeHref={"/compliance" + (kept && "?" + kept)} today={today}/>
-    <Tabs label="合规日历" links={[{ href: "/compliance", text: `进行中 ${items.filter(i => !isEnded(i)).length}`, active: !ended && !todo }, { href: "/compliance?todo=1", text: `待处理 ${waiting.length}`, active: todo }, { href: "/compliance?ended=1", text: `已结束 ${items.filter(isEnded).length}`, active: ended }]}/>
+    <ItemDrawers q={query} page="/compliance" opened={opened} closeHref={here} today={today}/>
+    <Tabs label="合规日历" links={[{ href: at(), text: `进行中 ${matching.filter(i => !isEnded(i)).length}`, active: !ended && !todo }, { href: at("todo"), text: `待处理 ${waiting.length}`, active: todo }, { href: at("ended"), text: `已结束 ${matching.filter(isEnded).length}`, active: ended }]}/>
     <div className="toolbar"><FilterForm className="actions">{ended && <input type="hidden" name="ended" value="1"/>}{todo && <input type="hidden" name="todo" value="1"/>}
       <select name="owner" aria-label="公司" defaultValue={owner} style={{ width: 190 }}><option value="">全部公司</option>{owners.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
-      <select name="type" aria-label="类型" defaultValue={type} style={{ width: 130 }}><option value="">全部类型</option>{COMPANY_TYPES.map(t => <option key={t}>{t}</option>)}</select></FilterForm></div>
-    <section className="panel flush"><ItemTable items={shown} page="/compliance" keep={kept && "&" + kept} ended={ended} today={today} soon={30} empty={owner || type ? "没有符合条件的事项" : todo ? "没有逾期或漏登记支出的事项" : "还没有加入提醒的事项，请在下面逐家核对。"}/></section>
+      <select name="type" aria-label="类型" defaultValue={type} style={{ width: 130 }}><option value="">全部类型</option>{COMPANY_TYPES.map(t => <option key={t}>{t}</option>)}</select>
+      <select name="sort" aria-label="排序" defaultValue={sort} style={{ width: 160 }}>{Object.entries(ITEM_SORTS).map(([key, name]) => <option key={key} value={key}>{name}</option>)}</select></FilterForm></div>
+    <section className="panel flush"><ItemTable items={shown} page="/compliance" keep={keep} ended={ended} today={today} soon={30} empty={owner || type ? "没有符合条件的事项" : todo ? "没有逾期或漏登记支出的事项" : "还没有加入提醒的事项，请在下面逐家核对。"}/></section>
     {!ended && !todo && <section className="panel flush"><h2>各公司待核对</h2><DataTable headers={["公司", "注册地", "已加入", "待核对", "操作"]} empty="还没有公司。" rows={reviewed.map(({ company, list, kept, left }) => [
       company.name, registeredIn(company.profile) || "—", `${list.filter(f => kept.has(f.key)).length} 项`, left.length ? <span key="left" className="badge warn">{left.length} 项</span> : list.length ? "已核对" : "—",
       list.length ? <Link key="open" href={"/compliance?review=" + company.id} scroll={false}>{left.length ? "核对" : "查看"}</Link> : <Link key="profile" href={"/companies?" + new URLSearchParams({ entityId: company.id, edit: "1" })}>填写注册地</Link>])}/>

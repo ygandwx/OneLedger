@@ -20,6 +20,32 @@ export function unrecorded(item: Finished) {
   return [...new Set(item.logs.flatMap(l => l.action === "完成" && l.reason !== NO_COST && l.occurrence && !paid.has(l.occurrence) ? [l.occurrence] : []))].sort()
 }
 
+/** What to say when the company's profile keeps another day for its agent than the item that was just finished, and so was left alone. */
+export async function profileDiffers(tx: Tx, item: Pick<RecurringItem, "complianceKey" | "entityId" | "nextDue">) {
+  if (item.complianceKey !== "agent") return ""
+  const profile = await tx.companyProfile.findUnique({ where: { entityId: item.entityId }, select: { agentExpiresOn: true } })
+  return profile?.agentExpiresOn && profile.agentExpiresOn !== item.nextDue ? `公司档案里的到期日是 ${profile.agentExpiresOn}，与这一期不同，没有改动，请核对` : ""
+}
+
+/** The occurrence that was finished last, as long as the item still stands where that left it. */
+export function lastFinished(item: Pick<RecurringItem, "nextDue" | "status" | "frequency" | "intervalMonths" | "anchorDay"> & { logs: Pick<RecurringLog, "action" | "occurrence">[] }) {
+  const due = item.logs.flatMap(l => l.action === "完成" && l.occurrence ? [l.occurrence] : []).sort().at(-1)
+  if (!due) return null
+  const next = followingDue(due, item.frequency, item.intervalMonths, item.anchorDay)
+  return (next ? item.status !== "已取消" && item.nextDue === next : item.status === "已完成" && item.nextDue === due) ? due : null
+}
+
+/** Takes back an occurrence that was finished by mistake. One that was paid is not a mistake. */
+export async function undoFinish(tx: Tx, id: string, due: string, today: string) {
+  const item = await tx.recurringItem.findUnique({ where: { id }, include: { logs: true, payments: true, expenses: { where: { deleted: false } } } })
+  if (!item || lastFinished(item) !== due) throw new InvalidRecord("只能撤销最近完成的一期，请刷新核对")
+  if (item.payments.some(p => p.due === due) || item.expenses.some(e => e.occurrenceDate === due)) throw new InvalidRecord("这一期已关联支出，请先取消关联再撤销")
+  await tx.recurringItem.update({ where: { id }, data: { nextDue: due, ...(item.status === "已完成" && { status: "有效" }) } })
+  await tx.recurringLog.deleteMany({ where: { recurringId: id, action: "完成", occurrence: due } })
+  await tx.recurringLog.create({ data: { recurringId: id, action: "恢复", date: today, occurrence: due, reason: "撤销完成" } })
+  if (item.complianceKey === "agent") await tx.companyProfile.updateMany({ where: { entityId: item.entityId, agentExpiresOn: item.nextDue }, data: { agentExpiresOn: due } })
+}
+
 /** Notes that a finished occurrence cost nothing. */
 export async function markNoCost(tx: Tx, id: string, due: string) {
   if (!(await tx.recurringLog.updateMany({ where: { recurringId: id, action: "完成", occurrence: due }, data: { reason: NO_COST } })).count) throw new InvalidRecord("这一期还没有完成，请刷新核对")

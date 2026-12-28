@@ -9,7 +9,7 @@ import { issueBills, resumePlan, savePlan, stopPlan } from "@/lib/bill-plans";
 import { todayLocal } from "@/lib/calendar";
 import { draftContract, saveContractBody, saveTemplate, signContract } from "@/lib/contracts-draft";
 import { db } from "@/lib/db";
-import { markNoCost } from "@/lib/recurring-lifecycle";
+import { markNoCost, undoFinish } from "@/lib/recurring-lifecycle";
 import { reviewFilings } from "@/lib/compliance";
 import { checkDomain, closeDomain, saveDomain } from "@/lib/domains";
 import { saveLoan, settleAdvances, sortTransfer } from "@/lib/intercompany";
@@ -52,6 +52,7 @@ export async function submitBusiness(_previous: string, form: FormData): Promise
         const target = readTarget(value("target"));
         if (op === "link" && target) { const { fees } = await linkPayment(tx, target, value("expenseId"), value("amount"), today); notice = "已关联" + (fees ? `，同时结清 ${fees} 项随首期支付的费用` : ""); }
         else if (op === "nocost") { await markNoCost(tx, id, value("due")); notice = value("due") + " 这一期已标为没有支出"; }
+        else if (op === "undo") { await undoFinish(tx, id, value("due"), today); notice = value("due") + " 这一期已恢复为未完成"; }
         else if (op === "unlink") { await unlinkPayment(tx, id, today); notice = "已取消关联，收支记录保留"; }
         else throw new InvalidRecord("无效操作");
         open = "";

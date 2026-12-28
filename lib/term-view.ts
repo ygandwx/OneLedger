@@ -1,4 +1,4 @@
-import { costs, NO_COST } from "./recurring-lifecycle";
+import { costs, lastFinished, NO_COST } from "./recurring-lifecycle";
 import { itemPage } from "./recurrence-dates";
 import type { Prisma } from "@prisma/client";
 import { billTotals } from "./bill-terms";
@@ -15,7 +15,7 @@ export type LinkedEntry = Prisma.ExpenseGetPayload<typeof entryOf>;
 export type Link = { id: string; amount: bigint; before: bigint; entry: LinkedEntry };
 export type TermRow = Period & { target: string; expected: bigint | null; links: Link[]; bill: { id: string; number: string; status: string } | null; state: string; paid: bigint; about: bigint | null };
 export type FeeRow = { id: string; target: string; title: string; kind: string; direction: string; amount: bigint; currency: string; due: string | null; withFirst: boolean; notes: string; links: Link[]; state: string };
-export type ScheduleView = { kind: "item" | "plan"; id: string; page: string; title: string; income: boolean; entity: string; currency: string; amount: bigint | null; cycle: string; status: string; last: string | null; notes: string;
+export type ScheduleView = { kind: "item" | "plan"; id: string; page: string; undo: string | null; title: string; income: boolean; entity: string; currency: string; amount: bigint | null; cycle: string; status: string; last: string | null; notes: string;
   contract: { id: string; title: string; startsOn: string | null; expiresOn: string | null; otherName: string } | null; rows: TermRow[]; fees: FeeRow[]; totals: { currency: string; amount: bigint }[]; done: number; loose: LinkedEntry[] };
 
 const booked = (links: Link[]) => links.filter(l => l.entry.status === "已入账");
@@ -78,7 +78,7 @@ export async function scheduleView(reader: Tx, kind: "item" | "plan", id: string
     rows.push({ ...period, target: `${kind}.${id}.${period.due}`, expected, links, bill: bill && { id: bill.id, number: bill.number, status: bill.status }, state, paid, about });
   }
   const contract = source.contract, all = rows.flatMap(r => r.links);
-  return { kind, id, page: item ? itemPage(item.type) : "/recurring", title: item?.title ?? draft!.otherName, income, entity: source.entity.name, currency, amount: usual, cycle: item ? item.frequency === "每 N 月" ? `每 ${item.intervalMonths} 月` : item.frequency : cycleName(plan!.cycleMonths), status: item?.status === "有效" && endedBefore(item, item.nextDue) ? "已结束" : source.status, last, notes: item?.notes ?? "",
+  return { kind, id, page: item ? itemPage(item.type) : "/recurring", undo: item && lastFinished(item), title: item?.title ?? draft!.otherName, income, entity: source.entity.name, currency, amount: usual, cycle: item ? item.frequency === "每 N 月" ? `每 ${item.intervalMonths} 月` : item.frequency : cycleName(plan!.cycleMonths), status: item?.status === "有效" && endedBefore(item, item.nextDue) ? "已结束" : source.status, last, notes: item?.notes ?? "",
     contract: contract && { id: contract.id, title: contract.title, startsOn: contract.startsOn, expiresOn: contractEnd(contract), otherName: contract.otherName }, rows, fees: contract ? await feeRows(reader, contract.id, schedule.firstDue, today) : [],
     totals: totalsOf(all), done: rows.filter(r => booked(r.links).some(l => l.amount) || r.state.startsWith("已完成")).length, loose: entries?.filter(e => !e.occurrenceDate && !e.terms.length) ?? [] };
 }
