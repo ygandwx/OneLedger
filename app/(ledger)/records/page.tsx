@@ -1,7 +1,7 @@
 import { NotesField } from "@/components/notes-field";
 import { Notes } from "@/components/notes";
 import Link from "next/link";
-import { Fragment, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { ActionForm } from "@/components/action-form";
 import { DataTable, GroupedTable, type RowGroup } from "@/components/data-table";
 import { Drawer } from "@/components/drawer";
@@ -15,7 +15,7 @@ import { RegionField } from "@/components/region-field";
 import { accountCurrencies, showNumber } from "@/lib/account-currencies";
 import { EntityFields } from "./entity-fields";
 import { formatMoney, fromMinor } from "@/lib/money";
-import { bankGroups, cardExpired, cardGroups, closedCardStatuses, existingTermsCurrency, hasCreditTerms, recordType, recordTypes, underBank, type RecordType } from "@/lib/records";
+import { cardExpired, closedCardStatuses, existingTermsCurrency, hasCreditTerms, recordType, recordTypes, underBank, type RecordType } from "@/lib/records";
 import { accountName } from "@/lib/payment";
 import { describeReferences, recordReferences } from "@/lib/record-references";
 import { balancesOf, drawsOnAccount, owes } from "@/lib/balances";
@@ -49,7 +49,7 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
   const tab = recordType(param("tab"));
   const today = todayLocal();
   const handle = tab === "cards" ? param("handle") : "";
-  const edit = param("edit") || handle, remove = param("remove"), owner = param("owner");
+  const edit = param("edit") || handle, remove = param("remove"), owner = param("owner"), forOwner = param("for") || owner;
   const selected = remove || edit;
   const showArchived = param("archived") === "1", category = tab === "websites" ? param("category") : "";
   const [entities, websites, accounts, cards, bindings, banks] = await Promise.all([
@@ -73,7 +73,7 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
   const into = banks.find(x=>x.id===param("into") && !x.archived) ?? (focus?.archived ? undefined : focus);
   const activeSubjects = entities.filter(x=>!x.archived);
   const soleSubject = activeSubjects.length === 1 ? activeSubjects[0].id : undefined;
-  const newOwner = activeSubjects.find(x=>x.id === (owner || (into?.entities.length === 1 ? into.entities[0].id : soleSubject)));
+  const newOwner = activeSubjects.find(x=>x.id === (forOwner || (into?.entities.length === 1 ? into.entities[0].id : soleSubject)));
   const scope = param("kind") === "other" ? "other" : "bank", newType = scope === "other" ? "微信" : param("kind") === "account" ? "银行账户" : "信用卡";
   const newCard = scope === "other" ? "其他账户" : newType === "银行账户" ? "银行账户" : "银行卡";
   const typeLabel = tab === "cards" && !card ? newCard : card && underBank(card.type) ? card.type === "银行账户" ? "银行账户" : "银行卡" : recordTypes[tab];
@@ -120,7 +120,7 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
         <div className="account-head"><div><strong>{x.name}</strong>{x.type !== "银行账户" && <span className="muted">{x.type}</span>}{x.last4 && !x.accountNumber && <span className="muted">尾号 {x.last4}</span>}
           {(x.status !== "正常" || !expired) && <Badge>{x.status}</Badge>}{expired && <Badge>已过期</Badge>}</div>
           <span className="row-actions">{(x.expiresOn || (underBank(x.type) && x.type !== "银行账户")) && !x.archived && !closedCardStatuses.includes(x.status) && <Link href={href("cards",{handle:x.id})} scroll={false}>续期或更换</Link>}{x.type !== "借记卡" && <Link href={href("cards",{balance:x.id})} scroll={false}>余额</Link>}{editLink("cards",x.id)}</span></div>
-        <p className="muted">{[x.entity.name,accountCurrencies(x).join("、"),paid && `用于 ${paid} 个网站账号扣款`].filter(Boolean).join(" · ")}</p>
+        <p className="muted">{[focus && x.entity.name,accountCurrencies(x).join("、"),paid && `用于 ${paid} 个网站账号扣款`].filter(Boolean).join(" · ")}</p>
         {x.status === "已更换" && x.replacement && <p className="muted">新卡 {cardLabel(x.replacement)}</p>}
         {money[1] && <Facts items={[money]}/>}
         {shownFacts.length ? <Facts items={shownFacts}/> : empty && <p className="muted">{empty}</p>}</li>;
@@ -129,27 +129,34 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
     const accountItem = (x:Row) => item(x,[["户名",x.accountHolder],["账号",number(x)],["银行名称",x.bankName],["SWIFT/BIC",x.swift],["路由号码",x.routingNumber],["银行地址",x.bankAddress],["FPS ID",x.fpsId]],"还没有填写户名、SWIFT 和银行地址，点「编辑」补充。");
     const plasticItem = (x:Row) => item(x,[["卡号",number(x)],["到期日期",x.expiresOn],["信用额度",x.creditLimit !== null && formatMoney(x.creditLimit,existingTermsCurrency(x) || x.currency) + " " + (existingTermsCurrency(x) || x.currency)],["账单日",x.statementDay && `每月 ${x.statementDay} 日`],["还款日",x.paymentDay && `每月 ${x.paymentDay} 日`]]);
     const otherItem = (x:Row) => item(x,[["机构",x.issuer],["网络",x.network]]);
-    const listed = banks.filter(b=>focus ? b === focus : (visible(b) && (!owner || b.entities.some(e=>e.id===owner))) || shown.some(x=>x.bankId===b.id));
-    const others = focus ? [] : [{name:"未归入银行",rows:shown.filter(x=>underBank(x.type) && !x.bankId)},
-      ...cardGroups.filter(g=>!bankGroups.includes(g.name)).map(g=>({name:g.name,rows:shown.filter(x=>g.types.includes(x.type))}))].filter(g=>g.rows.length);
-    list = <>
-      {focus && <p><Link href={"/records?tab=cards"+(showArchived ? "&archived=1" : "")}>返回全部银行与账户</Link></p>}
-      <PagedItems unit="家银行" compact={Boolean(focus)} items={listed.map(b=>{
-        const own = shown.filter(x=>x.bankId===b.id), held = own.filter(x=>x.type === "银行账户"), plastic = own.filter(x=>x.type !== "银行账户");
-        const idle = b.entities.filter(e=>!own.some(x=>x.entityId===e.id));
-        return <section className="panel flush bank" key={b.id}>
-          <div className="panel-head"><div><h2>{focus ? b.name : <Link href={"/records?"+new URLSearchParams({tab:"cards",...(showArchived && {archived:"1"}),bank:b.id})}>{b.name}</Link>}{b.region && <> <small>{b.region}</small></>}{b.archived && <> <Badge>已归档</Badge></>}</h2>
-            {!b.region && !b.archived && <p className="muted">还没有选择所在地区，点「编辑银行」补选。</p>}
-            {(idle.length > 0 || !b.entities.length) && <p className="muted">{own.length ? "还没有账户的主体：" : "所属主体："}{idle.map(e=>e.name).join("、") || "未选择，请点「编辑」补选"}</p>}</div>
-            <span className="row-actions">{!b.archived && <><Link href={href("cards",{edit:"new",kind:"account",into:b.id})} scroll={false}>添加账户</Link><Link href={href("cards",{edit:"new",kind:"card",into:b.id})} scroll={false}>添加银行卡</Link></>}<Link href={href("banks",{edit:b.id})} scroll={false}>编辑银行</Link></span></div>
-          {b.notes && <Notes>{b.notes}</Notes>}
-          {!own.length && <p className="muted">{showArchived ? "没有已归档的银行卡或账户。" : "还没有银行卡或账户。"}</p>}
-          {held.length > 0 && <>{plastic.length > 0 && <h3>账户 <small>{held.length} 个</small></h3>}<ul className="account-items">{held.map(accountItem)}</ul></>}
-          {plastic.length > 0 && <>{held.length > 0 && <h3>银行卡 <small>{plastic.length} 张</small></h3>}<ul className="account-items">{plastic.map(plasticItem)}</ul></>}
-        </section>;
-      })}>
-      {others.length > 0 && <section className="panel flush bank"><h2>其他账户</h2>{others.map(g=><Fragment key={g.name}><h3>{g.name} <small>{g.rows.length} 个</small></h3><ul className="account-items">{g.rows.map(otherItem)}</ul></Fragment>)}</section>}</PagedItems>
-      {!listed.length && !others.length && <section className="panel flush"><div className="empty"><h2>{showArchived ? "没有已归档的银行或账户" : "还没有银行或账户"}</h2>{!showArchived && "先添加银行，再在它下面添加银行卡和不同币种的账户。微信、支付宝和虚拟货币钱包用「添加其他账户」。"}</div></section>}
+    const itemsOf = (rows:Row[]) => <ul className="account-items">{[...rows].sort((a,b)=>Number(a.type !== "银行账户")-Number(b.type !== "银行账户")).map(x=>!underBank(x.type) ? otherItem(x) : x.type === "银行账户" ? accountItem(x) : plasticItem(x))}</ul>;
+    const bankPage = (b:typeof banks[number]) => "/records?"+new URLSearchParams({tab:"cards",...(showArchived && {archived:"1"}),bank:b.id});
+    /** A bank with what one subject keeps there, or all of it when the bank is opened on its own. */
+    const bankPart = (b:typeof banks[number],rows:Row[],subject?:string) => <div className="bank-part" key={b.id}>
+      <div className="bank-head"><div><h3>{focus ? b.name : <Link href={bankPage(b)}>{b.name}</Link>}{b.region && <> <small>{b.region}</small></>}{b.archived && <> <Badge>已归档</Badge></>}{!rows.length && <> <small>{showArchived ? "没有已归档的卡或账户" : "还没有卡或账户"}</small></>}</h3>
+        {!b.region && !b.archived && <p className="muted">还没有选择所在地区，点「编辑银行」补选。</p>}
+        {focus && b.entities.some(e=>!rows.some(x=>x.entityId===e.id)) && rows.length > 0 && <p className="muted">还没有账户的主体：{b.entities.filter(e=>!rows.some(x=>x.entityId===e.id)).map(e=>e.name).join("、")}</p>}
+</div>
+        <span className="row-actions">{!b.archived && ([["account","添加账户"],["card","添加银行卡"]] as const).map(([kind,text])=><Link key={kind} href={href("cards",{edit:"new",kind,into:b.id,...(subject && {for:subject})})} scroll={false}>{text}</Link>)}<Link href={href("banks",{edit:b.id})} scroll={false}>编辑银行</Link></span></div>
+      {b.notes && <Notes>{b.notes}</Notes>}
+      {rows.length > 0 && itemsOf(rows)}</div>;
+    const subjects = entities.filter(e=>!owner || e.id===owner).map(e=>{
+      const own = shown.filter(x=>x.entityId===e.id), loose = own.filter(x=>underBank(x.type) && !banks.some(b=>b.id===x.bankId));
+      return {e,own,loose,others:own.filter(x=>!underBank(x.type)),banks:banks.filter(b=>own.some(x=>x.bankId===b.id && underBank(x.type)) || (visible(b) && b.entities.some(o=>o.id===e.id)))};
+    }).filter(g=>g.own.length || g.banks.length);
+    const unowned = owner ? [] : banks.filter(b=>visible(b) && !b.entities.length && !shown.some(x=>x.bankId===b.id));
+    const part = (title:string,rows:Row[]) => rows.length > 0 && <div className="bank-part"><div className="bank-head"><h3>{title}</h3></div>{itemsOf(rows)}</div>;
+    if (focus) list = <>
+      <p><Link href={"/records?tab=cards"+(showArchived ? "&archived=1" : "")}>返回全部银行与账户</Link></p>
+      <section className="panel flush subject">{bankPart(focus,shown.filter(x=>x.bankId===focus.id))}</section></>;
+    else list = <>
+      <PagedItems unit="个主体" items={subjects.map(g=><details open className="panel flush subject" key={g.e.id}>
+        <summary><h2>{g.e.name}</h2><span className="muted">{[g.e.type,g.banks.length && `${g.banks.length} 家银行`,`${g.own.length} 个账户或卡`].filter(Boolean).join(" · ")}</span>
+          {!g.e.archived && !showArchived && <span className="row-actions"><Link href={href("banks",{edit:"new",for:g.e.id})} scroll={false}>添加银行</Link><Link href={href("cards",{edit:"new",kind:"other",for:g.e.id})} scroll={false}>添加其他账户</Link></span>}</summary>
+        {g.banks.map(b=>bankPart(b,g.own.filter(x=>x.bankId===b.id && underBank(x.type)),g.e.archived ? undefined : g.e.id))}
+        {part("未归入银行",g.loose)}{part("其他账户",g.others)}</details>)}>
+        {unowned.length > 0 && <section className="panel flush subject"><div className="subject-head"><h2>还没有选择主体的银行</h2><span className="muted">点「编辑银行」勾选所属主体</span></div>{unowned.map(b=>bankPart(b,[]))}</section>}</PagedItems>
+      {!subjects.length && !unowned.length && <section className="panel flush"><div className="empty"><h2>{showArchived ? "没有已归档的银行或账户" : "还没有银行或账户"}</h2>{!showArchived && "先添加银行，再在它下面添加银行卡和不同币种的账户。微信、支付宝和虚拟货币钱包用「添加其他账户」。"}</div></section>}
     </>;
   } else if (tab === "bindings") {
     list = <section className="panel flush"><DataTable headers={["网站账号","扣款账户","开始日期","结束日期","操作"]} rows={bindings.map(x=>[
@@ -185,7 +192,7 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
   const currentBindings = card ? bindings.filter(x=>x.cardId===card.id && !x.endDate) : [];
   const cardUnit = card && existingTermsCurrency(card);
   const heading = sites ? { title:"网站与账号", description:"常用的平台、供应商和机构，以及登录账号、归属和默认扣款账户。" }
-    : onBanks ? { title:"银行与账户", description:"每家银行的卡片和账户，以及微信、支付宝和虚拟货币钱包。" }
+    : onBanks ? { title:"银行与账户", description:"每个主体的银行账户、银行卡，以及微信、支付宝和虚拟货币钱包。点主体名称可以收起。" }
     : { title:"个人与公司", description:"收支归属的主体，也就是本人和各家公司。" };
   const alert = param("error") && <p className="notice" role="alert">{param("error")}</p>;
 
@@ -232,7 +239,7 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
         : <CardHandling id={card.id} name={card.name} expiresOn={card.expiresOn} today={today} cancelHref={listHref} finalRepayment={finalRepayment(card,today)}
           uses={[...currentBindings.map(x=>accountLabel(x.account)),...subs.map(x=>x.type+"："+x.title)]} others={usable().filter(x=>x.id!==card.id)}/>}
     </Drawer>}
-    {!remove && !handle && (edit==="new" || record) && <Drawer key={[tab,edit,param("kind"),into?.id].join()} title={(record ? "编辑" : "添加") + typeLabel} description={record ? recordName : tab === "cards" && scope === "bank" ? into?.name : undefined} closeHref={listHref}>
+    {!remove && !handle && (edit==="new" || record) && <Drawer key={[tab,edit,param("kind"),into?.id,forOwner].join()} title={(record ? "编辑" : "添加") + typeLabel} description={record ? recordName : tab === "cards" && scope === "bank" ? into?.name : undefined} closeHref={listHref}>
       {alert}
       {card && (card.status !== "正常" || card.archived) && <section>
         <h3>更换扣款账户</h3>
@@ -255,7 +262,7 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
             <RegionField name="region" initial={bank?.region}/>
             <fieldset className="wide"><legend className="required">所属主体（可多选）</legend>
               <div className="actions currency-choices">{entities.filter(x=>!x.archived || bank?.entities.some(e=>e.id===x.id)).map(x=><label key={x.id}><input type="checkbox" name="entityIds" value={x.id}
-                defaultChecked={bank ? bank.entities.some(e=>e.id===x.id) : x.id === (owner || soleSubject)}/>{x.name}</label>)}</div>
+                defaultChecked={bank ? bank.entities.some(e=>e.id===x.id) : x.id === (forOwner || soleSubject)}/>{x.name}</label>)}</div>
               <small>{entities.length ? "勾选后，这家银行会显示在对应主体下。已有银行卡或账户的主体会自动保留。" : <>还没有主体，请先<Link href="/records?tab=entities&edit=new">添加主体</Link>。</>}</small></fieldset>
             <NotesField initial={bank?.notes} placeholder={"客服电话: 1234 5678\n网银网址: https://example.com"}/>
           </div>}
