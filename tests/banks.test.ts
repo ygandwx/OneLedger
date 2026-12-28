@@ -32,7 +32,7 @@ test("升级时按原发卡行归入银行，其他账户和未填写的保持�
     assert.equal(cards[2].bankId, bankId)
     assert.equal((await recordReferences(db, "banks", bankId!))["银行卡和账户"], 2)
     await assert.rejects(db.bank.delete({ where: { id: bankId! } }))
-    const next = await db.$transaction(tx => replaceCard(tx, "credit", { name: "新卡", last4: "", expiresOn: "" }, { on: "2026-12-26", reason: "", outstanding: false }, "2026-12-26"))
+    const next = await db.$transaction(tx => replaceCard(tx, "credit", { name: "新卡", number: "", expiresOn: "" }, { on: "2026-12-26", reason: "", outstanding: false }, "2026-12-26"))
     assert.equal((await db.card.findUniqueOrThrow({ where: { id: next } })).bankId, bankId)
   } finally {
     await db.$disconnect()

@@ -1,4 +1,5 @@
 import type { Card, Prisma } from "@prisma/client";
+import { readCardNumber } from "@/lib/account-currencies";
 import { addDays, validDate } from "@/lib/calendar";
 import { InvalidRecord } from "@/lib/invalid-record";
 import { settleNotices } from "@/lib/notices";
@@ -66,17 +67,18 @@ export async function destroyCard(tx: Tx, id: string, closing: Closing, today: s
   await closeCard(tx, await openCard(tx, id), "已销毁", closing, today);
 }
 
-export type NewCard = { name: string; last4: string; expiresOn: string };
+export type NewCard = { name: string; number: string; expiresOn: string };
 export async function replaceCard(tx: Tx, id: string, next: string | NewCard, closing: Closing, today: string) {
   const old = await openCard(tx, id);
   let newId = next as string;
   if (typeof next !== "string") {
     if (!next.name) throw new InvalidRecord("请填写新卡名称");
-    if (next.last4 && !/^\d{4}$/.test(next.last4)) throw new InvalidRecord("卡号后四位须为四位数字");
+    let number: Partial<ReturnType<typeof readCardNumber>> = {};
+    try { if (next.number) number = readCardNumber(next.number); } catch (error) { throw new InvalidRecord((error as Error).message + "，也可以只填后四位"); }
     if (next.expiresOn && (!validDate(next.expiresOn) || next.expiresOn <= today)) throw new InvalidRecord("新卡有效期须晚于今天");
     const { entityId, bankId, type, issuer, currency, extraCurrencies, termsCurrency, creditLimit, statementDay, paymentDay, annualFee, annualFeeDate } = old;
     newId = (await tx.card.create({ data: { entityId, bankId, type, issuer, currency, extraCurrencies, termsCurrency, creditLimit, statementDay, paymentDay, annualFee, annualFeeDate,
-      name: next.name, last4: next.last4 || null, expiresOn: next.expiresOn || null } })).id;
+      name: next.name, ...number, expiresOn: next.expiresOn || null } })).id;
   }
   await moveCharges(tx, id, newId, today);
   await closeCard(tx, old, "已更换", closing, today);

@@ -30,7 +30,7 @@ export function CardHandling({ id, name, expiresOn, today, cancelHref, uses, fin
           <button type="button" aria-pressed={!fresh} onClick={() => setFresh(false)}>选已有账户</button></div>
         {fresh ? <div className="grid">
           <label className="wide"><span className="required">新卡名称</span><input name="newName" required defaultValue={name}/><small>所属主体、币种、额度和还款日沿用旧卡，之后可以修改。</small></label>
-          <label>卡号后四位<input name="newLast4" inputMode="numeric" pattern="[0-9]{4}" title="四位数字" maxLength={4}/></label>
+          <label>卡号<input name="newNumber" inputMode="numeric" autoComplete="off" maxLength={30} placeholder="后四位或完整卡号"/><small>请勿填写安全码（CVV）和密码。</small></label>
           <label>有效期最后一天<input type="date" name="newExpiresOn" min={today}/></label>
         </div> : <label><span className="required">改用</span><select name="newId" required defaultValue=""><option value="" disabled>请选择</option>{others.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}</select></label>}
       </section>}

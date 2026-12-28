@@ -8,7 +8,7 @@ import { requireUser } from "@/lib/auth";
 import { existingTermsCurrency, hasCreditTerms, creditFields, cardStatuses, closedCardStatuses, cardTypes, accountStatuses, currencies, recordType, recordTypes, underBank, type RecordType } from "@/lib/records";
 import { toMinor } from "@/lib/money";
 import { noDetails, readAccountDetails, usesFps } from "@/lib/account-details";
-import { readAccountNumber, storeExtraCurrencies } from "@/lib/account-currencies";
+import { readAccountNumber, readCardNumber, storeExtraCurrencies } from "@/lib/account-currencies";
 import { isCoinAccount, isWallet } from "@/lib/payment";
 import { closeBinding, destroyCard, finalRepayment, moveCharges, renewCard, replaceCard } from "@/lib/card-lifecycle";
 import { isBareProfile, readState } from "@/lib/jurisdictions";
@@ -68,12 +68,17 @@ async function namedWebsite(tx: Tx, input: string, address: string) {
   return (existing ?? await tx.website.create({data:{name,url}})).id;
 }
 
+function bankRegion(place: string) {
+  if (required(place, "银行所在地区").length > 100) throw new InvalidRecord("地区名称过长，请核对");
+  return place;
+}
+
 /** Adds the bank typed along with a card or account, or reuses the one already listed under that name. */
-async function namedBank(tx: Tx, input: string) {
+async function namedBank(tx: Tx, input: string, place: string) {
   const name = required(input, "银行名称");
   const existing = await tx.bank.findUnique({where:{name}});
   if (existing?.archived) throw new InvalidRecord("「" + name + "」已归档，请先恢复使用");
-  return (existing ?? await tx.bank.create({data:{name}})).id;
+  return (existing ?? await tx.bank.create({data:{name,region:bankRegion(place)}})).id;
 }
 
 /** Changing the paying card ends the current binding today and starts a new one, so earlier spending keeps its history. */
@@ -117,7 +122,7 @@ async function save(tx: Tx, tab: RecordType, id: string, data: FormData) {
     return id ? tx.website.update({where:{id},data:row}) : tx.website.create({data:row});
   }
   if (tab === "banks") {
-    const row = {name:required(name, "银行名称"), notes};
+    const row = {name:required(name, "银行名称"), region:bankRegion(val("region")), notes};
     if (await tx.bank.count({where:{name,id:{not:id}}})) throw new InvalidRecord("已有名为「" + name + "」的银行，归档的银行也会占用名称");
     const chosen = data.getAll("entityIds").map(String);
     if (!chosen.length) throw new InvalidRecord("请至少选择一个使用这家银行的主体");
@@ -145,13 +150,13 @@ async function save(tx: Tx, tab: RecordType, id: string, data: FormData) {
   }
   if (tab === "cards") {
     const old = id ? await tx.card.findUniqueOrThrow({where:{id}}) : null;
-    const currency = choice(val("currency"), currencies), fullNumber = val("type") === "银行账户" && val("numberMode") === "full";
-    const { accountNumber, last4 } = fullNumber ? accountInput(() => readAccountNumber(val("accountNumber"))) : { accountNumber:null, last4:val("last4") || null };
+    const currency = choice(val("currency"), currencies), fullNumber = underBank(val("type")) && val("numberMode") === "full";
+    const { accountNumber, last4 } = fullNumber ? accountInput(() => (val("type") === "银行账户" ? readAccountNumber : readCardNumber)(val("accountNumber"))) : { accountNumber:null, last4:val("last4") || null };
     if (last4 && !/^\d{4}$/.test(last4)) throw new InvalidRecord("卡号后四位须为四位数字");
     const entityId = val("entityId");
     if (old?.entityId !== entityId) await tx.entity.findFirstOrThrow({where:{id:entityId,archived:false}});
     const type = choice(val("type"), cardTypes);
-    const bankId = !underBank(type) ? null : val("bankId") === "new" ? await namedBank(tx, val("newBank")) : required(val("bankId"), "所属银行");
+    const bankId = !underBank(type) ? null : val("bankId") === "new" ? await namedBank(tx, val("newBank"), val("newBankRegion")) : required(val("bankId"), "所属银行");
     if (bankId && old?.bankId !== bankId && !await tx.bank.count({where:{id:bankId,archived:false}})) throw new InvalidRecord("请选择使用中的银行");
     if (old && isWallet(old.type) !== isWallet(type) && await tx.expense.count({where:{walletId:{not:null},OR:[{cardId:id},{walletId:id}]}})) {
       throw new InvalidRecord("已有支出按此类型区分了钱包和扣款卡，请保留原类型或另建支付账户");
@@ -173,7 +178,7 @@ async function save(tx: Tx, tab: RecordType, id: string, data: FormData) {
     const details = type === "银行账户" ? accountInput(() => readAccountDetails(val)) : noDetails;
     const subject = await tx.entity.findUniqueOrThrow({where:{id:entityId},include:{profile:true}});
     // The form leaves the field out as well. For people the choice made there stands.
-    const fpsId = subject.type === "个人" || usesFps({type:subject.type,jurisdiction:subject.profile?.jurisdiction ?? ""},"",[]) ? details.fpsId : "";
+    const fpsId = subject.type === "个人" || usesFps({type:subject.type,jurisdiction:subject.profile?.jurisdiction ?? ""},{region:"",swift:"",currencies:[]}) ? details.fpsId : "";
     const onChain = type === "链上钱包";
     if (val("network").length > 40 || val("address").length > 200) throw new InvalidRecord("网络或地址过长，请核对");
     if (isCoinAccount(type) && old && !isCoinAccount(old.type) && await tx.expense.count({where:{cardId:id,walletId:{not:null}}})) {
@@ -332,7 +337,7 @@ export async function handleCard(_previous: string, data: FormData): Promise<str
         await renewCard(tx,id,field(data,"expiresOn"),today());
         params.set("notice","已续期，今后按新有效期提醒");
       } else if (op === "replace") {
-        const next = field(data,"newId") || {name:field(data,"newName"),last4:field(data,"newLast4"),expiresOn:field(data,"newExpiresOn")};
+        const next = field(data,"newId") || {name:field(data,"newName"),number:field(data,"newNumber"),expiresOn:field(data,"newExpiresOn")};
         await replaceCard(tx,id,next,closing,today());
         params.set("notice","已更换新卡，旧卡的过往收支仍可查看");
       } else if (op === "destroy") {
