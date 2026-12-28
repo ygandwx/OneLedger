@@ -4,7 +4,7 @@ import { useActionState } from "react";
 import { CURRENCIES } from "@/lib/money";
 import { fetchRates, saveRate } from "./actions";
 
-export function RateForms({ today }: { today: string }) {
+export function RateForms({ today, base, quote }: { today: string; base: string; quote: string }) {
   const [manualMessage, manualAction, saving] = useActionState(saveRate, "");
   const [syncMessage, syncAction, syncing] = useActionState(fetchRates, "");
   const currencies = CURRENCIES.map(c => <option key={c}>{c}</option>);
@@ -12,8 +12,8 @@ export function RateForms({ today }: { today: string }) {
     <section className="panel"><h2>手动录入</h2>
       <form action={manualAction} className="grid">
         <label>报价日期<input type="date" name="date" defaultValue={today} required /></label>
-        <label>基准币种<select name="base" defaultValue="USD">{currencies}</select></label>
-        <label>目标币种<select name="quote" defaultValue="CNY">{currencies}</select></label>
+        <label>基准币种<select name="base" defaultValue={base}>{currencies}</select></label>
+        <label>目标币种<select name="quote" defaultValue={quote}>{currencies}</select></label>
         <label>汇率（1 基准币兑多少目标币）<input name="rate" inputMode="decimal" required /></label>
         <div className="actions wide"><button disabled={saving}>保存汇率</button></div>
       </form><p role="status">{manualMessage}</p>

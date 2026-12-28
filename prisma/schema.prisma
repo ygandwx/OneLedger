@@ -400,3 +400,9 @@ model TelegramBot {
 
   @@unique([botId, chatId])
 }
+
+// Choices for the whole ledger, one row. baseCurrency is what the rates page compares other currencies with.
+model Preference {
+  id           Int    @id @default(1)
+  baseCurrency String @default("USD")
+}

@@ -2,6 +2,10 @@ import cron from "node-cron";
 import { runDaily } from "./reminders";
 import { backupDatabase } from "./backup";
 import { syncRates } from "./rates";
+import { addDays, todayLocal } from "./calendar";
+
+/** The last week again, so that a day missed while the server was off, or published late, leaves no gap. */
+const updateRates = () => syncRates(todayLocal(), addDays(todayLocal(), -7));
 
 const state = globalThis as typeof globalThis & { ledgerJobsStarted?: boolean };
 export function startJobs() {
@@ -10,7 +14,7 @@ export function startJobs() {
   const jobs: [string, string, () => Promise<unknown>][] = [
     ["检查到期", process.env.REMINDER_CRON || "0 9 * * *", () => runDaily()],
     ["备份账本", process.env.BACKUP_CRON || "30 3 * * *", backupDatabase],
-    ["更新汇率", process.env.FX_CRON || "15 9 * * *", () => syncRates()],
+    ["更新汇率", process.env.FX_CRON || "15 9 * * *", updateRates],
   ];
   for (const [name, expression] of jobs) {
     if (!cron.validate(expression)) throw new Error(name + "的 cron 表达式无效");
