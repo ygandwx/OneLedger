@@ -135,7 +135,10 @@ test("按支付方式入账，手续费单列，个人账户记为代收", async
   // Typed over by hand, and taken back.
   await lib.bookPayments([{ id: (await suggest()).get(101)!.id, cardId: "bank", categoryId: "cat-in-service", fee: "3.51" }])
   assert.deepEqual([(await entryOf(101)).fee, /向客户收取手续费 4\.00 USD/.test((await entryOf(101)).notes)], [351n, true])
+  // Taken back, it pays for nothing any more.
+  const deal = await db.contract.create({ data: { title: "合同", entityId: (await entryOf(101)).ownerId, ourName: "甲", otherName: "乙", fees: { create: { direction: "收入", kind: "安装费", title: "安装费", amount: 100n, currency: "USD", payments: { create: { expenseId: (await entryOf(101)).id, amount: 100n } } } } } })
   await db.$transaction(async tx => lib.undoPayment(tx, (await tx.whmcsPayment.findFirstOrThrow({ where: { remoteId: 101 } })).id))
+  assert.equal(await db.termPayment.count(), 0); await db.contract.delete({ where: { id: deal.id } })
   await db.whmcsInvoice.updateMany({ where: { remoteId: 12 }, data: { itemStamp: "old" } })
   await set({ [field("from")]: "账单" })
   assert.match((await suggest()).get(101)!.problem, /明细还没有取到/)

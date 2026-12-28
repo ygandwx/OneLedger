@@ -4,7 +4,7 @@ import { nextNumber, readBill } from "./bills";
 import { readField } from "./business";
 import { addDays, dateInMonth, validDate } from "./calendar";
 import { InvalidRecord } from "./invalid-record";
-import { coverStart, firstFees } from "./terms";
+import { contractEnd, coverStart, firstFees, pastPrices } from "./terms";
 
 type Tx = Prisma.TransactionClient;
 export const PLAN_NOTICE = "循环账单已生成", PLAN_END_NOTICE = "循环账单已结束", RUNNING = "进行中", STOPPED = "已停止", ENDED = "已结束";
@@ -37,14 +37,14 @@ export async function savePlan(tx: Tx, id: string, form: FormData, today: string
   const { entityId, customerId, lines, ...said } = await readBill(tx, form, old);
   if (contractId && !await tx.contract.count({ where: { id: contractId, entityId, OR: [{ customerId }, { customerId: null }] } })) throw new InvalidRecord("合同的主体和用户须与账单一致");
   const draft = JSON.stringify({ ...said, lines: lines.map(l => ({ ...l, unitPrice: String(l.unitPrice) })) } satisfies Omit<PlanDraft, "type"> & { type: string });
-  const data = { entityId, customerId, contractId, payDay, cycleMonths, nextDue, firstDue, coversFrom, leadDays, endDate, draft, ...(old?.status === ENDED && { status: RUNNING }) };
+  const data = { entityId, customerId, contractId, payDay, cycleMonths, nextDue, firstDue, coversFrom, leadDays, endDate, draft, ...(old?.status === ENDED && { status: RUNNING }), ...(old && { pastPrices: pastPrices(old, draft, nextDue) }) };
   const plan = old ? await tx.billPlan.update({ where: { id }, data }) : await tx.billPlan.create({ data });
   return { plan, issued: (await issueBills(tx, today, { id: plan.id })).issued };
 }
 
 type Running = BillPlan & { contract: Contract | null; customer: { archived: boolean }; entity: { archived: boolean } };
 /** The last day a payment may fall on, or, where the day it covers from is known, on which what it pays for may begin. Without one of its own, a plan goes as far as its contract. */
-export const lastDay = (plan: { endDate: string | null; contract: { expiresOn: string | null } | null }) => plan.endDate ?? plan.contract?.expiresOn ?? null;
+export const lastDay = (plan: { endDate: string | null; contract: Pick<Contract, "expiresOn" | "status" | "endedOn"> | null }) => { const end = contractEnd(plan.contract); return plan.endDate && end && plan.contract!.status === "已终止" ? (end < plan.endDate ? end : plan.endDate) : plan.endDate ?? end; };
 const halted = (plan: Running) => plan.customer.archived || plan.entity.archived || (plan.contract !== null && plan.contract.status !== "有效");
 const over = (plan: Running, due: string) => { const last = lastDay(plan); return halted(plan) || Boolean(last && (coverStart(plan, due) ?? due) > last); };
 
@@ -65,7 +65,7 @@ export async function issueBills(tx: Tx, today: string, only: Prisma.BillPlanWhe
         const issuedOn = due < today ? due : today, year = issuedOn.slice(0, 4), fill = (text: string) => fillMonths(text, due, said.language);
         const number = nextNumber((await tx.bill.findMany({ where: { entityId: plan.entityId, number: { startsWith: `INV-${year}-` } }, select: { number: true } })).map(b => b.number), year);
         // The deposit and other fees agreed for the start are asked for with the first period. A bill with tax is left as written, for a deposit is not taxed.
-        const fees = due === plan.firstDue && Number(said.taxRate) === 0 ? await firstFees(tx, plan.contractId, "收入", said.currency) : [];
+        const fees = due === plan.firstDue && Number(said.taxRate) === 0 ? await firstFees(tx, plan.contractId, "收入", said.currency, plan.id) : [];
         const bill = await tx.bill.create({ data: { ...said, notes: fill(said.notes), number, issuedOn, dueOn: due, entityId: plan.entityId, customerId: plan.customerId, planId: plan.id, planDue: due,
           lines: { create: [...lines.map(l => ({ ...l, description: fill(l.description), unitPrice: BigInt(l.unitPrice) })), ...fees.map(f => ({ description: f.title, quantity: "1", unitPrice: f.amount }))].map((l, position) => ({ ...l, position })) } } });
         issued.push({ id: bill.id, number, dueOn: due, otherName: bill.otherName, entity: plan.entity.name });

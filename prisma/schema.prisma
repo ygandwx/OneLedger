@@ -1008,6 +1008,8 @@ model BillPlan {
   status      String    @default("进行中")
   /// What the bills say, as JSON.
   draft       String
+  /// Earlier prices and the payment day each was in force until, as JSON.
+  pastPrices  String    @default("[]")
   createdAt   DateTime  @default(now())
   bills       Bill[]
   /// The first payment, and the day it covers from.

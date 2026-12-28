@@ -14,6 +14,7 @@ import { type FeeLine, listCharges, listFees, stripeKeyProblem, testStripe } fro
 import { matchCharges, plainAmount } from "./stripe-match";
 import { askWhmcs, dayOf, listAll, listOf, NotWhmcs, plain, Refused, siteUrl, type Row } from "./whmcs-api";
 import { amountText, chargedFee, FEE_SOURCES, INTERVALS, oddFee, OPEN_STATES, ratedFee, readLog, showAmount } from "./whmcs-terms";
+import { releaseEntries, settleLinked } from "./terms";
 
 type Tx = Prisma.TransactionClient;
 export const WHMCS_NOTICE = "WHMCS 同步";
@@ -411,6 +412,7 @@ export async function bookPayments(choices: Choice[]) {
       const kept = pick.fee === undefined ? fee : pick.fee.trim() || "0";
       const data = Number(p.amountOut) > 0 ? await refundEntry(tx, p, modes.get(p.id), kept, named, about) : incomeEntry(p, kept, named, who, about, cards.get(pick.cardId), pick.categoryId, categories, rates);
       await tx.expense.create({ data });
+      if ("refundOfId" in data) await settleLinked(tx, data.refundOfId);
       await tx.whmcsPayment.update({ where: { id: p.id }, data: { state: BOOKED, linked: false, alert: "", expenseId: data.id } });
     }
     return rows.length;
@@ -522,6 +524,7 @@ export async function undoPayment(tx: Tx, id: string) {
     if (payment.expense.refunds.length) throw new InvalidRecord("这笔收入已有退款，请先撤销退款的入账");
     if (payment.expense.files.length) throw new InvalidRecord("这笔收入已有附件，请到收支明细处理");
     await tx.expense.update({ where: { id: payment.expense.id }, data: { deleted: true } });
+    await releaseEntries(tx, [payment.expense.id]);
   }
   await tx.whmcsPayment.update({ where: { id }, data: { state: PENDING, expenseId: null, linked: false, alert: "" } });
 }

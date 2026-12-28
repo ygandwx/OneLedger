@@ -11,7 +11,7 @@ import { isLedgerDate, ledgerToday } from "@/lib/expense-date";
 import { ENTRY_INVOICE_STATUSES, ENTRY_STATUSES, entryKind, entryNet } from "@/lib/expense-form";
 import { isWallet, paymentError } from "@/lib/payment";
 import { isBack } from "@/lib/back";
-import { linkPayment, readTarget, refitLinks, settleLinked, unlinkPayment } from "@/lib/terms";
+import { linkPayment, readTarget, refitLinks, releaseEntries, settleLinked } from "@/lib/terms";
 import { lookupRate, syncCoins, syncRates } from "@/lib/rates";
 
 function expenseChanged() {
@@ -135,10 +135,7 @@ export async function removeExpense(id: string) {
   await requireUser();
   const result = await db.$transaction(async tx => {
     const removed = await tx.expense.updateMany({ where: { id, deleted: false, refunds: { none: { deleted: false } } }, data: { deleted: true } });
-    // Taking back a refund makes the entry count again.
-    const refund = removed.count ? await tx.expense.findUnique({ where: { id }, select: { refundOfId: true } }) : null;
-    if (refund?.refundOfId) await settleLinked(tx, refund.refundOfId);
-    if (removed.count) for (const term of await tx.termPayment.findMany({ where: { expenseId: id } })) await unlinkPayment(tx, term.id);
+    if (removed.count) await releaseEntries(tx, [id]);
     return removed;
   });
   expenseChanged();

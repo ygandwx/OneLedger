@@ -1,0 +1,1 @@
+ALTER TABLE "BillPlan" ADD COLUMN "pastPrices" TEXT NOT NULL DEFAULT '[]';

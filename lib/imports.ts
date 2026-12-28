@@ -9,6 +9,7 @@ import { canFundWallet, isWallet } from "./payment";
 import { closedCardStatuses } from "./records";
 import { columnsProblem, detectColumns, readStatement, type Column, COLUMN_NAMES, type Settings } from "./statement";
 import { MAX_TABLE_FILE, readTable } from "./table-file";
+import { releaseEntries } from "./terms";
 
 type Tx = Prisma.TransactionClient;
 const UNREADABLE = "币种 ";
@@ -135,6 +136,7 @@ export async function undoImport(tx: Tx, batchId: string) {
   const rows = await tx.importRow.findMany({ where: { batchId, state: "已入账" }, include: { expense: { include: { refunds: { where: { deleted: false }, take: 1 }, files: { take: 1 } } } } });
   const back = rows.filter(r => !r.expense?.refunds.length && !r.expense?.files.length);
   await tx.expense.updateMany({ where: { id: { in: back.map(r => r.expenseId!).filter(Boolean) } }, data: { deleted: true } });
+  await releaseEntries(tx, back.flatMap(r => r.expenseId ?? []));
   await tx.importRow.updateMany({ where: { id: { in: back.map(r => r.id) } }, data: { state: "待处理", expenseId: null } });
   return { undone: back.length, kept: rows.length - back.length };
 }

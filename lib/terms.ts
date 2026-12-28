@@ -4,7 +4,7 @@ import { setBillStatus } from "./bills";
 import { readField } from "./business";
 import { addDays, dateInMonth, todayLocal, validDate } from "./calendar";
 import { InvalidRecord } from "./invalid-record";
-import { isCurrency, toMinor } from "./money";
+import { formatMoney, isCurrency, toMinor } from "./money";
 import { daysBetween, followingDue } from "./recurrence-dates";
 import { finishItem } from "./recurring-lifecycle";
 
@@ -33,12 +33,14 @@ export type Period = { due: string; from: string | null; to: string | null };
 export function periodsOf(schedule: Schedule, last: string | null, today: string, also: string[] = []): Period[] {
   const { firstDue, nextDue, frequency, intervalMonths, anchorDay } = schedule;
   const step = (due: string, day: number) => followingDue(due, frequency, intervalMonths, day);
+  // A first payment on the last day of a short month is not a payment day of its own.
+  const [year, month, day] = firstDue.split("-").map(Number), firstDay = dateInMonth(year, month, anchorDay) === firstDue ? anchorDay : day, recorded = new Set(also.map(monthsOf));
   const until = addDays(today, 366), inside = (due: string) => last ? (coverStart(schedule, due) ?? due) <= last : due <= until;
   const dues = new Set(also);
-  // Before the next payment, days counted from the first; one that the next has taken the place of is left out.
-  for (let due: string | null = firstDue, n = 0; due && due < nextDue && n < 600; due = step(due, Number(firstDue.slice(8))), n++) {
-    const next = step(due, Number(firstDue.slice(8)));
-    if (!next || daysBetween(due, nextDue) * 2 >= daysBetween(due, next)) dues.add(due);
+  // Before the next payment, days counted from the first; one that the next has taken the place of is left out, and so is one recorded under another day of its month.
+  for (let due: string | null = firstDue, n = 0; due && due < nextDue && inside(due) && n < 600; due = step(due, firstDay), n++) {
+    const next = step(due, firstDay);
+    if (!recorded.has(monthsOf(due)) && (!next || daysBetween(due, nextDue) * 2 >= daysBetween(due, next))) dues.add(due);
   }
   for (let due: string | null = nextDue, n = 0; due && inside(due) && n < 600; due = step(due, anchorDay), n++) dues.add(due);
   return [...dues].sort().map(due => {
@@ -48,6 +50,29 @@ export function periodsOf(schedule: Schedule, last: string | null, today: string
 }
 /** What a period is expected to cost. A price that changes does so from the first period beginning on that day. */
 export const expectedOf = (item: Pick<RecurringItem, "amount" | "laterAmount" | "laterFrom">, period: Period) => item.laterAmount !== null && item.laterFrom && (period.from ?? period.due) >= item.laterFrom ? item.laterAmount : item.amount;
+
+/** The day a contract ends, which is earlier when it was ended before its time. */
+export const contractEnd = (contract: Pick<Contract, "expiresOn" | "status" | "endedOn"> | null | undefined) => !contract ? null : contract.status === "已终止" && contract.endedOn && (!contract.expiresOn || contract.endedOn < contract.expiresOn) ? contract.endedOn : contract.expiresOn;
+
+type Draft = { currency: string; taxRate: string; otherName: string; lines: { quantity: string; unitPrice: string }[] };
+const priceOf = (draft: Draft) => billTotals(draft.lines.map(l => ({ ...l, unitPrice: BigInt(l.unitPrice) })), draft.taxRate).total;
+type PastPrice = { until: string; amount: string; currency: string };
+/** Keeps what a plan asked for until now when its price changes, so that periods before the next payment are still measured by it. */
+export function pastPrices(old: Pick<BillPlan, "draft" | "pastPrices">, draft: string, nextDue: string) {
+  const before = JSON.parse(old.draft) as Draft, after = JSON.parse(draft) as Draft, amount = priceOf(before);
+  const kept = (JSON.parse(old.pastPrices) as PastPrice[]).map(p => ({ ...p, until: p.until < nextDue ? p.until : nextDue }));
+  return JSON.stringify(amount === priceOf(after) && before.currency === after.currency ? kept : [...kept, { until: nextDue, amount: String(amount), currency: before.currency }]);
+}
+/** What a period of a plan asks for: what its bill says, without the one-off fees written on the first, or else the price of that time. */
+export function planExpected(plan: Pick<BillPlan, "draft" | "pastPrices" | "firstDue">, due: string, bill: Prisma.BillGetPayload<{ include: { lines: true } }> | null | undefined, fees: { title: string }[]) {
+  const draft = JSON.parse(plan.draft) as Draft;
+  if (bill && bill.status !== "已作废" && bill.currency === draft.currency) {
+    const lines = due === plan.firstDue ? bill.lines.filter(l => !fees.some(f => f.title === l.description)) : bill.lines;
+    if (lines.length) return billTotals(lines, bill.taxRate).total;
+  }
+  const past = (JSON.parse(plan.pastPrices) as PastPrice[]).find(p => due < p.until);
+  return !past ? priceOf(draft) : past.currency === draft.currency ? BigInt(past.amount) : null;
+}
 
 /** One thing that can be paid: a period of an item or plan, or a fee of a contract. Written as item.ID.DAY, plan.ID.DAY or fee.ID. */
 export type Target = { recurringId: string; due: string } | { planId: string; due: string } | { feeId: string };
@@ -72,21 +97,32 @@ export async function targetFacts(tx: Tx, target: Target) {
     const period = { due: target.due, from: coverStart(item, target.due), to: null };
     return { direction: "支出", entityId: item.entityId, contract: item.contract, title: item.title, currency: item.currency ?? item.entity.currency, expected: expectedOf(item, period), cardId: item.cardId, first: target.due === (item.firstDue ?? item.nextDue), plan: null, returnable: false };
   }
-  const plan = await tx.billPlan.findUnique({ where: { id: target.planId }, include: { contract: true, customer: true, bills: { where: { planDue: target.due }, include: { lines: true } } } });
+  const plan = await tx.billPlan.findUnique({ where: { id: target.planId }, include: { contract: { include: { fees: true } }, customer: true, bills: { where: { planDue: target.due }, include: { lines: true } } } });
   if (!plan) return null;
-  const draft = JSON.parse(plan.draft) as { currency: string; taxRate: string; otherName: string; lines: { quantity: string; unitPrice: string }[] };
-  return { direction: "收入", entityId: plan.entityId, contract: plan.contract, title: draft.otherName, currency: draft.currency, expected: billTotals(draft.lines.map(l => ({ ...l, unitPrice: BigInt(l.unitPrice) })), draft.taxRate).total as bigint | null, cardId: null as string | null, first: target.due === (plan.firstDue ?? plan.nextDue), plan, returnable: false };
+  const draft = JSON.parse(plan.draft) as Draft;
+  return { direction: "收入", entityId: plan.entityId, contract: plan.contract, title: draft.otherName, currency: draft.currency, expected: planExpected(plan, target.due, plan.bills[0], plan.contract?.fees ?? []), cardId: null as string | null, first: target.due === (plan.firstDue ?? plan.nextDue), plan, returnable: false };
 }
 const sum = (list: { amount: bigint }[]) => list.reduce((all, x) => all + x.amount, 0n);
 
-/** The fees that are paid together with the first period and are still open. */
-export async function firstFees(tx: Tx, contractId: string | null | undefined, direction: string, currency: string) {
-  return contractId ? tx.contractFee.findMany({ where: { contractId, direction, currency, dueOn: null, payments: { none: paying } }, orderBy: { createdAt: "asc" } }) : [];
+/** The fees that are paid together with the first period and are still open. Of several plans of a contract, only the first to bill them asks for them. */
+export async function firstFees(tx: Tx, contractId: string | null | undefined, direction: string, currency: string, planId?: string) {
+  if (!contractId) return [];
+  const open = await tx.contractFee.findMany({ where: { contractId, direction, currency, dueOn: null, payments: { none: paying } }, orderBy: { createdAt: "asc" } });
+  if (!planId || !open.length) return open;
+  const asked = new Set((await tx.billLine.findMany({ where: { bill: { status: { not: "已作废" }, plan: { contractId, id: { not: planId } } } }, select: { description: true } })).map(l => l.description));
+  return open.filter(f => !asked.has(f.title));
+}
+/** What is still to be paid for something or, where the money goes the other way, what is still held of a deposit. */
+async function openAmount(tx: Tx, target: Target, facts: { direction: string; currency: string; expected: bigint }, kind: string, except?: string) {
+  const links = await tx.termPayment.findMany({ where: { ...target, ...paying, ...(except && { id: { not: except } }) }, include: { expense: { select: { kind: true, bookedCurrency: true } } } });
+  const there = links.filter(l => l.expense.kind === facts.direction), back = links.filter(l => l.expense.kind !== facts.direction), same = (l: typeof links[number]) => l.expense.bookedCurrency === facts.currency;
+  if (kind === facts.direction) return facts.expected - sum(there.filter(same));
+  return (there.length && there.every(same) ? sum(there) : facts.expected) - sum(back.filter(same));
 }
 
 /**
  * Says what an entry paid for. Without an amount, spending goes to the period in full, because a bill may be more than was agreed,
- * and income only up to what is asked. What the first payment brings beyond that settles the deposit and other fees that go with it.
+ * and income only up to what is asked. A deposit never takes more than what is due or, going back, than what is held: the rest counts. What the first payment brings beyond that settles the deposit and other fees that go with it.
  */
 export async function linkPayment(tx: Tx, target: Target, expenseId: string, amountText: string, today = todayLocal()) {
   const [facts, entry] = await Promise.all([targetFacts(tx, target), tx.expense.findFirst({ where: { id: expenseId, deleted: false, refundOfId: null, refunds: { none: { deleted: false } } }, include: { terms: true } })]);
@@ -98,14 +134,16 @@ export async function linkPayment(tx: Tx, target: Target, expenseId: string, amo
   if (entry.terms.some(t => Object.entries(target).every(([key, value]) => t[key as "due"] === value))) throw new InvalidRecord("已经关联过这笔收支");
   const free = entry.bookedAmount - sum(entry.terms), same = entry.bookedCurrency === facts.currency;
   if (free <= 0n) throw new InvalidRecord("这笔收支的金额已全部关联到其他期次或费用");
+  const returning = entry.kind !== facts.direction, still = same && facts.expected !== null ? await openAmount(tx, target, { ...facts, expected: facts.expected }, entry.kind) : null;
+  if (facts.returnable && still !== null && still <= 0n && (returning || !amountText)) throw new InvalidRecord(returning ? "这项押金已全部退还，请核对" : "这项押金已付清。如需再关联，请填写用于本项的金额");
   let amount = free;
   const fees: { id: string; amount: bigint }[] = [];
   if (amountText) {
     try { amount = toMinor(amountText.replaceAll(",", ""), entry.bookedCurrency); } catch (e) { throw new InvalidRecord(e instanceof Error ? e.message : "请输入有效金额"); }
     if (amount <= 0n || amount > free) throw new InvalidRecord("金额须大于零，且不能超过这笔收支还没有关联的部分");
-  } else if (same && facts.expected !== null) {
-    const income = facts.direction === "收入", paid = sum(await tx.termPayment.findMany({ where: { ...target, ...paying } }));
-    const asked = facts.expected > paid ? facts.expected - paid : 0n, open = facts.first ? await firstFees(tx, facts.contract?.id, facts.direction, facts.currency) : [];
+    if (returning && still !== null && amount > still) throw new InvalidRecord(`金额不能超过还没有退还的押金 ${formatMoney(still, facts.currency)} ${facts.currency}`);
+  } else if (still !== null) {
+    const income = facts.direction === "收入", asked = still > 0n ? still : 0n, open = facts.first ? await firstFees(tx, facts.contract?.id, facts.direction, facts.currency, facts.plan?.id) : [];
     if ((income || "feeId" in target) && asked > 0n && asked < free) amount = asked;
     let rest = free - (income ? amount : asked);
     if (income) { for (const fee of open) if (fee.amount <= rest) { fees.push(fee); rest -= fee.amount; } }
@@ -149,12 +187,23 @@ export async function unlinkPayment(tx: Tx, id: string, today = todayLocal()) {
   if (term.planId && term.due) await settleBill(tx, term.planId, term.due, today);
   if (term.fee) for (const plan of await tx.billPlan.findMany({ where: { contractId: term.fee.contractId, firstDue: { not: null } } })) await settleBill(tx, plan.id, plan.firstDue!, today);
 }
+/** Entries were taken out of the ledger: what they paid for is open again, and what they refunded counts again. */
+export async function releaseEntries(tx: Tx, ids: string[], today = todayLocal()) {
+  for (const entry of await tx.expense.findMany({ where: { id: { in: ids }, OR: [{ refundOfId: { not: null } }, { terms: { some: {} } }] }, include: { terms: true } })) {
+    if (entry.refundOfId) await settleLinked(tx, entry.refundOfId, today);
+    for (const term of entry.terms) await unlinkPayment(tx, term.id, today);
+  }
+}
 /** An entry was changed: a single link follows its amount, several have to fit in it. */
 export async function refitLinks(tx: Tx, expenseId: string, before: { bookedAmount: bigint; bookedCurrency: string }) {
-  const entry = await tx.expense.findUniqueOrThrow({ where: { id: expenseId }, include: { terms: true } });
+  const entry = await tx.expense.findUniqueOrThrow({ where: { id: expenseId }, include: { terms: { include: { fee: true } } } });
   if (!entry.terms.length) return;
   if (entry.bookedCurrency !== before.bookedCurrency && entry.terms.length > 1) throw new InvalidRecord("这笔收支已分到几个期次或费用，请先在「周期事项」取消关联，再修改币种");
-  if (entry.terms.length === 1 && (entry.terms[0].amount === before.bookedAmount || entry.bookedCurrency !== before.bookedCurrency)) await tx.termPayment.update({ where: { id: entry.terms[0].id }, data: { amount: entry.bookedAmount } });
+  const [only] = entry.terms;
+  if (entry.terms.length === 1 && (only.amount === before.bookedAmount || entry.bookedCurrency !== before.bookedCurrency)) {
+    const { fee } = only, still = fee?.kind === DEPOSIT && fee.currency === entry.bookedCurrency ? await openAmount(tx, { feeId: fee.id }, { ...fee, expected: fee.amount }, entry.kind, only.id) : null;
+    await tx.termPayment.update({ where: { id: only.id }, data: { amount: still !== null && still > 0n && still < entry.bookedAmount ? still : entry.bookedAmount } });
+  }
   else if (sum(entry.terms) > entry.bookedAmount) throw new InvalidRecord("入账金额少于已关联到期次和费用的部分，请先在「周期事项」取消关联");
   await settleLinked(tx, expenseId);
 }

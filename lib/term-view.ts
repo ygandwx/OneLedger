@@ -4,7 +4,7 @@ import { lastDay, readDraft } from "./bill-plans";
 import { cycleName } from "./business-terms";
 import { convertMinor } from "./money";
 import { lookupRate } from "./rates";
-import { expectedOf, itemSchedule, periodsOf, planSchedule, standing, type Period } from "./terms";
+import { contractEnd, expectedOf, itemSchedule, periodsOf, planExpected, planSchedule, standing, type Period } from "./terms";
 
 type Tx = Prisma.TransactionClient;
 const entryOf = { select: { id: true, date: true, kind: true, status: true, counterparty: true, bookedAmount: true, bookedCurrency: true, website: { select: { name: true } }, _count: { select: { files: { where: { archived: false } } } } } } satisfies { select: Prisma.ExpenseSelect };
@@ -48,13 +48,13 @@ export async function feeRows(reader: Tx, contractId: string, firstDue: string |
 
 /** Every period of an item or a repeating bill, what was paid for it, and the fees of its contract. */
 export async function scheduleView(reader: Tx, kind: "item" | "plan", id: string, today: string): Promise<ScheduleView | null> {
-  const include = { contract: true, entity: true, payments: { where: standing, include: { expense: entryOf }, orderBy: { createdAt: "asc" } } } as const;
+  const include = { contract: { include: { fees: true } }, entity: true, payments: { where: standing, include: { expense: entryOf }, orderBy: { createdAt: "asc" } } } as const;
   const item = kind === "item" ? await reader.recurringItem.findUnique({ where: { id }, include: { ...include, logs: { where: { action: "完成" } }, expenses: { where: { deleted: false, refundOfId: null, refunds: { none: { deleted: false } } }, select: { ...entryOf.select, occurrenceDate: true, terms: { select: { id: true } } } } } }) : null;
   const plan = kind === "plan" ? await reader.billPlan.findUnique({ where: { id }, include: { ...include, bills: { include: { lines: true } } } }) : null;
   const source = item ?? plan;
   if (!source) return null;
   const income = kind === "plan", draft = plan && readDraft(plan), currency = item ? item.currency ?? item.entity.currency : draft!.currency;
-  const schedule = item ? itemSchedule(item) : planSchedule(plan!), last = item ? item.contract?.expiresOn ?? null : lastDay(plan!);
+  const schedule = item ? itemSchedule(item) : planSchedule(plan!), last = item ? contractEnd(item.contract) : lastDay(plan!);
   const made = item?.expenses.filter(e => e.occurrenceDate && !e.terms.length) ?? [], logged = new Set(item?.logs.map(l => l.occurrence));
   const also = [...source.payments.map(p => p.due!), ...made.map(e => e.occurrenceDate!), ...(item?.logs.flatMap(l => l.occurrence ?? []) ?? []), ...(plan?.bills.flatMap(b => b.planDue ?? []) ?? [])];
   // One that has ended has nothing ahead of it.
@@ -63,7 +63,7 @@ export async function scheduleView(reader: Tx, kind: "item" | "plan", id: string
   const rows: TermRow[] = [];
   for (const period of periods) {
     const links: Link[] = [...source.payments.filter(p => p.due === period.due).map(p => ({ id: p.id, amount: p.amount, entry: p.expense })), ...made.filter(e => e.occurrenceDate === period.due).map(e => ({ id: "", amount: e.bookedAmount, entry: e }))];
-    const bill = plan?.bills.find(b => b.planDue === period.due) ?? null, expected = item ? expectedOf(item, period) : usual;
+    const bill = plan?.bills.find(b => b.planDue === period.due) ?? null, expected = item ? expectedOf(item, period) : planExpected(plan!, period.due, bill, source.contract?.fees ?? []);
     const about = links.some(l => l.entry.bookedCurrency !== currency) ? await together(links, currency) : null, paid = booked(links).filter(l => l.entry.bookedCurrency === currency).reduce((all, l) => all + l.amount, 0n);
     const single = links.every(l => l.entry.bookedCurrency === currency);
     const state = booked(links).length ? income && single && expected !== null && paid < expected ? "部分收款" : income ? "已收款" : "已付款" : links.some(l => l.entry.status === "待确认") ? "待确认"
@@ -72,7 +72,7 @@ export async function scheduleView(reader: Tx, kind: "item" | "plan", id: string
   }
   const contract = source.contract, all = rows.flatMap(r => r.links);
   return { kind, id, title: item?.title ?? draft!.otherName, income, entity: source.entity.name, currency, amount: usual, cycle: item ? item.frequency === "每 N 月" ? `每 ${item.intervalMonths} 月` : item.frequency : cycleName(plan!.cycleMonths), status: source.status, last, notes: item?.notes ?? "",
-    contract: contract && { id: contract.id, title: contract.title, startsOn: contract.startsOn, expiresOn: contract.expiresOn, otherName: contract.otherName }, rows, fees: contract ? await feeRows(reader, contract.id, schedule.firstDue, today) : [],
+    contract: contract && { id: contract.id, title: contract.title, startsOn: contract.startsOn, expiresOn: contractEnd(contract), otherName: contract.otherName }, rows, fees: contract ? await feeRows(reader, contract.id, schedule.firstDue, today) : [],
     totals: totalsOf(all), done: rows.filter(r => booked(r.links).length || r.state.startsWith("已完成")).length, loose: item?.expenses.filter(e => !e.occurrenceDate && !e.terms.length) ?? [] };
 }
 

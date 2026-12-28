@@ -22,7 +22,7 @@ export async function ExpenseScreen({ id, copy, preview = "", kind: requested, t
   const target = !id && typeof term === "string" ? readTarget(term) : null, asked = target && await targetFacts(db, target);
   // The last entry for the same thing says who is paid, from where and as what.
   const like = asked ? await db.expense.findFirst({ where: { deleted: false, refundOfId: null, kind: asked.direction, terms: { some: "recurringId" in target! ? { recurringId: target.recurringId } : "planId" in target! ? { planId: target.planId } : { fee: { contractId: asked.contract!.id } } } }, orderBy: [{ date: "desc" }, { createdAt: "desc" }] }) : null;
-  const extra = asked?.first ? await firstFees(db, asked.contract?.id, asked.direction, asked.currency) : [], total = asked && asked.expected !== null ? asked.expected + extra.reduce((sum, f) => sum + f.amount, 0n) : null;
+  const extra = asked?.first ? await firstFees(db, asked.contract?.id, asked.direction, asked.currency, asked.plan?.id) : [], total = asked && asked.expected !== null ? asked.expected + extra.reduce((sum, f) => sum + f.amount, 0n) : null;
   const kind = source ? entryKind(source.kind) : entryKind(asked?.direction ?? requested), income = kind === "收入";
   const attachments = id && <section className="panel entry-form"><div className="panel-head"><h2>发票与附件</h2><Link href={"/expenses?files=" + id}>上传发票</Link></div><EntryFiles expenseId={id} base={"/expenses/" + id} preview={preview}/></section>;
   if (id && source && (source.refundOfId || source._count.refunds)) return <><p><Link href="/expenses">返回收支明细</Link></p><PageHead title="关联退款" description="请在收支列表移除退款后再编辑原记录。" />{attachments}</>;
