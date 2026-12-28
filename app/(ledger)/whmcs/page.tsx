@@ -8,6 +8,7 @@ import { Badge, PageHead, Tabs, Words } from "@/components/page";
 import { PageFoot } from "@/components/paging";
 import { currencyNote } from "@/lib/account-currencies";
 import { requireUser } from "@/lib/auth";
+import { leaseTitle } from "@/lib/business";
 import { todayLocal } from "@/lib/calendar";
 import { db } from "@/lib/db";
 import { listWindow } from "@/lib/list-window";
@@ -109,13 +110,13 @@ export default async function Whmcs({ searchParams }: { searchParams: Promise<Qu
       <span key="actions" className="row-actions">{view === "booked" ? <><Link href={"/expenses/" + p.expenseId}>收支记录</Link>{p.alert && <WhmcsButton op="seen" id={p.id} back={back} label="已核对"/>}<WhmcsButton op="undo" id={p.id} back={back} label="撤销" question={p.linked ? "取消与这笔收入的对应？收入本身保留。" : "从收支里移除这笔，退回待入账？"}/></> : <WhmcsButton op="restore" id={p.id} back={back} label="恢复"/>}</span>]; })}/><PageFoot total={total} unit="笔"/></section>;
   }
   async function InvoiceDrawer({ id }: { id: string }) {
-    const invoice = await db.whmcsInvoice.findUnique({ where: { id }, include: { site: { include: { entity: true } } } });
+    const invoice = await db.whmcsInvoice.findUnique({ where: { id }, include: { site: { include: { entity: true } }, renewals: { include: { lease: { include: { customer: true, uses: { include: { resource: true } } } } } } } });
     if (!invoice) return <Drawer title="找不到这份账单" closeHref={at()}><p>它可能不在同步范围内了，请返回列表核对。</p></Drawer>;
     const [payments, client, customers] = await Promise.all([db.whmcsPayment.findMany({ where: { siteId: invoice.siteId, invoiceId: invoice.remoteId }, include: { expense: true }, orderBy: { date: "asc" } }), db.whmcsClient.findUnique({ where: { siteId_remoteId: { siteId: invoice.siteId, remoteId: invoice.clientId } }, include: { customer: true } }), db.customer.findMany({ orderBy: { name: "asc" }, select: { id: true, name: true, company: true, archived: true } })]);
     const items: { text: string; amount: string }[] = invoice.items ? JSON.parse(invoice.items) : [], here = new URLSearchParams([...new URLSearchParams(back), ["open", id]]).toString();
     return <Drawer key={"open" + id} wide title={"账单 " + (invoice.number || "#" + invoice.remoteId)} description={client?.company || client?.name} closeHref={at()}>
       <section><Facts items={[["状态", <Badge key="state">{invoice.gone ? "WHMCS 已删除" : invoiceState(invoice, today)}</Badge>], ["应付金额", showAmount(invoice.total, invoice.currency)], ["已收", Number(invoice.received) ? showAmount(invoice.received, invoice.currency) : ""], ["已退", Number(invoice.refunded) ? showAmount(invoice.refunded, invoice.currency) : ""], ["用余额抵扣", Number(invoice.credit) ? showAmount(invoice.credit, invoice.currency) : ""],
-          ["归属主体", invoice.site.entity.name], ["站点", invoice.site.name], ["账单日期", invoice.issuedOn], ["付款期限", invoice.dueOn], ["付款日期", invoice.paidOn], ["支付方式", names.get(invoice.siteId + " " + (paidBy.get(key(invoice, invoice.remoteId)) ?? invoice.gateway))]]}/>
+          ["归属主体", invoice.site.entity.name], ["已用来续费", invoice.renewals.length > 0 && <span key="renewals">{invoice.renewals.map(r => <span key={r.id} style={{ display: "block" }}><Link href={"/leases?open=" + r.leaseId}>{leaseTitle(r.lease)}</Link>，至 {r.expiresOn}</span>)}</span>], ["站点", invoice.site.name], ["账单日期", invoice.issuedOn], ["付款期限", invoice.dueOn], ["付款日期", invoice.paidOn], ["支付方式", names.get(invoice.siteId + " " + (paidBy.get(key(invoice, invoice.remoteId)) ?? invoice.gateway))]]}/>
         {unexplained(invoice) && <p className="notice warning">WHMCS 已标为付清，但缺少 {showAmount(left(invoice), invoice.currency)} 的付款记录，这部分不会入账。请在 WHMCS 的账单里用「添加付款」补上，再同步一次。</p>}
         <p className="row-actions"><a href={`${invoice.site.url}/viewinvoice.php?id=${invoice.remoteId}`} target="_blank" rel="noreferrer">在 WHMCS 打开</a></p></section>
       <section><h3>明细</h3><DataTable headers={["内容", "金额"]} numeric={[1]} empty={invoice.itemStamp ? "没有明细。" : "明细会在下次同步时取回。"} rows={items.map(i => [<span key="text" style={{ whiteSpace: "pre-line" }}>{i.text}</span>, showAmount(i.amount, invoice.currency)])}/></section>

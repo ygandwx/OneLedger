@@ -597,8 +597,13 @@ model LeaseLog {
   currency  String?
   detail    String   @default("")
   createdAt DateTime @default(now())
+  /// The WHMCS invoice a renewal was paid with.
+  invoiceId String?
+  invoice   WhmcsInvoice? @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
 
+  @@unique([leaseId, invoiceId])
   @@index([leaseId, createdAt])
+  @@index([invoiceId])
 }
 
 // The details of both sides are kept as signed, whatever changes later in the profile or the customer.
@@ -961,6 +966,7 @@ model WhmcsInvoice {
   items     String    @default("")
   stamp     String    @default("")
   itemStamp String    @default("")
+  renewals  LeaseLog[]
 
   @@unique([siteId, remoteId])
   @@index([status, issuedOn])

@@ -364,6 +364,14 @@ dl.facts dd { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .joint-leases .pick { display: flex; gap: 10px; align-items: flex-start; align-self: center; font-weight: 400; overflow-wrap: anywhere; }
 .joint-leases .pick input { width: 18px; height: 18px; margin: 2px 0 0; flex: none; }
 .joint-leases .pick small { display: block; }
+.invoice-picks { border: 1px solid var(--line-strong); border-radius: 6px; margin: 0 0 14px; padding: 4px 12px 8px; min-width: 0; }
+.invoice-picks ul { list-style: none; margin: 0; padding: 0; }
+.invoice-picks li + li, .invoice-picks details li { border-top: 1px solid var(--line); }
+.invoice-picks .pick { display: flex; flex-direction: row; gap: 10px; align-items: flex-start; padding: 8px 0; font-weight: 400; }
+.invoice-picks .pick input { width: 18px; height: 18px; margin: 2px 0 0; flex: none; }
+.invoice-picks .pick > span { min-width: 0; overflow-wrap: anywhere; }
+.invoice-picks .pick small { display: block; }
+.invoice-picks summary { padding: 8px 0; cursor: pointer; }
 @media (max-width: 640px) { .joint-leases li { grid-template-columns: 1fr 1fr; } .joint-leases .pick { grid-column: 1 / -1; } }
 
 /* What an uploaded table would change */

@@ -1,3 +1,5 @@
+import { periodEnd } from "./business-terms";
+import { addDays, validDate } from "./calendar";
 import { InvalidRecord } from "./invalid-record";
 import { groupDigits, MoneyDecimal } from "./money";
 
@@ -43,3 +45,25 @@ export function amountText(value: unknown) {
   if (!/^-?\d{1,18}(\.\d{1,12})?$/.test(text)) throw new InvalidRecord(`WHMCS 返回了无法识别的金额「${text.slice(0, 40)}」`);
   return new MoneyDecimal(text).toFixed();
 }
+
+export type InvoiceLine = { text: string; amount: string; from?: string; to?: string };
+/** An invoice a lease can be renewed with. `usedBy` holds the leases it already renewed. */
+export type RenewalInvoice = { id: string; name: string; currency: string; total: string; paidOn: string; booked: boolean; open: boolean; usedBy: string[]; lines: InvoiceLine[] };
+/** The days a line covers, written by WHMCS as (08/01/2027 - 07/02/2027) in the order of day, month and year chosen there. Nothing when that order cannot be told. */
+export function linePeriod(text: string): { from: string; to: string } | null {
+  const day = String.raw`(\d{1,4})[-/.](\d{1,2})[-/.](\d{1,4})`, found = new RegExp(String.raw`\(${day} - ${day}\)`).exec(text)?.slice(1);
+  if (!found) return null;
+  const read = (parts: string[], order: number[]) => { const [y, m, d] = order.map(i => parts[i]); return `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`; };
+  const all = [[2, 1, 0], [2, 0, 1], [0, 1, 2]].map(order => ({ from: read(found.slice(0, 3), order), to: read(found.slice(3), order) })).filter(p => validDate(p.from) && validDate(p.to) && p.from <= p.to);
+  const whole = all.filter(p => Array.from({ length: 36 }, (_, i) => periodEnd(p.from, i + 1)).includes(p.to)), left = whole.length ? whole : all;
+  return left.length && left.every(p => p.from === left[0].from && p.to === left[0].to) ? left[0] : null;
+}
+/** What renewing with an invoice comes to, when one of its lines takes over where the lease ends. A lease may end on the last day paid for or on the day after, and stays that way. */
+export function fitInvoice(lease: { expiresOn: string; amount: string; currency: string }, invoice: Pick<RenewalInvoice, "currency" | "lines">) {
+  const next = addDays(lease.expiresOn, 1), same = invoice.currency === lease.currency;
+  const due = invoice.lines.filter(l => l.from && l.to && l.to > lease.expiresOn && (l.from === next || l.from === lease.expiresOn));
+  const exact = due.find(l => same && lease.amount && Number(l.amount) === Number(lease.amount)), line = exact ?? due[0];
+  return line ? { expiresOn: line.from === next ? line.to! : addDays(line.to!, 1), amount: same && !exact && due.length === 1 ? line.amount : lease.amount, exact: Boolean(exact) } : null;
+}
+/** Whether everything an invoice covers was over by the time the lease ends. */
+export const paidBefore = (expiresOn: string, invoice: Pick<RenewalInvoice, "lines">) => { const ends = invoice.lines.flatMap(l => l.to ?? []); return ends.length > 0 && ends.every(to => to <= expiresOn); };

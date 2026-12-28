@@ -8,7 +8,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { PrismaClient } from "@prisma/client"
 import { ACTIONS, dayOf, listOf, plain, siteUrl, transport } from "../lib/whmcs-api"
-import { amountText, chargedFee, invoiceState, left, oddFee, ratedFee, readLog, sumAmounts, unexplained } from "../lib/whmcs-terms"
+import { amountText, chargedFee, fitInvoice, invoiceState, left, linePeriod, oddFee, paidBefore, ratedFee, readLog, sumAmounts, unexplained } from "../lib/whmcs-terms"
 import { balances } from "../lib/intercompany"
 import { mockStripe, mockWhmcs } from "./whmcs-mock"
 
@@ -427,4 +427,17 @@ test("以 Stripe 实收的币种、金额和扣费入账", async () => {
     await assert.rejects(lib.syncSite(site), /WHMCS 已同步，但 Stripe 密钥缺少权限/)
     assert.ok((await pending()).some(p => p.remoteId === 307))
   } finally { other.close(); await db.whmcsGateway.update({ where: { id: gateway }, data: { feeFrom: "账单" } }); await save({ dropStripeKey: "on" }, site) }
+})
+
+test("账单明细里的账期，与租用到期日对得上时算出新到期日", () => {
+  const period = (text: string) => { const p = linePeriod(text); return p && [p.from, p.to] }
+  assert.deepEqual([period("Server - a.example.com (08/01/2027 - 07/02/2027)\nOS"), period("Server (01/08/2027 - 02/07/2027)"), period("Server (2027-01-08 - 2027-02-07)")], [["2027-01-08", "2027-02-07"], ["2027-01-08", "2027-02-07"], ["2027-01-08", "2027-02-07"]])
+  // A broken month reads one way only; without that the order stays unknown.
+  assert.deepEqual([period("x (27/08/2026 - 01/10/2026)"), period("x (01/11/2026 - 31/11/2026)"), period("x (03/04/2027 - 07/08/2027)"), period("Payment Processing Fee")], [["2026-08-27", "2026-10-01"], null, null, null])
+  const invoice = (...lines: [string, string, string][]) => ({ currency: "USD", lines: lines.map(([from, to, amount]) => ({ text: "", from, to, amount })) }), lease = { expiresOn: "2027-01-07", amount: "50", currency: "USD" }
+  assert.deepEqual(fitInvoice(lease, invoice(["2027-01-08", "2027-02-07", "60"])), { expiresOn: "2027-02-07", amount: "60", exact: false })
+  // A lease noted as ending on the day of the next payment keeps doing so.
+  assert.deepEqual(fitInvoice({ ...lease, expiresOn: "2027-01-08" }, invoice(["2027-01-08", "2027-02-07", "60"], ["2027-01-08", "2027-04-07", "50.00"])), { expiresOn: "2027-04-08", amount: "50", exact: true })
+  assert.equal(fitInvoice(lease, invoice(["2026-12-08", "2027-01-07", "50"])), null)
+  assert.deepEqual([paidBefore("2027-01-07", invoice(["2026-12-08", "2027-01-07", "50"])), paidBefore("2027-01-07", invoice(["2027-01-20", "2027-02-19", "50"])), paidBefore("2027-01-07", { lines: [{ text: "", amount: "1" }] })], [true, false, false])
 })

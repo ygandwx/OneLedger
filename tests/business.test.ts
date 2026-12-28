@@ -235,3 +235,35 @@ test("同一用户的多份租用一起续费，有一份不行就都不改", as
   assert.equal(await renew("2027-02-10"), 2)
   assert.deepEqual((await db.leaseLog.findMany({ where: { action: "续费", detail: "转账" }, orderBy: { expiresOn: "asc" } })).map(l => [l.expiresOn, l.amount]), [["2027-01-31", 9950n], ["2027-02-10", null]])
 })
+
+test("用 WHMCS 账单续费，每份账单对一份租用只用一次，可以撤销", async () => {
+  const { leaseInvoices } = await import("../lib/lease-invoices")
+  await db.customer.create({ data: { id: "payer", name: "付款人" } })
+  await db.whmcsSite.create({ data: { id: "ws", name: "站点", url: "https://my.example.com", entityId: "co", categoryId: (await db.category.findFirstOrThrow({ where: { kind: "收入" } })).id, identifier: "x", secret: "x", startOn: "2026-01-01" } })
+  assert.equal(await leaseInvoices(db, "payer"), null)
+  await db.whmcsClient.createMany({ data: [{ siteId: "ws", remoteId: 1, name: "付款人", customerId: "payer" }, { siteId: "ws", remoteId: 2, name: "别人" }] })
+  const invoice = (remoteId: number, extra = {}) => db.whmcsInvoice.create({ data: { id: "wi" + remoteId, siteId: "ws", remoteId, clientId: 1, issuedOn: "2026-12-01", status: "Paid", currency: "USD", total: "99.5", items: JSON.stringify([{ text: "Server (01/01/2027 - 31/01/2027)\nOS", amount: "99.5" }]), ...extra } })
+  const pay = (remoteId: number, state = "待入账", extra = {}) => db.whmcsPayment.create({ data: { siteId: "ws", remoteId, invoiceId: remoteId, clientId: 1, date: "2026-12-20", currency: "USD", amountIn: "99.5", state, ...extra } })
+  await invoice(1); await pay(1)
+  await invoice(2, { clientId: 2 }); await pay(2)
+  await invoice(3, { status: "Unpaid" }); await invoice(4); await pay(4, "已忽略"); await invoice(5, { status: "Refunded" }); await pay(5)
+  const offered = (await leaseInvoices(db, "payer"))!
+  assert.deepEqual([offered.unpaid, offered.invoices.map(i => [i.name, i.booked, i.lines])], [1, [["#1", false, [{ text: "Server (01/01/2027 - 31/01/2027)", amount: "99.5", from: "2027-01-01", to: "2027-01-31" }]]]])
+  await resource("w1"); await resource("w2")
+  const [a, b] = [await lease({ customerId: "payer", expiresOn: "2026-12-31" }, ["w1"]), await lease({ customerId: "payer", expiresOn: "2026-12-31" }, ["w2"])]
+  const renew = (id: string, prior: string, expiresOn: string, invoiceId: string) => db.$transaction(tx => lib.renewLease(tx, id, form({ prior, expiresOn, amount: "99.5", invoiceId }), TODAY))
+  for (const other of ["wi2", "wi3", "wi4", "wi5", "none"]) await assert.rejects(renew(a.id, "2026-12-31", "2027-01-31", other), /不能用来续费/)
+  assert.equal(await renew(a.id, "2026-12-31", "2027-01-31", "wi1"), "2027-01-31")
+  await assert.rejects(renew(a.id, "2027-01-31", "2027-02-28", "wi1"), /已经给这份租用续过费/)
+  // One invoice may pay for several leases.
+  await renew(b.id, "2026-12-31", "2027-01-31", "wi1")
+  const log = await db.leaseLog.findFirstOrThrow({ where: { leaseId: a.id, action: "续费" } })
+  assert.deepEqual([log.invoiceId, log.detail], ["wi1", "WHMCS 账单 #1"])
+  await assert.rejects(db.$transaction(tx => lib.undoLeaseRenewal(tx, b.id, log.id, TODAY)), /最近一次/)
+  await assert.rejects(db.$transaction(tx => lib.undoLeaseRenewal(tx, a.id, log.id, "2027-01-20")), /保留天数/)
+  assert.equal(await db.$transaction(tx => lib.undoLeaseRenewal(tx, a.id, log.id, TODAY)), "2026-12-31")
+  await renew(a.id, "2026-12-31", "2027-01-31", "wi1")
+  // The history stays when the site is taken out.
+  await db.whmcsSite.delete({ where: { id: "ws" } })
+  assert.deepEqual((await db.leaseLog.findMany({ where: { leaseId: a.id, action: "续费" } })).map(l => [l.invoiceId, l.detail]), [[null, "WHMCS 账单 #1"]])
+})
