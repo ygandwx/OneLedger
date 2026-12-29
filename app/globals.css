@@ -204,6 +204,15 @@ td.fit small { white-space: normal; word-break: keep-all; }
 td small { display: block; line-height: 1.5; }
 .group-row td, .group-row:hover td { background: var(--head); padding-block: 8px; }
 .group-row div { display: flex; justify-content: space-between; align-items: center; gap: 8px 16px; flex-wrap: wrap; }
+.month { border-top: 1px solid var(--line); }
+.month-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 12px 20px; background: var(--head); }
+.month-head small { color: var(--muted); }
+.month-head .fold { color: var(--ink); font-weight: 600; }
+.month-head .fold::before { content: "▸"; margin-right: 8px; color: var(--muted); }
+.month-head .fold[aria-expanded=true]::before { content: "▾"; }
+.month-sums { margin-left: auto; display: grid; grid-template-columns: auto auto; gap: 2px 16px; text-align: right; font-size: 13px; }
+.month-sums > span { display: contents; }
+.fold-all { float: right; font-size: 13px; font-weight: 400; }
 .group-row strong { font-weight: 600; }
 /* Cards and accounts under a bank */
 .account-items { list-style: none; margin: 0; padding: 0; }
