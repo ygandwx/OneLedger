@@ -55,12 +55,12 @@ export const stillLent = (t: FundTotals) => t.lent - t.repaid;
 export async function readFunds(reader: Tx) {
   const people = await reader.card.findMany({ where: { type: PETTY_TYPE }, include: { entity: true }, orderBy: [{ entity: { name: "asc" } }, { name: "asc" }] });
   const ids = people.map(p => p.id), account = { include: { bank: true } } as const;
-  const [transfers, entries, merged] = await Promise.all([
+  const [transfers, entries, claimCompanies] = await Promise.all([
     reader.transfer.findMany({ where: { deleted: false, OR: [{ fromCardId: { in: ids } }, { toCardId: { in: ids } }] }, include: { fromCard: account, toCard: account, claims: { where: { deleted: false }, include: { refunds: { where: { deleted: false } } } } }, orderBy: [{ date: "desc" }, { createdAt: "desc" }] }),
     reader.expense.findMany({ where: { deleted: false, refundOfId: null, cardId: { in: ids } }, include: { website: true, category: true, refunds: { where: { deleted: false } }, claimTransfer: true, _count: { select: { files: { where: { archived: false } } } } }, orderBy: [{ date: "desc" }, { createdAt: "desc" }, { id: "desc" }] }),
-    reader.claimPayee.findMany(),
+    reader.claimCompany.findMany({ include: { payees: { orderBy: { payee: "asc" } } }, orderBy: { name: "asc" } }),
   ]);
-  return { people, transfers, entries, merged: new Map(merged.map(m => [m.payee, m.name])) };
+  return { people, transfers, entries, claimCompanies };
 }
 
 const company = async (tx: Tx, id: string) => {
@@ -91,18 +91,36 @@ export async function saveFund(tx: Tx, form: FormData, today: string) {
 const UNNAMED = "未填收款方";
 /** Whom a claim was paid to, as entered. */
 export const payeeOf = (e: { counterparty: string; notes: string; website: { name: string } | null }) => e.counterparty || e.website?.name || noteTitle(e.notes) || UNNAMED;
-/** Lists the payees of the ticked claims under one name, or, without a name, under their own again. It holds for all their claims, later ones too. */
-export async function mergePayees(tx: Tx, ids: string[], name: string | null) {
+export type ClaimCompanies = { id: string; name: string; payees: { payee: string }[] }[];
+/** Finds the custom company a payee is listed under. One that bears the company's own name belongs to it without being added. */
+export function companyFinder(companies: ClaimCompanies) {
+  const added = new Map(companies.flatMap(c => c.payees.map(p => [p.payee, c] as const))), named = new Map(companies.map(c => [c.name, c]));
+  return (payee: string) => added.get(payee) ?? named.get(payee);
+}
+/** Names a custom company, a new one without an id. */
+export async function saveClaimCompany(tx: Tx, id: string, name: string) {
+  if (!name) throw new InvalidRecord("请填写自定义公司的名称");
+  if (name === UNNAMED) throw new InvalidRecord("这个名称不能使用，请换一个");
+  if (await tx.claimCompany.count({ where: { name, id: { not: id } } })) throw new InvalidRecord(`已有自定义公司「${name}」，请换一个名称`);
+  return id ? tx.claimCompany.update({ where: { id }, data: { name } }) : tx.claimCompany.create({ data: { name } });
+}
+/** Lists the payees of the ticked claims under a custom company, or, without one, by themselves again. It holds for all their claims, later ones too. */
+export async function movePayees(tx: Tx, ids: string[], companyId: string | null) {
   const wanted = [...new Set(ids)];
   if (!wanted.length) throw new InvalidRecord("请先勾选凭证");
-  if (name === "") throw new InvalidRecord("请填写合并后的公司名称");
   const rows = await tx.expense.findMany({ where: { id: { in: wanted }, deleted: false, kind: "支出", refundOfId: null, card: { type: PETTY_TYPE } }, include: { website: true } });
   if (rows.length !== wanted.length) throw new InvalidRecord("部分凭证刚刚变化，请刷新核对");
   const payees = [...new Set(rows.map(payeeOf))];
-  if (name && payees.includes(UNNAMED)) throw new InvalidRecord("所选中有没填收款方的凭证，请先编辑补上收款方");
-  await tx.claimPayee.deleteMany({ where: { payee: { in: payees } } });
-  if (name) await tx.claimPayee.createMany({ data: payees.filter(payee => payee !== name).map(payee => ({ payee, name })) });
-  return payees.length;
+  if (companyId && payees.includes(UNNAMED)) throw new InvalidRecord("所选中有没填收款方的凭证，请先编辑补上收款方");
+  return placePayees(tx, payees, companyId);
+}
+export async function placePayees(tx: Tx, payees: string[], companyId: string | null) {
+  if (!payees.length) throw new InvalidRecord("请先勾选收款方");
+  if (companyId && !await tx.claimCompany.count({ where: { id: companyId } })) throw new InvalidRecord("找不到这家自定义公司，请刷新核对");
+  const { count } = await tx.claimPayee.deleteMany({ where: { payee: { in: payees } } });
+  if (companyId) await tx.claimPayee.createMany({ data: payees.map(payee => ({ payee, companyId })) });
+  else if (!count) throw new InvalidRecord("所选收款方没有加入自定义公司，或与自定义公司同名，不需要移出");
+  return companyId ? payees.length : count;
 }
 
 /** Says of several claims at once that they were accepted or sent back, or takes that back. */

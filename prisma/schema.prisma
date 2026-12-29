@@ -286,10 +286,19 @@ model Expense {
   @@index([claimTransferId])
 }
 
-/// A payee on claims that is listed under another name, together with others of that name. The entries themselves keep the payee on the invoice.
+/// A company of the person's own making, which payees on claims are listed under. The entries themselves keep the payee on the invoice.
+model ClaimCompany {
+  id     String       @id @default(cuid())
+  name   String       @unique
+  payees ClaimPayee[]
+}
+
 model ClaimPayee {
-  payee String @id
-  name  String
+  payee     String       @id
+  companyId String
+  company   ClaimCompany @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
 }
 
 // Money moved between two accounts in the ledger. Only the fee is spending.

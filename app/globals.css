@@ -435,6 +435,13 @@ dl.facts dd { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .import-rows .fill { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
 .import-rows .fill select { width: 180px; max-width: 100%; }
 .import-rows .sum { text-align: right; }
+.claim-tools { margin-bottom: 14px; }
+.claim-tools select, .claim-tools input { width: 200px; max-width: 100%; }
+.payee-list { list-style: none; margin: 0 0 14px; padding: 0; }
+.payee-list li { border-top: 1px solid var(--line); }
+.payee-list label { display: flex; flex-direction: row; align-items: flex-start; gap: 10px; padding: 9px 0; font-weight: 400; }
+.payee-list input { width: 18px; height: 18px; flex: none; }
+.payee-list small { display: block; color: var(--muted); }
 .import-rows .inside { margin-left: 32px; }
 @media (max-width: 640px) { .import-rows .inside { margin-left: 12px; } }
 .import-rows .fold { display: inline; min-height: 0; padding: 0; border: 0; background: none; color: var(--ink); font-weight: 600; text-align: left; white-space: normal; }

@@ -14,7 +14,7 @@ import { reviewFilings } from "@/lib/compliance";
 import { checkDomain, closeDomain, saveDomain } from "@/lib/domains";
 import { saveLoan, settleAdvances, sortTransfer } from "@/lib/intercompany";
 import { InvalidRecord } from "@/lib/invalid-record";
-import { markClaims, mergePayees, saveFund, savePerson } from "@/lib/petty-cash";
+import { markClaims, movePayees, placePayees, saveClaimCompany, saveFund, savePerson } from "@/lib/petty-cash";
 import { checkNetwork, saveAbuse } from "@/lib/network-check";
 import { isBack } from "@/lib/back";
 import { forgetTerm } from "@/lib/term-files";
@@ -74,8 +74,15 @@ export async function submitBusiness(_previous: string, form: FormData): Promise
         open = "";
         if (op === "person") { open = (await savePerson(tx, form)).id; notice = "已添加，可以登记领用或借款"; }
         else if (op === "move") { open = (await saveFund(tx, form, today)).id; notice = "已登记，转账记录里也会显示这一笔"; }
-        else if (op === "merge") { const name = value("name").slice(0, 100), count = await mergePayees(tx, form.getAll("ids").map(String), name); notice = `已将 ${count} 个收款方归到「${name}」，以后它们的新凭证也会自动归入`; }
-        else if (op === "split") notice = `已移出 ${await mergePayees(tx, form.getAll("ids").map(String), null)} 个收款方，恢复按原名称显示`;
+        else if (op === "company") { await saveClaimCompany(tx, id, value("name").slice(0, 100)); notice = id ? "名称已更新" : "已新建自定义公司，勾选凭证后可以加入"; }
+        else if (op === "dropCompany") notice = `已删除自定义公司「${(await tx.claimCompany.delete({ where: { id } })).name}」，凭证恢复按原收款方显示`;
+        else if (op === "dropPayees") notice = `已移出 ${await placePayees(tx, form.getAll("payees").map(String), null)} 个收款方`;
+        else if (op === "join") {
+          // A name typed again means the company that has it.
+          const name = value("name").slice(0, 100), wanted = value("companyId"), company = wanted === "new" ? await tx.claimCompany.findUnique({ where: { name } }) ?? await saveClaimCompany(tx, "", name) : await tx.claimCompany.findUnique({ where: { id: wanted } });
+          if (!company) throw new InvalidRecord("请选择自定义公司");
+          await movePayees(tx, form.getAll("ids").map(String), company.id);
+        } else if (op === "leave") await movePayees(tx, form.getAll("ids").map(String), null);
         else { const count = await markClaims(tx, op, form.getAll("ids").map(String), { on: value("on"), transferId: value("transferId"), note: value("note").slice(0, 200) }, today); notice = `已将 ${count} 笔${op === "accept" ? "标为已报销" : op === "reject" ? "退回，不再计入支出" : "恢复为待报销"}`; }
       } else if (kind === "template") {
         if (op === "save") { await saveTemplate(tx, id, form); notice = "模板已保存"; }
@@ -131,6 +138,8 @@ export async function submitBusiness(_previous: string, form: FormData): Promise
     throw error;
   }
   revalidatePath("/", "layout");
+  // The list is drawn again in place, for the next ones to be ticked.
+  if (kind === "fund" && (op === "join" || op === "leave")) return "";
   if (isBack(value("back"))) redirect(value("back") + "&" + new URLSearchParams({ notice }));
   redirect(pages[kind] + "?" + new URLSearchParams({ ...(kind === "plan" ? { view: "plans", ...(open && { plan: open }) } : open && { open }), notice }));
 }
