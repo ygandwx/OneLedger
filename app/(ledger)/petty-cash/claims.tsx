@@ -31,7 +31,7 @@ export function Claims({ rows, companies, repayments, today, back, empty }: { ro
   const tick = (list: ClaimRow[], on: boolean) => setTicks(old => ({ ...old, ...Object.fromEntries(list.map(r => [r.id, on ? mark(r) : ""])) }));
   const place = (op: "join" | "leave", form: FormData) => { form.set("kind", "fund"); form.set("op", op); const list = op === "leave" ? picked.filter(r => r.merged) : picked, to = target === "new" ? String(form.get("name")).trim() : companies.find(c => c.id === target)?.name;
     for (const r of list) form.append("ids", r.id);
-    const payees = new Set(list.map(r => r.payee)).size; startTransition(() => submitJoin({ form, done: op === "join" ? `已将 ${payees} 个收款方加入「${to}」，以后它们的新凭证也会自动归入。` : `已移出 ${payees} 个收款方，恢复按原名称显示。` })); };
+    const payees = new Set(list.map(r => r.payee)).size; startTransition(() => submitJoin({ form, done: op === "join" ? `已将 ${payees} 个收款方加入「${to}」` : `已移出 ${payees} 个收款方` })); };
   const row = (r: ClaimRow, inside = false) => <li key={r.id} className={inside ? "inside" : undefined}>
     <label className="pick"><input type="checkbox" aria-label={`${r.date} ${r.who} ${r.amount}`} checked={ticked(r)} onChange={e => tick([r], e.target.checked)}/></label>
     <div className="what">{!inside && <strong>{r.who}</strong>}{r.payee !== r.who && <span>{r.payee}</span>}<small>{r.date} · {r.person} · {r.about}</small>{r.more && <small>{r.more}</small>}
@@ -45,15 +45,15 @@ export function Claims({ rows, companies, repayments, today, back, empty }: { ro
       <strong className="sum">{total(list).map(t => <span key={t} style={{ display: "block" }}>{t}</span>)}</strong></li>{on && list.map(r => row(r, true))}</Fragment>; };
   const paid = repayments.filter(t => people.has(t.cardId));
   return <>{rows.length > 0 && <form className="claim-tools" onSubmit={event => { event.preventDefault(); place("join", new FormData(event.currentTarget)); }}>
-      <div className="toolbar"><div className="actions"><button type="button" className="secondary" onClick={() => tick(page, !all)}>{all ? "取消本页" : "勾选本页"}</button>
+      <button type="button" className="secondary" onClick={() => tick(page, !all)}>{all ? "取消本页" : "勾选本页"}</button>
         <button type="button" className="secondary" onClick={() => tick(rows, !whole)}>{!whole ? `勾选全部 ${rows.length} 笔` : "全部取消"}</button>
-        {folds.length > 0 && <button type="button" className="secondary" onClick={() => fold(open ? groups.map(([who]) => who) : groups.filter(([, list]) => list.length > 1).map(([who]) => who), !open)}>{open ? "全部折叠" : "全部展开"}</button>}</div>
-        <span role="status">{picked.length ? <>已选 {picked.length} 笔，共 <strong>{total(picked).join("、")}</strong></> : <span className="muted">勾选凭证后，可以加入自定义公司，或在下方标记报销</span>}</span></div>
-      <div className="actions"><select name="companyId" aria-label="自定义公司" required value={target} onChange={e => setTarget(e.target.value)}><option value="" disabled>选择自定义公司</option>{companies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}<option value="new">新建自定义公司…</option></select>
+        {folds.length > 0 && <button type="button" className="secondary" onClick={() => fold(open ? groups.map(([who]) => who) : groups.filter(([, list]) => list.length > 1).map(([who]) => who), !open)}>{open ? "全部折叠" : "全部展开"}</button>}
+        <span className="join"><select name="companyId" aria-label="自定义公司" required value={target} onChange={e => setTarget(e.target.value)}><option value="" disabled>选择自定义公司</option>{companies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}<option value="new">新建自定义公司…</option></select>
         {target === "new" && <input name="name" aria-label="新公司的名称" required maxLength={100} autoComplete="off" placeholder="名称，例如 京东"/>}
         <button className="secondary" disabled={joining || !picked.length || !target}>加入</button>
-        <button type="button" className="secondary" disabled={joining || !picked.some(r => r.merged)} onClick={() => place("leave", new FormData())}>移出</button>
-        {placed.error && <p role="alert" style={{ margin: 0 }}>{placed.error}</p>}{placed.done && !picked.length && <span role="status" className="muted">{placed.done}</span>}</div></form>}
+        <button type="button" className="secondary" disabled={joining || !picked.some(r => r.merged)} onClick={() => place("leave", new FormData())}>移出</button></span>
+        <span role="status">{picked.length ? <>已选 {picked.length} 笔，共 <strong>{total(picked).join("、")}</strong></> : <span className="muted">{placed.done}</span>}</span>
+        {placed.error && <p role="alert">{placed.error}</p>}</form>}
     <form onSubmit={event => { event.preventDefault(); const form = new FormData(event.currentTarget); for (const r of chosen) form.append("ids", r.id); startTransition(() => submit(form)); }}>
     <input type="hidden" name="kind" value="fund"/><input type="hidden" name="op" value={op}/><input type="hidden" name="back" value={back}/>
     <div ref={top}/>{rows.length ? <ul className="import-rows">{shown.map(([who, list]) => list.length > 1 ? group(who, list) : row(list[0]))}</ul> : <p className="empty">{empty}</p>}

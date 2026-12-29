@@ -54,13 +54,13 @@ export default async function PettyCash({ searchParams }: { searchParams: Promis
     {(claims.length > 0 || claimCompanies.length > 0) && <section className="panel flush"><h2>自定义公司 <small>{claimCompanies.length} 家</small><Link className="fold-all" href={at({ new: "company" })} scroll={false}>新建</Link></h2>
       <DataTable compact headers={["名称", "收款方", "凭证", "合计", "操作"]} numeric={[2, 3]} empty="还没有自定义公司。新建后，在下面勾选凭证，再选择公司加入。" rows={claimCompanies.map(c => { const list = within(c.id); return [<strong key="name">{c.name}</strong>, `${c.payees.length} 个`, `${list.length} 笔`, <span key="sum">{list.length ? sumOf(list).map(s => <span key={s} style={{ display: "block" }}>{s}</span>) : "—"}</span>,
         <span className="row-actions" key="open"><Link href={"/petty-cash?group=" + c.id} scroll={false}>查看凭证</Link><Link href={at({ manage: c.id })} scroll={false}>管理</Link></span>]; })}/></section>}
-    <FilterForm className="panel"><div className="grid">
+    <FilterForm className="panel">
+      <div className="search-row"><label>搜索<input type="search" name="q" defaultValue={field("q")} placeholder="收款方、发票号码、分类、备注或金额"/></label>{filters.size > 0 && <Link className="btn secondary" href="/petty-cash" scroll={false}>清空条件</Link>}</div>
+      <div className="grid tight">
       <label>人员<select name="person" defaultValue={chosen?.id ?? ""}><option value="">全部</option>{people.map(p => <option key={p.id} value={p.id}>{fullName(p)}</option>)}</select></label>
       <label>报销状态<select name="state" defaultValue={state}><option value="">全部</option>{CLAIM_STATES.map(s => <option key={s}>{s}</option>)}</select></label>
       <label>起始日期<input type="date" name="start" defaultValue={start}/></label><label>截止日期<input type="date" name="end" defaultValue={end}/></label>
-      <label>自定义公司<select name="group" defaultValue={group}><option value="">全部</option><option value="none">未加入</option>{claimCompanies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
-      <label>搜索<input type="search" name="q" defaultValue={field("q")} placeholder="收款方、发票号码、分类、备注或金额"/></label></div>
-      {filters.size > 0 && <div className="actions" style={{ marginTop: 14 }}><Link className="btn secondary" href="/petty-cash" scroll={false}>清空条件</Link></div>}</FilterForm>
+      <label>自定义公司<select name="group" defaultValue={group}><option value="">全部</option><option value="none">未加入</option>{claimCompanies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label></div></FilterForm>
     <section className="panel"><h2>垫付凭证 <small>{shown.length} 笔，{new Set(shown.map(nameOf)).size} 家公司或个人</small></h2>
       <Claims today={today} companies={claimCompanies.map(c => ({ id: c.id, name: c.name }))} back={"/petty-cash?" + filters} empty={filters.size ? "没有符合条件的凭证。" : "还没有垫付凭证。记支出时，把支付账户选为这个人的备用金账户，就会出现在这里。"}
         repayments={transfers.filter(t => holder.has(t.toCardId) && fundKind(t.fundKind) !== "借款").map(t => ({ id: t.id, cardId: t.toCardId, label: `${t.date} ${fundKind(t.fundKind)} ${money(t.toAmount, t.toCurrency)}` }))}
