@@ -56,7 +56,7 @@ export default async function PettyCash({ searchParams }: { searchParams: Promis
       <label>起始日期<input type="date" name="start" defaultValue={start}/></label><label>截止日期<input type="date" name="end" defaultValue={end}/></label>
       <label className="wide">搜索<input type="search" name="q" defaultValue={field("q")} placeholder="收款方、发票号码、分类、备注或金额"/></label></div>
       {filters.size > 0 && <div className="actions" style={{ marginTop: 14 }}><Link className="btn secondary" href="/petty-cash" scroll={false}>清空条件</Link></div>}</FilterForm>
-    <section className="panel"><h2>垫付凭证 <small>{shown.length} 笔</small></h2>
+    <section className="panel"><h2>垫付凭证 <small>{shown.length} 笔，{new Set(shown.map(nameOf)).size} 家公司或个人</small></h2>
       <Claims today={today} back={"/petty-cash?" + filters} empty={filters.size ? "没有符合条件的凭证。" : "还没有垫付凭证。记支出时，把支付账户选为这个人的备用金账户，就会出现在这里。"}
         repayments={transfers.filter(t => holder.has(t.toCardId) && fundKind(t.fundKind) !== "借款").map(t => ({ id: t.id, cardId: t.toCardId, label: `${t.date} ${fundKind(t.fundKind)} ${money(t.toAmount, t.toCurrency)}` }))}
         rows={shown.map(e => { const amount = claimAmount(e); return { id: e.id, cardId: e.cardId!, person: fullName(holder.get(e.cardId!)!), date: e.date, who: nameOf(e), amount: money(amount, e.bookedCurrency), value: String(amount), currency: e.bookedCurrency, state: claimState(e), files: e._count.files,
