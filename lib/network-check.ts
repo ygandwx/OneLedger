@@ -1,13 +1,9 @@
 import { resolveNs, reverse } from "node:dns/promises";
-import type { Prisma } from "@prisma/client";
-import { readField } from "./business";
-import { validDate } from "./calendar";
 import { db } from "./db";
 import { InvalidRecord } from "./invalid-record";
-import { networksOverlap, readBlock, readNetwork } from "./network";
+import { readBlock, readNetwork } from "./network";
 import { getJson, isPublicAddress, netProblem } from "./public-net";
 
-export const ABUSE_TYPES = ["垃圾邮件", "攻击或扫描", "钓鱼或恶意软件", "版权投诉", "其他"] as const;
 export type Origin = { asn: number; holder: string; rpki: string };
 export const rpkiText: Record<string, string> = { valid: "有效", invalid_asn: "无效，ASN 不符", invalid_length: "无效，前缀过长", unknown: "未签发 ROA" };
 const registries: Record<string, string> = { ripe: "RIPE NCC（欧洲、中东）", apnic: "APNIC（亚太）", arin: "ARIN（北美）", lacnic: "LACNIC（拉美）", afrinic: "AFRINIC（非洲）" };
@@ -58,17 +54,4 @@ export async function checkNetwork(id: string) {
     abuseContact: (contact?.abuse_contacts ?? []).join("、").slice(0, 500), reverseDns: dns ?? "", problem: [...new Set(problems)].join("；").slice(0, 500) };
   await db.networkCheck.upsert({ where: { resourceId: id }, create: { resourceId: id, ...data }, update: data });
   return data.problem;
-}
-
-export async function saveAbuse(tx: Prisma.TransactionClient, id: string, resourceId: string, form: FormData) {
-  const resource = await tx.resource.findUniqueOrThrow({ where: { id: resourceId } });
-  const receivedOn = readField(form, "receivedOn"), handledOn = readField(form, "handledOn") || null, type = readField(form, "type"), typed = readField(form, "address", 100);
-  if (!validDate(receivedOn) || (handledOn && !validDate(handledOn))) throw new InvalidRecord("请填写有效的日期");
-  if (handledOn && handledOn < receivedOn) throw new InvalidRecord("处理日期不能早于收到日期");
-  if (!ABUSE_TYPES.some(t => t === type)) throw new InvalidRecord("请选择投诉类型");
-  const address = typed && readNetwork(typed);
-  if (address && !networksOverlap(address, resource.address)) throw new InvalidRecord(`${address} 不在 ${resource.address} 内，请核对`);
-  const data = { receivedOn, handledOn, type, address, reporter: readField(form, "reporter"), detail: readField(form, "detail", 5000), result: readField(form, "result", 1000) };
-  if (!id) return tx.abuseReport.create({ data: { ...data, resourceId } });
-  if (!(await tx.abuseReport.updateMany({ where: { id, resourceId }, data })).count) throw new InvalidRecord("找不到这条投诉，请刷新核对");
 }

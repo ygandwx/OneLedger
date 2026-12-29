@@ -15,7 +15,8 @@ import { checkDomain, closeDomain, saveDomain } from "@/lib/domains";
 import { saveLoan, settleAdvances, sortTransfer } from "@/lib/intercompany";
 import { InvalidRecord } from "@/lib/invalid-record";
 import { markClaims, movePayees, placePayees, saveClaimCompany, saveFund, savePerson } from "@/lib/petty-cash";
-import { checkNetwork, saveAbuse } from "@/lib/network-check";
+import { saveAbuse } from "@/lib/abuse";
+import { checkNetwork } from "@/lib/network-check";
 import { isBack } from "@/lib/back";
 import { forgetTerm } from "@/lib/term-files";
 import { deleteFee, linkPayment, readTarget, saveFee, undoFinish, unlinkPayment } from "@/lib/terms";
@@ -34,8 +35,8 @@ export async function submitBusiness(_previous: string, form: FormData): Promise
     await db.$transaction(async tx => {
       if (kind === "abuse") {
         const resource = value("resourceId"); open = resource;
-        if (op === "save") { await saveAbuse(tx, id, resource, form); notice = id ? "投诉记录已更新" : "已记录投诉"; }
-        else if (op === "delete") { open = (await tx.abuseReport.delete({ where: { id } })).resourceId; notice = "已删除这条投诉记录"; }
+        if (op === "save") { await saveAbuse(tx, id, resource, form); notice = id ? "滥用记录已更新" : "已添加滥用记录"; }
+        else if (op === "delete") { open = (await tx.abuseReport.delete({ where: { id } })).resourceId; notice = "已删除这条滥用记录"; }
         else throw new InvalidRecord("无效操作");
       } else if (kind === "bill") {
         if (op === "save") { open = (await saveBill(tx, id, form)).id; notice = id ? "账单已更新" : "账单已生成，可下载 PDF 发给用户"; }
@@ -141,5 +142,5 @@ export async function submitBusiness(_previous: string, form: FormData): Promise
   // The list is drawn again in place, for the next ones to be ticked.
   if (kind === "fund" && (op === "join" || op === "leave")) return "";
   if (isBack(value("back"))) redirect(value("back") + "&" + new URLSearchParams({ notice }));
-  redirect(pages[kind] + "?" + new URLSearchParams({ ...(kind === "plan" ? { view: "plans", ...(open && { plan: open }) } : open && { open }), notice }));
+  redirect(pages[kind] + "?" + new URLSearchParams({ ...(kind === "plan" ? { view: "plans", ...(open && { plan: open }) } : open && { open }), ...(kind === "abuse" && { abuse: "list" }), notice }));
 }

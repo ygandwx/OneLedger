@@ -14,14 +14,14 @@ process.env.DATABASE_URL = "file:" + join(root, "ledger.db")
 process.env.TZ = "Asia/Shanghai"
 const TODAY = "2026-12-24"
 let db: PrismaClient
-let lib: typeof import("../lib/compliance") & typeof import("../lib/domains") & typeof import("../lib/network-check") & typeof import("../lib/due-items") & typeof import("../lib/business") & typeof import("../lib/files")
+let lib: typeof import("../lib/compliance") & typeof import("../lib/domains") & typeof import("../lib/network-check") & typeof import("../lib/abuse") & typeof import("../lib/due-items") & typeof import("../lib/business") & typeof import("../lib/files")
 function form(values: Record<string, string>) { const data = new FormData(); for (const [key, value] of Object.entries(values)) data.set(key, value); return data }
 
 before(async () => {
   writeFileSync(join(root, "ledger.db"), "")
   execFileSync("npx", ["prisma", "migrate", "deploy"], { env: process.env, stdio: "pipe" })
   ;({ db } = await import("../lib/db"))
-  lib = { ...await import("../lib/compliance"), ...await import("../lib/domains"), ...await import("../lib/network-check"), ...await import("../lib/due-items"), ...await import("../lib/business"), ...await import("../lib/files") }
+  lib = { ...await import("../lib/compliance"), ...await import("../lib/domains"), ...await import("../lib/network-check"), ...await import("../lib/abuse"), ...await import("../lib/due-items"), ...await import("../lib/business"), ...await import("../lib/files") }
   await db.entity.create({ data: { id: "uk", type: "公司", name: "示例", profile: { create: { fullName: "Example Ltd", jurisdiction: "英国", incorporationDate: "2024-12-04", fiscalYearEnd: "12-31" } } } })
   await db.entity.create({ data: { id: "co2", type: "公司", name: "乙" } })
 })
@@ -115,4 +115,32 @@ test("IP 的反向区域、投诉记录和 LOA，合并子网时保留", async (
   await assert.rejects(db.$transaction(tx => lib.deleteBusiness(tx, "resource", b.id)), /归档/)
   assert.deepEqual(await db.$transaction(tx => lib.mergeResource(tx, block.id)), { merged: 4, archived: 2 })
   assert.deepEqual([await db.abuseReport.count(), await db.storedFile.count({ where: { resourceId: b.id } })], [1, 1])
+})
+
+test("滥用记录能找到当时的用户，不管地址段有没有拆分", async () => {
+  const who = (id: string) => ({ lease: { customer: { id, name: id } }, leaseId: "l-" + id })
+  const blocks = [
+    { id: "whole", address: "203.0.113.0/24", uses: [{ ...who("old"), startsOn: "2026-01-01", releasedOn: "2026-03-01" }] },
+    { id: "part", address: "203.0.113.64/26", uses: [{ ...who("new"), startsOn: "2026-04-01", releasedOn: null }] },
+  ]
+  const report = { resourceId: "whole", receivedOn: "2026-05-01", address: "203.0.113.70", userName: "", customer: null, resource: { address: "203.0.113.0/24" } }
+  assert.equal(lib.abuserOf(report, blocks)?.name, "new")
+  assert.equal(lib.abuserOf({ ...report, receivedOn: "2026-02-01" }, blocks)?.name, "old")
+  assert.equal(lib.abuserOf({ ...report, address: "203.0.113.9" }, blocks), null)
+  assert.equal(lib.abuserOf({ ...report, address: "" }, blocks), null)
+  assert.deepEqual(lib.abuserOf({ ...report, userName: "someone@example.com" }, blocks), { name: "someone@example.com" })
+  assert.deepEqual(lib.abuserOf({ ...report, customer: { id: "x", name: "选定" } }, blocks), { id: "x", name: "选定" })
+  assert.deepEqual([lib.abuseConcerns(report, blocks[0]), lib.abuseConcerns(report, blocks[1]), lib.abuseConcerns({ ...report, address: "" }, blocks[1]), lib.abuseConcerns({ ...report, resourceId: "part", address: "", resource: blocks[1] }, blocks[0])], [true, true, false, true])
+
+  const block = await db.resource.create({ data: { entityId: "uk", type: "IP 地址", name: "198.18.0.0/24", address: "198.18.0.0/24" } }), user = await db.customer.create({ data: { name: "示例用户" } })
+  const save = (values: Record<string, string>) => db.$transaction(tx => lib.saveAbuse(tx, "", block.id, form({ receivedOn: "2026-12-02", type: "漏洞或被入侵", address: "198.18.0.8", ...values })))
+  await assert.rejects(save({ user: "other" }), /名称或邮箱/)
+  await assert.rejects(save({ user: "missing" }), /有效的用户/)
+  await assert.rejects(save({ address: "198.18.0.0/23" }), /不在/)
+  await save({ user: user.id, userName: "不会保存" })
+  await save({ user: "other", userName: "someone@example.com" })
+  const saved = (await lib.readAbuse()).filter(a => a.resourceId === block.id)
+  assert.deepEqual(saved.map(a => a.abuser?.name).sort(), ["someone@example.com", "示例用户"])
+  assert.equal(saved.find(a => a.customerId)?.userName, "")
+  await assert.rejects(db.$transaction(tx => lib.deleteBusiness(tx, "customer", user.id)), /滥用记录/)
 })

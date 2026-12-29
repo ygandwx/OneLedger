@@ -561,6 +561,7 @@ model Customer {
   bills        Bill[]
   whmcsClients WhmcsClient[]
   billPlans BillPlan[]
+  abuse        AbuseReport[]
 }
 
 // A server, a block of addresses or anything else a subject lets. Whether it is free follows from its uses.
@@ -759,7 +760,7 @@ model NetworkCheck {
   problem      String   @default("")
 }
 
-// Who was renting the address at the time follows from its uses.
+// Who abused an address. Without a user or a name it is whoever rented the address that day, which follows from its uses.
 model AbuseReport {
   id         String   @id @default(cuid())
   resourceId String
@@ -772,8 +773,12 @@ model AbuseReport {
   handledOn  String?
   result     String   @default("")
   createdAt  DateTime @default(now())
+  customerId String?
+  customer   Customer? @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  userName   String   @default("")
 
   @@index([resourceId, receivedOn])
+  @@index([customerId])
 }
 
 // Sent to a customer to ask for payment. Marking one paid never records income. Both sides are kept as printed.

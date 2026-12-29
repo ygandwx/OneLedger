@@ -357,12 +357,12 @@ export async function archiveBusiness(tx: Tx, kind: "customer" | "resource" | "c
 export async function deleteBusiness(tx: Tx, kind: "customer" | "resource" | "contract", id: string) {
   if (kind === "customer") {
     const { _count: n } = await tx.customer.findUniqueOrThrow({ where: { id }, select: { _count: true } });
-    if (n.leases + n.contracts + n.bills) throw new InvalidRecord("该用户已有租用记录、合同或账单，需保留历史，请改用归档");
+    if (n.leases + n.contracts + n.bills + n.abuse) throw new InvalidRecord("该用户已有租用记录、合同、账单或滥用记录，需保留历史，请改用归档");
     return (await tx.customer.delete({ where: { id } })).name;
   }
   if (kind === "resource") {
     const { _count: n } = await tx.resource.findUniqueOrThrow({ where: { id }, select: { _count: true } });
-    if (n.uses + n.contracts + n.files + n.abuse) throw new InvalidRecord("该资源已有租用记录、合同、文件或投诉，需保留历史，请改用归档");
+    if (n.uses + n.contracts + n.files + n.abuse) throw new InvalidRecord("该资源已有租用记录、合同、文件或滥用记录，需保留历史，请改用归档");
     return (await tx.resource.delete({ where: { id } })).name;
   }
   if (await tx.storedFile.count({ where: { contractId: id } })) throw new InvalidRecord("该合同已上传文件，请改用归档。确实要删除时，先在「文件与发票」归档并永久删除这些文件");
