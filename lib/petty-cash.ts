@@ -102,7 +102,14 @@ export async function saveClaimCompany(tx: Tx, id: string, name: string) {
   if (!name) throw new InvalidRecord("请填写自定义公司的名称");
   if (name === UNNAMED) throw new InvalidRecord("这个名称不能使用，请换一个");
   if (await tx.claimCompany.count({ where: { name, id: { not: id } } })) throw new InvalidRecord(`已有自定义公司「${name}」，请换一个名称`);
-  return id ? tx.claimCompany.update({ where: { id }, data: { name } }) : tx.claimCompany.create({ data: { name } });
+  if (!id) return tx.claimCompany.create({ data: { name } });
+  // A payee listed here only because it bears the old name stays, now as one that was added.
+  const { name: before } = await tx.claimCompany.findUniqueOrThrow({ where: { id } });
+  if (before !== name && !await tx.claimPayee.count({ where: { payee: before } })) {
+    const claims = await tx.expense.findMany({ where: { deleted: false, kind: "支出", refundOfId: null, card: { type: PETTY_TYPE } }, select: { counterparty: true, notes: true, website: { select: { name: true } } } });
+    if (claims.some(e => payeeOf(e) === before)) await tx.claimPayee.create({ data: { payee: before, companyId: id } });
+  }
+  return tx.claimCompany.update({ where: { id }, data: { name } });
 }
 /** Lists the payees of the ticked claims under a custom company, or, without one, by themselves again. It holds for all their claims, later ones too. */
 export async function movePayees(tx: Tx, ids: string[], companyId: string | null) {

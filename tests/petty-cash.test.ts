@@ -58,6 +58,12 @@ test("收款方可以加入自定义公司，也可以移出", async () => {
   await assert.rejects(move([a], null), /不需要移出/)
   const at = lib.companyFinder((await lib.readFunds(db)).claimCompanies)
   assert.deepEqual(["乙子公司", "新名称", "甲子公司"].map(p => at(p)?.name), ["另一家", "新名称", undefined])
+  // A payee that bears the company's name stays when the company gets another one, unless it is listed elsewhere.
+  const same = await save("", "甲子公司"); await save(same.id, "甲集团")
+  assert.deepEqual((await listed()).甲集团, ["甲子公司"])
+  await save(same.id, "乙子公司"); await save(same.id, "甲集团")
+  assert.deepEqual(await listed(), { 另一家: ["乙子公司"], 新名称: [], 甲集团: ["甲子公司"] })
+  await db.claimCompany.delete({ where: { id: same.id } })
   await db.claimCompany.delete({ where: { id: other.id } })
   assert.equal(await db.claimPayee.count(), 0)
   await db.claimCompany.deleteMany(); await db.expense.deleteMany({ where: { id: { in: [a, again, b, none] } } })
