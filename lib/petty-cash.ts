@@ -4,6 +4,7 @@ import { validDate } from "./calendar";
 import { entryNet } from "./expense-form";
 import { InvalidRecord } from "./invalid-record";
 import { isMainland } from "./jurisdictions";
+import { noteTitle } from "./notes";
 import { PETTY_TYPE } from "./records";
 import { settleLinked } from "./terms";
 import { fundKind } from "./transfer";
@@ -54,11 +55,12 @@ export const stillLent = (t: FundTotals) => t.lent - t.repaid;
 export async function readFunds(reader: Tx) {
   const people = await reader.card.findMany({ where: { type: PETTY_TYPE }, include: { entity: true }, orderBy: [{ entity: { name: "asc" } }, { name: "asc" }] });
   const ids = people.map(p => p.id), account = { include: { bank: true } } as const;
-  const [transfers, entries] = await Promise.all([
+  const [transfers, entries, merged] = await Promise.all([
     reader.transfer.findMany({ where: { deleted: false, OR: [{ fromCardId: { in: ids } }, { toCardId: { in: ids } }] }, include: { fromCard: account, toCard: account, claims: { where: { deleted: false }, include: { refunds: { where: { deleted: false } } } } }, orderBy: [{ date: "desc" }, { createdAt: "desc" }] }),
     reader.expense.findMany({ where: { deleted: false, refundOfId: null, cardId: { in: ids } }, include: { website: true, category: true, refunds: { where: { deleted: false } }, claimTransfer: true, _count: { select: { files: { where: { archived: false } } } } }, orderBy: [{ date: "desc" }, { createdAt: "desc" }, { id: "desc" }] }),
+    reader.claimPayee.findMany(),
   ]);
-  return { people, transfers, entries };
+  return { people, transfers, entries, merged: new Map(merged.map(m => [m.payee, m.name])) };
 }
 
 const company = async (tx: Tx, id: string) => {
@@ -84,6 +86,23 @@ export async function saveFund(tx: Tx, form: FormData, today: string) {
   await tx.transfer.create({ data: { date, type: "其他", fundKind: kind, fromCardId: out ? account.id : person.id, toCardId: out ? person.id : account.id, fromAmount: amount, fromCurrency: person.currency, toAmount: amount, toCurrency: person.currency,
     reference: readField(form, "reference"), notes: readField(form, "notes", 5000) } });
   return person;
+}
+
+const UNNAMED = "未填收款方";
+/** Whom a claim was paid to, as entered. */
+export const payeeOf = (e: { counterparty: string; notes: string; website: { name: string } | null }) => e.counterparty || e.website?.name || noteTitle(e.notes) || UNNAMED;
+/** Lists the payees of the ticked claims under one name, or, without a name, under their own again. It holds for all their claims, later ones too. */
+export async function mergePayees(tx: Tx, ids: string[], name: string | null) {
+  const wanted = [...new Set(ids)];
+  if (!wanted.length) throw new InvalidRecord("请先勾选凭证");
+  if (name === "") throw new InvalidRecord("请填写合并后的公司名称");
+  const rows = await tx.expense.findMany({ where: { id: { in: wanted }, deleted: false, kind: "支出", refundOfId: null, card: { type: PETTY_TYPE } }, include: { website: true } });
+  if (rows.length !== wanted.length) throw new InvalidRecord("部分凭证刚刚变化，请刷新核对");
+  const payees = [...new Set(rows.map(payeeOf))];
+  if (name && payees.includes(UNNAMED)) throw new InvalidRecord("所选中有没填收款方的凭证，请先编辑补上收款方");
+  await tx.claimPayee.deleteMany({ where: { payee: { in: payees } } });
+  if (name) await tx.claimPayee.createMany({ data: payees.filter(payee => payee !== name).map(payee => ({ payee, name })) });
+  return payees.length;
 }
 
 /** Says of several claims at once that they were accepted or sent back, or takes that back. */

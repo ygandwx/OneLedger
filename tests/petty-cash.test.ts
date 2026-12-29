@@ -42,6 +42,22 @@ test("备用金、报销款和借款分开计算，合计等于账户余额", as
   assert.deepEqual(await stand(), [94000, 0, 30000])
 })
 
+test("几个收款方可以合并成自定义公司，也可以移出", async () => {
+  const merge = (ids: string[], name: string | null) => db.$transaction(tx => lib.mergePayees(tx, ids, name)), names = async () => Object.fromEntries((await lib.readFunds(db)).merged)
+  const [a, again, b, c, none] = [await spend(1n, { counterparty: "示例世纪公司" }), await spend(1n, { counterparty: "示例世纪公司" }), await spend(1n, { counterparty: "示例金禾公司" }), await spend(1n, { counterparty: "示例出行公司" }), await spend(1n)]
+  await assert.rejects(merge([], "示例"), /勾选/); await assert.rejects(merge([a], ""), /名称/); await assert.rejects(merge([a, "gone"], "示例"), /变化/); await assert.rejects(merge([a, none], "示例"), /没填收款方/)
+  assert.equal(await merge([a, again, b], "示例"), 2)
+  assert.deepEqual(await names(), { 示例世纪公司: "示例", 示例金禾公司: "示例" })
+  // The entries keep the payee on the invoice.
+  assert.equal((await db.expense.findUniqueOrThrow({ where: { id: a } })).counterparty, "示例世纪公司")
+  // One more joins, all of them get another name, which may be that of one of them, and one leaves.
+  await merge([c], "示例"); await merge([a, b, c], "示例出行公司")
+  assert.deepEqual(await names(), { 示例世纪公司: "示例出行公司", 示例金禾公司: "示例出行公司" })
+  await merge([again], null)
+  assert.deepEqual(await names(), { 示例金禾公司: "示例出行公司" })
+  await db.expense.deleteMany({ where: { id: { in: [a, again, b, c, none] } } })
+})
+
 test("垫付默认待报销，可批量标为已报销、退回和恢复", async () => {
   const [a, b, c, unsure, refunded] = [await spend(20000n), await spend(30000n, { fee: 50n }), await spend(4000n), await spend(700n, { status: "待确认" }), await spend(800n)]
   await db.expense.create({ data: { ...(await db.expense.findUniqueOrThrow({ where: { id: refunded } })), id: "back", refundOfId: refunded, originalAmount: -800n, bookedAmount: -800n, status: "已退款" } })

@@ -442,7 +442,7 @@ dl.facts dd { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .import-rows .fold[aria-expanded=true]::before { content: "▾"; }
 .import-rows .fold:hover { color: var(--brand); }
 .import-rows .state { display: inline-flex; align-items: center; gap: 6px; margin: 4px 14px 0 0; }
-.import-rows .what .state .badge { margin-top: 0; }
+.import-rows .what .state .badge { margin-top: 0; white-space: nowrap; flex-shrink: 0; }
 .import-rows .sum .fee { display: block; }
 .import-rows .fill select[aria-label=收款账户] { width: 300px; }
 .table-wrap .row-actions:has(button.secondary) { align-items: center; }

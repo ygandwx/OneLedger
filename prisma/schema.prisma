@@ -286,6 +286,12 @@ model Expense {
   @@index([claimTransferId])
 }
 
+/// A payee on claims that is listed under another name, together with others of that name. The entries themselves keep the payee on the invoice.
+model ClaimPayee {
+  payee String @id
+  name  String
+}
+
 // Money moved between two accounts in the ledger. Only the fee is spending.
 model Transfer {
   id           String   @id @default(cuid())

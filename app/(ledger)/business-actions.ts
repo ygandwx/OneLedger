@@ -14,7 +14,7 @@ import { reviewFilings } from "@/lib/compliance";
 import { checkDomain, closeDomain, saveDomain } from "@/lib/domains";
 import { saveLoan, settleAdvances, sortTransfer } from "@/lib/intercompany";
 import { InvalidRecord } from "@/lib/invalid-record";
-import { markClaims, saveFund, savePerson } from "@/lib/petty-cash";
+import { markClaims, mergePayees, saveFund, savePerson } from "@/lib/petty-cash";
 import { checkNetwork, saveAbuse } from "@/lib/network-check";
 import { isBack } from "@/lib/back";
 import { forgetTerm } from "@/lib/term-files";
@@ -74,6 +74,8 @@ export async function submitBusiness(_previous: string, form: FormData): Promise
         open = "";
         if (op === "person") { open = (await savePerson(tx, form)).id; notice = "已添加，可以登记领用或借款"; }
         else if (op === "move") { open = (await saveFund(tx, form, today)).id; notice = "已登记，转账记录里也会显示这一笔"; }
+        else if (op === "merge") { const name = value("name").slice(0, 100), count = await mergePayees(tx, form.getAll("ids").map(String), name); notice = `已将 ${count} 个收款方归到「${name}」，以后它们的新凭证也会自动归入`; }
+        else if (op === "split") notice = `已移出 ${await mergePayees(tx, form.getAll("ids").map(String), null)} 个收款方，恢复按原名称显示`;
         else { const count = await markClaims(tx, op, form.getAll("ids").map(String), { on: value("on"), transferId: value("transferId"), note: value("note").slice(0, 200) }, today); notice = `已将 ${count} 笔${op === "accept" ? "标为已报销" : op === "reject" ? "退回，不再计入支出" : "恢复为待报销"}`; }
       } else if (kind === "template") {
         if (op === "save") { await saveTemplate(tx, id, form); notice = "模板已保存"; }

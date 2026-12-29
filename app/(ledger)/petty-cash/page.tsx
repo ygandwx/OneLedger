@@ -12,9 +12,8 @@ import { db } from "@/lib/db";
 import { entryNet } from "@/lib/expense-form";
 import { isMainland } from "@/lib/jurisdictions";
 import { formatMoney } from "@/lib/money";
-import { noteTitle } from "@/lib/notes";
 import { accountName } from "@/lib/payment";
-import { claimAmount, claimState, CLAIM_STATES, FUND_ACTIONS, type FundTotals, fundTotals, readFunds, stillHeld, stillLent } from "@/lib/petty-cash";
+import { claimAmount, claimState, CLAIM_STATES, FUND_ACTIONS, type FundTotals, fundTotals, payeeOf, readFunds, stillHeld, stillLent } from "@/lib/petty-cash";
 import { PETTY_TYPE } from "@/lib/records";
 import { fundKind } from "@/lib/transfer";
 import { Claims } from "./claims";
@@ -25,7 +24,7 @@ const money = (amount: bigint, currency: string) => formatMoney(amount, currency
 export default async function PettyCash({ searchParams }: { searchParams: Promise<Query> }) {
   await requireUser();
   const query = await searchParams, today = todayLocal(), field = (key: string) => typeof query[key] === "string" ? query[key] : "";
-  const [{ people, transfers, entries }, entities] = await Promise.all([readFunds(db), db.entity.findMany({ where: { type: "公司", archived: false }, include: { profile: { select: { jurisdiction: true } } }, orderBy: { name: "asc" } })]);
+  const [{ people, transfers, entries, merged }, entities] = await Promise.all([readFunds(db), db.entity.findMany({ where: { type: "公司", archived: false }, include: { profile: { select: { jurisdiction: true } } }, orderBy: { name: "asc" } })]);
   const companies = entities.filter(e => isMainland({ type: e.type, jurisdiction: e.profile?.jurisdiction })), several = new Set(people.map(p => p.entityId)).size > 1;
   const personName = (p: typeof people[number]) => p.accountHolder || p.name, fullName = (p: typeof people[number]) => personName(p) + (several ? " · " + p.entity.name : "");
   const standing = people.map(person => ({ person, sums: fundTotals(person.id, transfers, entries) })).filter(({ person, sums }) => !person.archived || sums.some(s => stillHeld(s) || s.waiting || stillLent(s)));
@@ -35,10 +34,10 @@ export default async function PettyCash({ searchParams }: { searchParams: Promis
 
   const chosen = people.find(p => p.id === field("person")), state = CLAIM_STATES.find(s => s === field("state")) ?? "", start = field("start"), end = field("end"), search = field("q").trim().toLowerCase();
   const filters = new URLSearchParams(Object.entries({ person: chosen?.id ?? "", state, start, end, q: field("q") }).filter(([, value]) => value)), at = (panel: Record<string, string> = {}) => { const next = new URLSearchParams(filters); for (const [key, value] of Object.entries(panel)) next.set(key, value); return "/petty-cash" + (next.size ? "?" + next : ""); };
-  const nameOf = (e: typeof entries[number]) => e.counterparty || e.website?.name || noteTitle(e.notes) || "未填收款方", holder = new Map(people.map(p => [p.id, p]));
+  const nameOf = (e: typeof entries[number]) => merged.get(payeeOf(e)) ?? payeeOf(e), holder = new Map(people.map(p => [p.id, p]));
   // Spending refunded in full leaves nothing to claim.
   const claims = entries.filter(e => e.kind === "支出" && claimAmount(e) !== 0n), shown = claims.filter(e => (!chosen || e.cardId === chosen.id) && (!state || claimState(e) === state) && (!validDate(start) || e.date >= start) && (!validDate(end) || e.date <= end)
-    && (!search || [nameOf(e), e.orderNumber, e.notes, e.category.name, formatMoney(claimAmount(e), e.bookedCurrency), formatMoney(claimAmount(e), e.bookedCurrency).replaceAll(",", "")].some(text => text.toLowerCase().includes(search))));
+    && (!search || [nameOf(e), payeeOf(e), e.orderNumber, e.notes, e.category.name, formatMoney(claimAmount(e), e.bookedCurrency), formatMoney(claimAmount(e), e.bookedCurrency).replaceAll(",", "")].some(text => text.toLowerCase().includes(search))));
   const opened = people.find(p => p.id === field("open")), into = field("into"), adding = field("new"), movesOf = (id: string) => transfers.filter(t => t.fromCardId === id || t.toCardId === id);
   const accounts = adding === "move" ? await db.card.findMany({ where: { archived: false, type: { not: PETTY_TYPE }, entityId: { in: people.map(p => p.entityId) } }, include: { bank: true }, orderBy: [{ bank: { name: "asc" } }, { name: "asc" }] }) : [];
   const active = people.filter(p => !p.archived), target = active.find(p => p.id === into) ?? (active.length === 1 ? active[0] : undefined);
@@ -57,9 +56,9 @@ export default async function PettyCash({ searchParams }: { searchParams: Promis
       <label className="wide">搜索<input type="search" name="q" defaultValue={field("q")} placeholder="收款方、发票号码、分类、备注或金额"/></label></div>
       {filters.size > 0 && <div className="actions" style={{ marginTop: 14 }}><Link className="btn secondary" href="/petty-cash" scroll={false}>清空条件</Link></div>}</FilterForm>
     <section className="panel"><h2>垫付凭证 <small>{shown.length} 笔，{new Set(shown.map(nameOf)).size} 家公司或个人</small></h2>
-      <Claims today={today} back={"/petty-cash?" + filters} empty={filters.size ? "没有符合条件的凭证。" : "还没有垫付凭证。记支出时，把支付账户选为这个人的备用金账户，就会出现在这里。"}
+      <Claims today={today} names={[...new Set(merged.values())].sort((a, b) => a.localeCompare(b, "zh"))} back={"/petty-cash?" + filters} empty={filters.size ? "没有符合条件的凭证。" : "还没有垫付凭证。记支出时，把支付账户选为这个人的备用金账户，就会出现在这里。"}
         repayments={transfers.filter(t => holder.has(t.toCardId) && fundKind(t.fundKind) !== "借款").map(t => ({ id: t.id, cardId: t.toCardId, label: `${t.date} ${fundKind(t.fundKind)} ${money(t.toAmount, t.toCurrency)}` }))}
-        rows={shown.map(e => { const amount = claimAmount(e); return { id: e.id, cardId: e.cardId!, person: fullName(holder.get(e.cardId!)!), date: e.date, who: nameOf(e), amount: money(amount, e.bookedCurrency), value: String(amount), currency: e.bookedCurrency, state: claimState(e), files: e._count.files,
+        rows={shown.map(e => { const amount = claimAmount(e); return { id: e.id, cardId: e.cardId!, person: fullName(holder.get(e.cardId!)!), date: e.date, who: nameOf(e), payee: payeeOf(e), merged: merged.has(payeeOf(e)), amount: money(amount, e.bookedCurrency), value: String(amount), currency: e.bookedCurrency, state: claimState(e), files: e._count.files,
           about: [e.category.name, e.orderNumber && "发票或单号 " + e.orderNumber, e.refunds.length > 0 && "已扣除退款"].filter(Boolean).join(" · "),
           more: [e.claimedOn && claimState(e) === "已报销" && `${e.claimedOn} 报销`, e.claimTransfer && `对应 ${e.claimTransfer.date} 的${fundKind(e.claimTransfer.fundKind)} ${money(e.claimTransfer.toAmount, e.claimTransfer.toCurrency)}`, claimState(e) === "已退回" && (e.claimNote ? "退回原因：" + e.claimNote : "不计入支出")].filter(Boolean).join(" · ") }; })}/></section>
     {field("open") && !adding && (opened ? <Drawer key={opened.id} wide title={personName(opened)} description={opened.entity.name} closeHref={at()}>
@@ -69,7 +68,7 @@ export default async function PettyCash({ searchParams }: { searchParams: Promis
       <section><h3>公司与{personName(opened)}的往来</h3><DataTable headers={["日期", "事项", "金额", "公司账户", "操作"]} numeric={[2]} empty="还没有往来。" rows={[
         ...movesOf(opened.id).map(t => { const got = t.toCardId === opened.id, kind = fundKind(t.fundKind), tied = t.claims.reduce((sum, c) => sum + claimAmount(c), 0n), other = got ? t.fromCard : t.toCard; return { date: t.date, cells: [t.date, <span key="kind">{kind === "备用金" ? got ? "领用备用金" : "退回备用金" : kind === "借款" ? got ? "借出" : "归还借款" : got ? "支付报销款" : "退回报销款"}{t.claims.length > 0 && <small>对应 {t.claims.length} 笔凭证，共 {money(tied, t.claims[0].bookedCurrency)}</small>}{t.notes && <Notes>{t.notes}</Notes>}</span>,
           <span key="sum">{got ? "" : "−"}{got ? money(t.toAmount, t.toCurrency) : money(t.fromAmount + t.fee, t.fromCurrency)}</span>, accountName(other), <Link key="edit" href={"/transfers?edit=" + t.id}>编辑</Link>] }; }),
-        ...entries.filter(e => e.cardId === opened.id && e.kind === "收入").map(e => ({ date: e.date, cells: [e.date, <span key="kind">代公司收款<small>{nameOf(e)}</small></span>, money(entryNet(e), e.bookedCurrency), "—", <Link key="edit" href={"/expenses/" + e.id}>编辑</Link>] })),
+        ...entries.filter(e => e.cardId === opened.id && e.kind === "收入").map(e => ({ date: e.date, cells: [e.date, <span key="kind">代公司收款<small>{payeeOf(e)}</small></span>, money(entryNet(e), e.bookedCurrency), "—", <Link key="edit" href={"/expenses/" + e.id}>编辑</Link>] })),
       ].sort((a, b) => b.date.localeCompare(a.date)).map(r => r.cells)}/></section></Drawer> : <Drawer title="找不到这个人" closeHref={at()}><p>记录可能已被删除，请返回核对。</p></Drawer>)}
     {adding === "person" && <Drawer title="添加人员" closeHref={at()}><section><BusinessForm kind="fund" op="person" submitLabel="添加" cancelHref={at()}><div className="grid">
       <label><span className="required">公司</span><select name="entityId" required defaultValue={companies.length === 1 ? companies[0].id : ""}><option value="" disabled>请选择</option>{companies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
