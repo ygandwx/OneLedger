@@ -266,6 +266,11 @@ model Expense {
   occurrenceDate   String?
   invoiceStatus    String         @default("未取得")
   settled          Boolean        @default(false)
+  /// For spending from an account of type 备用金: the day it was accepted, the transfer that paid it back, or why it was sent back.
+  claimedOn        String?
+  claimTransferId  String?
+  claimTransfer    Transfer?      @relation(fields: [claimTransferId], references: [id], onDelete: SetNull)
+  claimNote        String         @default("")
   rateOverride     String?
   notes            String         @default("")
   deleted          Boolean        @default(false)
@@ -278,6 +283,22 @@ model Expense {
 
   @@unique([recurringId, occurrenceDate])
   @@index([date, deleted, status])
+  @@index([claimTransferId])
+}
+
+/// A company of the person's own making, which payees on claims are listed under. The entries themselves keep the payee on the invoice.
+model ClaimCompany {
+  id     String       @id @default(cuid())
+  name   String       @unique
+  payees ClaimPayee[]
+}
+
+model ClaimPayee {
+  payee     String       @id
+  companyId String
+  company   ClaimCompany @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
 }
 
 // Money moved between two accounts in the ledger. Only the fee is spending.
@@ -296,6 +317,9 @@ model Transfer {
   fee          BigInt   @default(0)
   reference    String   @default("")
   purpose      String   @default("")
+  /// 备用金, 借款 or 报销款 when one side is an account of type 备用金.
+  fundKind     String   @default("")
+  claims       Expense[]
   notes        String   @default("")
   deleted      Boolean  @default(false)
   createdAt    DateTime @default(now())
@@ -539,6 +563,7 @@ model Customer {
   bills        Bill[]
   whmcsClients WhmcsClient[]
   billPlans BillPlan[]
+  abuse        AbuseReport[]
 }
 
 // A server, a block of addresses or anything else a subject lets. Whether it is free follows from its uses.
@@ -737,7 +762,7 @@ model NetworkCheck {
   problem      String   @default("")
 }
 
-// Who was renting the address at the time follows from its uses.
+// Who abused an address. Without a user or a name it is whoever rented the address that day, which follows from its uses.
 model AbuseReport {
   id         String   @id @default(cuid())
   resourceId String
@@ -750,8 +775,12 @@ model AbuseReport {
   handledOn  String?
   result     String   @default("")
   createdAt  DateTime @default(now())
+  customerId String?
+  customer   Customer? @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  userName   String   @default("")
 
   @@index([resourceId, receivedOn])
+  @@index([customerId])
 }
 
 // Sent to a customer to ask for payment. Marking one paid never records income. Both sides are kept as printed.

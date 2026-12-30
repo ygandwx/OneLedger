@@ -5,14 +5,14 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
-import { existingTermsCurrency, hasCreditTerms, creditFields, cardStatuses, closedCardStatuses, cardTypes, accountStatuses, currencies, recordType, recordTypes, underBank, type RecordType } from "@/lib/records";
+import { existingTermsCurrency, hasCreditTerms, creditFields, cardStatuses, closedCardStatuses, cardTypes, accountStatuses, currencies, recordType, recordTypes, underBank, PETTY_TYPE, type RecordType } from "@/lib/records";
 import { toMinor } from "@/lib/money";
 import { noDetails, readAccountDetails, usesFps } from "@/lib/account-details";
 import { readAccountNumber, readCardNumber, storeExtraCurrencies } from "@/lib/account-currencies";
 import { isCoinAccount, isWallet } from "@/lib/payment";
 import { saveCheck } from "@/lib/balances";
 import { closeBinding, destroyCard, finalRepayment, moveCharges, renewCard, replaceCard } from "@/lib/card-lifecycle";
-import { isBareProfile, readState } from "@/lib/jurisdictions";
+import { isBareProfile, isMainland, readState } from "@/lib/jurisdictions";
 import { InvalidRecord } from "@/lib/invalid-record";
 import { settleNotices } from "@/lib/notices";
 import { describeReferences, recordReferences, wouldLoseBindingHistory } from "@/lib/record-references";
@@ -176,8 +176,10 @@ async function save(tx: Tx, tab: RecordType, id: string, data: FormData) {
     } else if (creditFields.some(field => val(field) !== "")) {
       throw new InvalidRecord("信用额度、账单日、还款日和年费仅适用于信用卡");
     }
-    const details = type === "银行账户" ? accountInput(() => readAccountDetails(val)) : noDetails;
     const subject = await tx.entity.findUniqueOrThrow({where:{id:entityId},include:{profile:true}});
+    if (type === PETTY_TYPE && (old?.type !== type || old.entityId !== entityId) && !isMainland({type:subject.type,jurisdiction:subject.profile?.jurisdiction})) throw new InvalidRecord("备用金与借款只用于注册地为中国大陆的公司");
+    if (val("holder").length > 50) throw new InvalidRecord("姓名最多 50 个字");
+    const details = type === "银行账户" ? accountInput(() => readAccountDetails(val)) : type === PETTY_TYPE ? {...noDetails,accountHolder:required(val("holder"),"姓名")} : noDetails;
     // The form leaves the field out as well. For people the choice made there stands.
     const fpsId = subject.type === "个人" || usesFps({type:subject.type,jurisdiction:subject.profile?.jurisdiction ?? ""},{region:"",swift:"",currencies:[]}) ? details.fpsId : "";
     const onChain = type === "链上钱包";

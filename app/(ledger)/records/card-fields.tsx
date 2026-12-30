@@ -4,7 +4,8 @@ import { NotesField } from "@/components/notes-field";
 import { useState } from "react";
 import { usesFps, usesRouting, type AccountDetails } from "@/lib/account-details";
 import { holdsSeveral } from "@/lib/account-currencies";
-import { bankGroups, cardGroups, cardStatuses, closedCardStatuses, currencies } from "@/lib/records";
+import { isMainland } from "@/lib/jurisdictions";
+import { bankGroups, cardGroups, PETTY_TYPE, cardStatuses, closedCardStatuses, currencies } from "@/lib/records";
 import { RegionField } from "@/components/region-field";
 import { CurrencyPicker } from "@/components/currency-picker";
 
@@ -71,7 +72,8 @@ export function CardFields(props: Props) {
   const bankCard = group.name === "银行卡";
   // A value saved earlier stays visible, because leaving its field out would clear it.
   const inBank = bankGroups.includes(group.name);
-  const groups = cardGroups.filter(g => !props.scope || bankGroups.includes(g.name) === (props.scope === "bank"));
+  const petty = type === PETTY_TYPE;
+  const groups = cardGroups.filter(g => (!props.scope || bankGroups.includes(g.name) === (props.scope === "bank")) && (!g.types.includes(PETTY_TYPE) || petty || isMainland(subject)));
   const showIssuer = !inBank && (group.name === "其他" || type === "交易所账户" || Boolean(props.issuer));
   const bankAccount = type === "银行账户";
   const showLast4 = Boolean(props.last4);
@@ -103,6 +105,7 @@ export function CardFields(props: Props) {
         <option value="" disabled>请选择</option>
         {props.entities.map(entity => <option key={entity.id} value={entity.id}>{entity.name}</option>)}
       </select></label>
+      {petty && <label><span className="required">姓名</span><input name="holder" required maxLength={50} defaultValue={props.details.accountHolder}/><small>领用、垫付或借款的人。</small></label>}
       {type === "借记卡" && <label>扣款的银行账户<select name="drawsOnId" value={source} onChange={event => setDrawsOn(event.target.value)}><option value="">{own.length ? "未选择" : "这家银行还没有该主体的账户"}</option>{own.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}</select><small>选择后，这张卡的收支计入该账户的余额。{props.drawsOnId && source !== props.drawsOnId && <strong>更换后，这张卡过去的收支也会一起改计入新账户。如果只是从某天起换账户，请保留原来的，另外新建一张借记卡。</strong>}</small></label>}
       {!holdsSeveral(type) && <label>币种<select name="currency" value={currency} onChange={event => { setCurrency(event.target.value); setCurrencyTouched(true); }}>
         {currencies.map(value => <option key={value}>{value}</option>)}

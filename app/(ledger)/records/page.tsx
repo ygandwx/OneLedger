@@ -1,3 +1,6 @@
+import { cookies } from "next/headers";
+import { FoldAll } from "@/components/fold-all";
+import { FOLD_COOKIE } from "@/lib/fold";
 import { NotesField } from "@/components/notes-field";
 import { Notes } from "@/components/notes";
 import Link from "next/link";
@@ -15,7 +18,7 @@ import { RegionField } from "@/components/region-field";
 import { accountCurrencies, showNumber } from "@/lib/account-currencies";
 import { EntityFields } from "./entity-fields";
 import { formatMoney, fromMinor } from "@/lib/money";
-import { cardExpired, closedCardStatuses, existingTermsCurrency, hasCreditTerms, recordType, recordTypes, underBank, type RecordType } from "@/lib/records";
+import { cardExpired, closedCardStatuses, existingTermsCurrency, hasCreditTerms, PETTY_TYPE, recordType, recordTypes, underBank, type RecordType } from "@/lib/records";
 import { accountName } from "@/lib/payment";
 import { describeReferences, recordReferences } from "@/lib/record-references";
 import { balancesOf, drawsOnAccount, owes } from "@/lib/balances";
@@ -76,6 +79,7 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
   const newOwner = activeSubjects.find(x=>x.id === (forOwner || (into?.entities.length === 1 ? into.entities[0].id : soleSubject)));
   const scope = param("kind") === "other" ? "other" : "bank", newType = scope === "other" ? "微信" : param("kind") === "account" ? "银行账户" : "信用卡";
   const newCard = scope === "other" ? "其他账户" : newType === "银行账户" ? "银行账户" : "银行卡";
+  const folded = onBanks && (await cookies()).get(FOLD_COOKIE)?.value === "1";
   const typeLabel = tab === "cards" && !card ? newCard : card && underBank(card.type) ? card.type === "银行账户" ? "银行账户" : "银行卡" : recordTypes[tab];
   const [subs,logs] = card && !remove ? await Promise.all([
     db.recurringItem.findMany({where:{cardId:card.id,status:"有效"},orderBy:{title:"asc"}}),
@@ -128,7 +132,7 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
     const number = (x:Row) => x.accountNumber && showNumber(x.type,x.accountNumber);
     const accountItem = (x:Row) => item(x,[["户名",x.accountHolder],["账号",number(x)],["银行名称",x.bankName],["SWIFT/BIC",x.swift],["路由号码",x.routingNumber],["银行地址",x.bankAddress],["FPS ID",x.fpsId]],"还没有填写户名、SWIFT 和银行地址，点「编辑」补充。");
     const plasticItem = (x:Row) => item(x,[["卡号",number(x)],["到期日期",x.expiresOn],["信用额度",x.creditLimit !== null && formatMoney(x.creditLimit,existingTermsCurrency(x) || x.currency) + " " + (existingTermsCurrency(x) || x.currency)],["账单日",x.statementDay && `每月 ${x.statementDay} 日`],["还款日",x.paymentDay && `每月 ${x.paymentDay} 日`]]);
-    const otherItem = (x:Row) => item(x,[["机构",x.issuer],["网络",x.network]]);
+    const otherItem = (x:Row) => item(x,[["姓名",x.type === PETTY_TYPE && x.accountHolder],["机构",x.issuer],["网络",x.network]]);
     const itemsOf = (rows:Row[]) => <ul className="account-items">{[...rows].sort((a,b)=>Number(a.type !== "银行账户")-Number(b.type !== "银行账户")).map(x=>!underBank(x.type) ? otherItem(x) : x.type === "银行账户" ? accountItem(x) : plasticItem(x))}</ul>;
     const bankPage = (b:typeof banks[number]) => "/records?"+new URLSearchParams({tab:"cards",...(showArchived && {archived:"1"}),bank:b.id});
     /** A bank with what one subject keeps there, or all of it when the bank is opened on its own. */
@@ -150,7 +154,7 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
       <p><Link href={"/records?tab=cards"+(showArchived ? "&archived=1" : "")}>返回全部银行与账户</Link></p>
       <section className="panel flush subject">{bankPart(focus,shown.filter(x=>x.bankId===focus.id))}</section></>;
     else list = <>
-      <PagedItems unit="个主体" items={subjects.map(g=><details open className="panel flush subject" key={g.e.id}>
+      <PagedItems unit="个主体" items={subjects.map(g=><details open={!folded} className="panel flush subject" key={g.e.id}>
         <summary><h2>{g.e.name}</h2><span className="muted">{[g.e.type,g.banks.length && `${g.banks.length} 家银行`,`${g.own.length} 个账户或卡`].filter(Boolean).join(" · ")}</span>
           {!g.e.archived && !showArchived && <span className="row-actions"><Link href={href("banks",{edit:"new",for:g.e.id})} scroll={false}>添加银行</Link><Link href={href("cards",{edit:"new",kind:"other",for:g.e.id})} scroll={false}>添加其他账户</Link></span>}</summary>
         {g.banks.map(b=>bankPart(b,g.own.filter(x=>x.bankId===b.id && underBank(x.type)),g.e.archived ? undefined : g.e.id))}
@@ -192,14 +196,14 @@ export default async function Records({searchParams}:{searchParams:Promise<Query
   const currentBindings = card ? bindings.filter(x=>x.cardId===card.id && !x.endDate) : [];
   const cardUnit = card && existingTermsCurrency(card);
   const heading = sites ? { title:"网站与账号", description:"常用的平台、供应商和机构，以及登录账号、归属和默认扣款账户。" }
-    : onBanks ? { title:"银行与账户", description:"每个主体的银行账户、银行卡，以及微信、支付宝和虚拟货币钱包。点主体名称可以收起。" }
+    : onBanks ? { title:"银行与账户", description:"每个主体的银行账户、银行卡，以及微信、支付宝和虚拟货币钱包。点主体名称可以单独收起，「全部折叠」一次收起所有主体。" }
     : { title:"个人与公司", description:"收支归属的主体，也就是本人和各家公司。" };
   const alert = param("error") && <p className="notice" role="alert">{param("error")}</p>;
 
   return <>
     <PageHead {...heading}>
       {tab === "accounts" || tab === "websites" ? <><Link className="btn secondary" href={href("websites",{edit:"new"})} scroll={false}>添加网站</Link><Link className="btn" href={href("accounts",{edit:"new"})} scroll={false}>添加账号</Link></>
-        : onBanks ? <>{!focus && <Link className="btn secondary" href={href("cards",{edit:"new",kind:"other"})} scroll={false}>添加其他账户</Link>}<Link className="btn" href={href("banks",{edit:"new"})} scroll={false}>添加银行</Link></>
+        : onBanks ? <>{!focus && <FoldAll folded={folded} target="details.subject"/>}{!focus && <Link className="btn secondary" href={href("cards",{edit:"new",kind:"other"})} scroll={false}>添加其他账户</Link>}<Link className="btn" href={href("banks",{edit:"new"})} scroll={false}>添加银行</Link></>
         : <Link className="btn" href={href(tab,{edit:"new"})} scroll={false}>添加{recordTypes[tab]}</Link>}
     </PageHead>
     {sites && <Tabs label="网站与账号" links={[{href:"/records?tab=websites",text:"网站",active:tab==="websites"},{href:"/records?tab=accounts",text:"账号列表",active:tab==="accounts"},{href:"/records?tab=bindings",text:"扣款绑定历史",active:tab==="bindings"}]}/>}

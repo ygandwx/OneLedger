@@ -204,6 +204,15 @@ td.fit small { white-space: normal; word-break: keep-all; }
 td small { display: block; line-height: 1.5; }
 .group-row td, .group-row:hover td { background: var(--head); padding-block: 8px; }
 .group-row div { display: flex; justify-content: space-between; align-items: center; gap: 8px 16px; flex-wrap: wrap; }
+.month { border-top: 1px solid var(--line); }
+.month-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 12px 20px; background: var(--head); }
+.month-head small { color: var(--muted); }
+.month-head .fold { color: var(--ink); font-weight: 600; }
+.month-head .fold::before { content: "▸"; margin-right: 8px; color: var(--muted); }
+.month-head .fold[aria-expanded=true]::before { content: "▾"; }
+.month-sums { margin-left: auto; display: grid; grid-template-columns: auto auto; gap: 2px 16px; text-align: right; font-size: 13px; }
+.month-sums > span { display: contents; }
+.fold-all { float: right; font-size: 13px; font-weight: 400; }
 .group-row strong { font-weight: 600; }
 /* Cards and accounts under a bank */
 .account-items { list-style: none; margin: 0; padding: 0; }
@@ -426,6 +435,29 @@ dl.facts dd { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .import-rows .fill { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
 .import-rows .fill select { width: 180px; max-width: 100%; }
 .import-rows .sum { text-align: right; }
+.search-row { display: flex; align-items: flex-end; gap: 8px; margin-bottom: 14px; }
+.search-row label { flex: 1; min-width: 0; }
+.search-row .btn { flex: none; }
+.claim-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px; }
+.claim-tools .join { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.claim-tools .join > select[name], .claim-tools .join > input[name]:not([type=checkbox]):not([type=radio]) { width: 160px; min-width: 0; flex: 0 1 auto; }
+.claim-tools button { flex: none; }
+.claim-tools [role=status] { margin-left: auto; }
+.claim-tools [role=alert] { width: 100%; margin: 0; }
+@media (max-width: 640px) { .claim-tools .join { width: 100%; } .claim-tools .join > select[name], .claim-tools .join > input[name]:not([type=checkbox]):not([type=radio]) { width: 0; flex: 1; } .claim-tools [role=status] { margin-left: 0; } }
+.payee-list { list-style: none; margin: 0 0 14px; padding: 0; }
+.payee-list li { border-top: 1px solid var(--line); }
+.payee-list label { display: flex; flex-direction: row; align-items: flex-start; gap: 10px; padding: 9px 0; font-weight: 400; }
+.payee-list input { width: 18px; height: 18px; flex: none; }
+.payee-list small { display: block; color: var(--muted); }
+.import-rows .inside { margin-left: 32px; }
+@media (max-width: 640px) { .import-rows .inside { margin-left: 12px; } }
+.import-rows .fold { display: inline; min-height: 0; padding: 0; border: 0; background: none; color: var(--ink); font-weight: 600; text-align: left; white-space: normal; }
+.import-rows .fold::before { content: "▸"; margin-right: 6px; color: var(--muted); }
+.import-rows .fold[aria-expanded=true]::before { content: "▾"; }
+.import-rows .fold:hover { color: var(--brand); }
+.import-rows .state { display: inline-flex; align-items: center; gap: 6px; margin: 4px 14px 0 0; }
+.import-rows .what .state .badge { margin-top: 0; white-space: nowrap; flex-shrink: 0; }
 .import-rows .sum .fee { display: block; }
 .import-rows .fill select[aria-label=收款账户] { width: 300px; }
 .table-wrap .row-actions:has(button.secondary) { align-items: center; }

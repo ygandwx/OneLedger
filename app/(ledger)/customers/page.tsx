@@ -6,6 +6,7 @@ import { Notes } from "@/components/notes";
 import { NotesField } from "@/components/notes-field";
 import { FilterForm } from "@/components/filter-form";
 import { Badge, PageHead, Tabs, Words } from "@/components/page";
+import { readAbuse } from "@/lib/abuse";
 import { requireUser } from "@/lib/auth";
 import { billState } from "@/lib/bill-terms";
 import { leaseTitle } from "@/lib/business";
@@ -24,15 +25,17 @@ export default async function Customers({ searchParams }: { searchParams: Promis
   const query = await searchParams, today = todayLocal(), archived = query.archived === "1", search = typeof query.q === "string" ? query.q.trim().slice(0, 100) : "";
   const company = typeof query.company === "string" ? query.company : "", use = query.use === "let" || query.use === "idle" ? query.use : "", sort: CustomerSort = Object.hasOwn(CUSTOMER_SORTS, query.sort ?? "") ? query.sort as CustomerSort : "name";
   const id = query.edit && query.edit !== "new" ? query.edit : query.open;
-  const [matching, companies, record] = await Promise.all([
+  const [matching, companies, record, abuse] = await Promise.all([
     db.customer.findMany({ where: { archived, ...(company && { company: company === NO_COMPANY ? "" : company }), ...(search && { OR: (["name", "company", "email", "phone", "wechat", "telegram", "whatsapp"] as const).map(key => ({ [key]: { contains: search } })) }) },
       include: { leases: { select: { status: true, expiresOn: true, contractState: true } }, contracts: { where: { archived: false }, select: { status: true, expiresOn: true, body: true, signedOn: true } } }, orderBy: { name: "asc" } }),
     db.customer.findMany({ where: { archived }, distinct: ["company"], select: { company: true }, orderBy: { company: "asc" } }),
     id ? db.customer.findUnique({ where: { id }, include: { whmcsClients: true, contracts: { orderBy: { createdAt: "desc" } }, bills: { orderBy: { issuedOn: "desc" } },
       leases: { include: { customer: true, uses: { include: { resource: true } } }, orderBy: [{ status: "desc" }, { expiresOn: "desc" }] } } }) : null,
+    readAbuse(),
   ]);
   const base = new URLSearchParams({ ...(archived && { archived: "1" }), ...(company && { company }), ...(use && { use }), ...(sort !== "name" && { sort }), ...(search && { q: search }) });
   const at = (changes: Record<string, string> = {}, drop = "") => "/customers?" + new URLSearchParams([...[...base].filter(([key]) => key !== drop), ...Object.entries(changes)]);
+  const abused = (id: string) => abuse.filter(a => a.abuser?.id === id);
   const running = (c: typeof matching[number]) => c.leases.filter(l => l.status === "租用中"), inUse = (c: typeof matching[number], name: string) => !name || (name === "let") === running(c).length > 0;
   const customers = sortCustomers(matching.filter(c => inUse(c, use)), sort), narrowed = Boolean(search || company || use);
   /** The contracts on file, or what the leases say about signing when none has been added yet. */
@@ -53,7 +56,7 @@ export default async function Customers({ searchParams }: { searchParams: Promis
       <Link href={archived ? "/customers" : "/customers?archived=1"}>{archived ? "返回使用中" : "查看已归档"}</Link></div>
     <section className="panel flush"><DataTable unit="位用户" headers={["用户名称", "公司", "联系方式", "租用中", "合同", "操作"]}
       empty={narrowed ? "没有符合条件的用户。" : archived ? "没有已归档的用户。" : "还没有用户。添加后即可为他登记租用和合同。"} rows={customers.map(c => [
-        <Link key="name" href={at({ open: c.id })} scroll={false}><strong><Words>{c.name}</Words></strong></Link>, c.company ? <Words key="company">{c.company}</Words> : "—",
+        <Link key="name" href={at({ open: c.id })} scroll={false}><strong><Words>{c.name}</Words></strong>{abused(c.id).length > 0 && <small>滥用记录 {abused(c.id).length} 条</small>}</Link>, c.company ? <Words key="company">{c.company}</Words> : "—",
         <span key="contact">{contacts.filter(([key]) => c[key]).map(([key, label]) => <small key={key}>{label}：{c[key]}</small>)}{!contacts.some(([key]) => c[key]) && "—"}</span>,
         running(c).length ? <span key="leases"><Link href={"/leases?customer=" + c.id}>{running(c).length} 份</Link><small className="nowrap">最近到期 {running(c).map(l => l.expiresOn).sort()[0]}</small></span> : <span key="leases" className="muted">没有</span>, <span key="contracts">{contractCell(c)}</span>,
         <span key="actions" className="row-actions"><Link href={at({ edit: c.id })} scroll={false}>编辑</Link>{!c.archived && <Link href={"/leases?edit=new&customer=" + c.id}>登记租用</Link>}</span>])}/></section>
@@ -71,6 +74,7 @@ export default async function Customers({ searchParams }: { searchParams: Promis
         <p className="row-actions"><Link href={at({ edit: record.id })} scroll={false}>编辑资料</Link>{!record.archived && <><Link href={"/leases?edit=new&customer=" + record.id}>登记租用</Link><Link href={"/contracts?edit=new&customer=" + record.id}>添加合同</Link><Link href={"/bills?edit=new&customer=" + record.id}>开账单</Link></>}{record.whmcsClients.map(c => <Link key={c.id} href={"/whmcs?" + new URLSearchParams({ q: c.email || c.name })}>WHMCS 账单</Link>)}</p></section>
       <section><h3>租用记录</h3>{record.leases.filter(l => l.status === "租用中").length > 1 && <p><Link className="btn secondary" href={"/leases?together=" + record.id}>一起续费或合开账单</Link></p>}<DataTable headers={["租用内容", "起止日期", "状态"]} empty="还没有租用记录。" rows={record.leases.map(l => [
         <Link key="lease" href={"/leases?open=" + l.id}>{leaseTitle({ ...l, uses: l.uses.filter(u => l.status === "租用中" ? !u.releasedOn : u.closedByLease) }).slice(record.name.length + 3)}</Link>, `${l.startsOn} 至 ${l.endedOn ?? l.expiresOn}`, <Badge key="state">{leaseState(l, today)}</Badge>])}/></section>
+      {abused(record.id).length > 0 && <section><h3>滥用记录</h3><DataTable headers={["滥用日期", "滥用情况", "状态"]} rows={abused(record.id).map(a => [a.receivedOn, <Link key="what" href={"/resources?" + new URLSearchParams({ open: a.resourceId, abuse: a.id })}>{a.address || a.resource.address}<small>{a.type}</small>{a.detail && <small>{a.detail.slice(0, 120)}</small>}</Link>, <Badge key="state">{a.handledOn ? "已处理" : "待处理"}</Badge>])}/></section>}
       <section><h3>账单</h3><DataTable headers={["编号", "日期", "付款期限", "状态"]} empty="还没有账单。" rows={record.bills.map(b => [<Link key="bill" href={"/bills?open=" + b.id}>{b.number}<small>{b.type}</small></Link>, b.issuedOn, b.dueOn ?? "—", <Badge key="state">{billState(b, today)}</Badge>])}/></section>
       <section><h3>合同</h3>{(record.contracts.length > 0 || !record.archived) && <p className="row-actions">{record.contracts.length > 0 && <Link href={"/contracts?customer=" + record.id}>在合同管理中查看</Link>}{!record.archived && <><Link href={"/contracts?edit=new&customer=" + record.id}>添加合同</Link>{record.leases.some(l => l.status === "租用中") && <Link href={"/contracts?draft=1&customer=" + record.id}>用模板生成</Link>}</>}</p>}<DataTable headers={["合同", "期限", "状态"]} empty="还没有合同。" rows={record.contracts.map(c => [
         <Link key="contract" href={"/contracts?open=" + c.id}>{c.title}{c.number && <small>{c.number}</small>}</Link>, `${c.startsOn ?? "未填"} 至 ${c.expiresOn ?? "长期"}`, <Badge key="state">{contractStatus(c, today)}</Badge>])}/></section>

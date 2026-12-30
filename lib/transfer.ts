@@ -6,9 +6,13 @@ export const TRANSFER_TYPES = ["充值", "提现", "信用卡还款", "买卖虚
 /** Why money moved between two subjects. Only lending and repaying changes what they owe each other. */
 export const TRANSFER_PURPOSES = [["借还款", "借款或还款（计入往来）"], ["结清垫付", "结清垫付或代收"], ["不计往来", "其他，例如投资款或分红"]] as const;
 
+/** What a transfer to or from someone holding a company's money was for. One that says nothing counts as petty cash. */
+export const FUND_KINDS = [["备用金", "备用金（领用或退回）"], ["借款", "借款（借出或归还）"], ["报销款", "报销款"]] as const;
+export const fundKind = (value: string) => FUND_KINDS.find(([key]) => key === value)?.[0] ?? "备用金";
+
 export type TransferDraft = {
   date: string; type: string; fromCardId: string; toCardId: string; fromAmount: string; fromCurrency: string;
-  toAmount: string; toCurrency: string; fee: string; reference: string; purpose: string; notes: string;
+  toAmount: string; toCurrency: string; fee: string; reference: string; purpose: string; fundKind: string; notes: string;
 };
 
 /** The fee is charged in the outgoing currency on top of fromAmount. */

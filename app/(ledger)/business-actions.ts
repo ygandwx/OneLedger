@@ -14,12 +14,14 @@ import { reviewFilings } from "@/lib/compliance";
 import { checkDomain, closeDomain, saveDomain } from "@/lib/domains";
 import { saveLoan, settleAdvances, sortTransfer } from "@/lib/intercompany";
 import { InvalidRecord } from "@/lib/invalid-record";
-import { checkNetwork, saveAbuse } from "@/lib/network-check";
+import { markClaims, movePayees, placePayees, saveClaimCompany, saveFund, savePerson } from "@/lib/petty-cash";
+import { saveAbuse } from "@/lib/abuse";
+import { checkNetwork } from "@/lib/network-check";
 import { isBack } from "@/lib/back";
 import { forgetTerm } from "@/lib/term-files";
 import { deleteFee, linkPayment, readTarget, saveFee, undoFinish, unlinkPayment } from "@/lib/terms";
 
-const pages = { customer: "/customers", resource: "/resources", lease: "/leases", contract: "/contracts", domain: "/domains", abuse: "/resources", compliance: "/compliance", bill: "/bills", plan: "/bills", template: "/contracts/templates", loan: "/intercompany", term: "/recurring", fee: "/contracts" } as const;
+const pages = { customer: "/customers", resource: "/resources", lease: "/leases", contract: "/contracts", domain: "/domains", abuse: "/resources", compliance: "/compliance", bill: "/bills", plan: "/bills", template: "/contracts/templates", loan: "/intercompany", term: "/recurring", fee: "/contracts", fund: "/petty-cash" } as const;
 type Kind = keyof typeof pages;
 
 /** Every form of the business pages. Returns the problem to show beside the form, or goes back to the list with the record open. */
@@ -33,8 +35,8 @@ export async function submitBusiness(_previous: string, form: FormData): Promise
     await db.$transaction(async tx => {
       if (kind === "abuse") {
         const resource = value("resourceId"); open = resource;
-        if (op === "save") { await saveAbuse(tx, id, resource, form); notice = id ? "投诉记录已更新" : "已记录投诉"; }
-        else if (op === "delete") { open = (await tx.abuseReport.delete({ where: { id } })).resourceId; notice = "已删除这条投诉记录"; }
+        if (op === "save") { await saveAbuse(tx, id, resource, form); notice = id ? "滥用记录已更新" : "已添加滥用记录"; }
+        else if (op === "delete") { open = (await tx.abuseReport.delete({ where: { id } })).resourceId; notice = "已删除这条滥用记录"; }
         else throw new InvalidRecord("无效操作");
       } else if (kind === "bill") {
         if (op === "save") { open = (await saveBill(tx, id, form)).id; notice = id ? "账单已更新" : "账单已生成，可下载 PDF 发给用户"; }
@@ -69,6 +71,20 @@ export async function submitBusiness(_previous: string, form: FormData): Promise
         else if (op === "sort") { await sortTransfer(tx, id, value("purpose")); notice = "已归类"; }
         else if (op === "delete") { await tx.entityLoan.delete({ where: { id } }); notice = "已删除这条往来记录"; }
         else throw new InvalidRecord("无效操作");
+      } else if (kind === "fund") {
+        open = "";
+        if (op === "person") { open = (await savePerson(tx, form)).id; notice = "已添加，可以登记领用或借款"; }
+        else if (op === "move") { open = (await saveFund(tx, form, today)).id; notice = "已登记，转账记录里也会显示这一笔"; }
+        else if (op === "company") { await saveClaimCompany(tx, id, value("name").slice(0, 100)); notice = id ? "名称已更新" : "已新建自定义公司，勾选凭证后可以加入"; }
+        else if (op === "dropCompany") notice = `已删除自定义公司「${(await tx.claimCompany.delete({ where: { id } })).name}」，凭证恢复按原收款方显示`;
+        else if (op === "dropPayees") notice = `已移出 ${await placePayees(tx, form.getAll("payees").map(String), null)} 个收款方`;
+        else if (op === "join") {
+          // A name typed again means the company that has it.
+          const name = value("name").slice(0, 100), wanted = value("companyId"), company = wanted === "new" ? await tx.claimCompany.findUnique({ where: { name } }) ?? await saveClaimCompany(tx, "", name) : await tx.claimCompany.findUnique({ where: { id: wanted } });
+          if (!company) throw new InvalidRecord("请选择自定义公司");
+          await movePayees(tx, form.getAll("ids").map(String), company.id);
+        } else if (op === "leave") await movePayees(tx, form.getAll("ids").map(String), null);
+        else { const count = await markClaims(tx, op, form.getAll("ids").map(String), { on: value("on"), transferId: value("transferId"), note: value("note").slice(0, 200) }, today); notice = `已将 ${count} 笔${op === "accept" ? "标为已报销" : op === "reject" ? "退回，不再计入支出" : "恢复为待报销"}`; }
       } else if (kind === "template") {
         if (op === "save") { await saveTemplate(tx, id, form); notice = "模板已保存"; }
         else if (op === "delete") notice = "已删除「" + (await tx.contractTemplate.delete({ where: { id } })).name + "」";
@@ -123,6 +139,8 @@ export async function submitBusiness(_previous: string, form: FormData): Promise
     throw error;
   }
   revalidatePath("/", "layout");
+  // The list is drawn again in place, for the next ones to be ticked.
+  if (kind === "fund" && (op === "join" || op === "leave")) return "";
   if (isBack(value("back"))) redirect(value("back") + "&" + new URLSearchParams({ notice }));
-  redirect(pages[kind] + "?" + new URLSearchParams({ ...(kind === "plan" ? { view: "plans", ...(open && { plan: open }) } : open && { open }), notice }));
+  redirect(pages[kind] + "?" + new URLSearchParams({ ...(kind === "plan" ? { view: "plans", ...(open && { plan: open }) } : open && { open }), ...(kind === "abuse" && { abuse: "list" }), notice }));
 }

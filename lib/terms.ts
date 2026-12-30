@@ -233,9 +233,11 @@ export async function undoFinish(tx: Tx, id: string, due: string, today: string)
 }
 /** Entries were taken out of the ledger: what they paid for is open again, and what they refunded counts again. */
 export async function releaseEntries(tx: Tx, ids: string[], today = todayLocal()) {
-  for (const entry of await tx.expense.findMany({ where: { id: { in: ids }, OR: [{ refundOfId: { not: null } }, { terms: { some: {} } }] }, include: { terms: true } })) {
+  for (const entry of await tx.expense.findMany({ where: { id: { in: ids }, OR: [{ refundOfId: { not: null } }, { occurrenceDate: { not: null } }, { terms: { some: {} } }] }, include: { terms: true } })) {
     if (entry.refundOfId) await settleLinked(tx, entry.refundOfId, today);
     for (const term of entry.terms) await unlinkPayment(tx, term.id, today);
+    // An entry made by itself pays its period without a link of its own.
+    if (entry.recurringId && entry.occurrenceDate) await filesFromEntry(tx, { recurringId: entry.recurringId, due: entry.occurrenceDate }, entry.id);
   }
 }
 /** An entry was changed: a single link follows its amount, several have to fit in it. */

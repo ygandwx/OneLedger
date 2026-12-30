@@ -295,7 +295,7 @@ async function fetchFees(site: WhmcsSite) {
         changes = { originalAmount: now.originalAmount, bookedAmount: now.bookedAmount, ...(entry.date === before.date && { date: now.date }), ...(entry.notes === before.notes && { notes: now.notes }) };
     }
     await db.$transaction(async tx => {
-      const made = known || entry ? null : await tx.expense.create({ data: { ...now, kind: "支出", cardId: card.id, walletId: isWallet(card.type) ? card.id : null, payerId: card.entityId, ownerId: site.entityId, categoryId: category.id, originalCurrency: currency, bookedCurrency, counterparty: "Stripe", orderNumber: lines[0].id, status: "已入账", invoiceStatus: "未取得" } });
+      const made = known || entry ? null : await tx.expense.create({ data: { ...now, kind: "支出", cardId: card.id, walletId: isWallet(card.type) ? card.id : null, payerId: card.entityId, ownerId: site.entityId, websiteId: site.websiteId, categoryId: category.id, originalCurrency: currency, bookedCurrency, counterparty: "Stripe", orderNumber: lines[0].id, status: "已入账", invoiceStatus: "未取得" } });
       if (changes) await tx.expense.updateMany({ where: { id: entry!.id, deleted: false, originalAmount: entry!.originalAmount }, data: changes });
       await tx.stripeFee.upsert({ where, create: { siteId: site.id, month, currency, amount, expenseId: made?.id ?? entry?.id ?? null }, update: { amount } });
     });

@@ -26,6 +26,9 @@ export const usStates: [string, string][] = [
   ["西弗吉尼亚州", "West Virginia"], ["威斯康星州", "Wisconsin"], ["怀俄明州", "Wyoming"],
 ];
 
+/** Petty cash and claims are kept the way companies in mainland China do. */
+export const isMainland = (subject: { type: string; jurisdiction?: string | null } | null | undefined) => subject?.type === "公司" && subject.jurisdiction === "中国大陆";
+
 /** The state only means something for the United States. */
 export function readState(jurisdiction: string, state: string) {
   if (jurisdiction !== "美国" || !state) return "";

@@ -60,6 +60,11 @@ export function addressCount(text: string) {
 }
 
 const inside = (inner: Block, outer: Block) => inner.version === outer.version && inner.first >= outer.first && inner.last <= outer.last;
+/** Whether one address or block lies entirely in another. */
+export function blockWithin(inner: string, outer: string) {
+  const [x, y] = [readBlock(inner), readBlock(outer)];
+  return Boolean(x && y && inside(x, y));
+}
 type Placed = { id: string; type: string; address: string };
 
 /**

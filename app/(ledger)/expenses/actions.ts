@@ -15,7 +15,7 @@ import { linkPayment, readTarget, refitLinks, releaseEntries, settleLinked } fro
 import { lookupRate, syncCoins, syncRates } from "@/lib/rates";
 
 function expenseChanged() {
-  for (const path of ["/expenses", "/reports", "/"]) revalidatePath(path);
+  for (const path of ["/expenses", "/petty-cash", "/reports", "/"]) revalidatePath(path);
 }
 
 async function readExpense(form: FormData) {
@@ -97,7 +97,9 @@ export async function saveExpense(id: string | null, _: string, form: FormData) 
       if (!card && (!current?.recurringId || data.cardId)) throw new Error(income ? "请选择收款账户" : "请选择支付账户");
       if ((website?.archived && website.id !== current?.websiteId) || (card?.archived && card.id !== current?.cardId) || (wallet?.archived && wallet.id !== current?.walletId && wallet.id !== current?.cardId)) throw new Error("所选资料已归档");
       if (current?.occurrenceDate && data.recurringId !== current.recurringId) throw new Error("自动生成的支出必须保留其周期事项");
-      const saved = id ? await tx.expense.update({ where: { id }, data }) : await tx.expense.create({ data });
+      // An approval belongs to the account that paid, and to spending that took place.
+      const claim = { ...(current && (current.cardId !== data.cardId || data.status !== "已入账") && { claimedOn: null, claimTransferId: null }), ...(data.status !== "未扣款" && { claimNote: "" }) };
+      const saved = id ? await tx.expense.update({ where: { id }, data: { ...data, ...claim } }) : await tx.expense.create({ data });
       if (current) await refitLinks(tx, saved.id, current);
       if (target) await linkPayment(tx, target, saved.id, "");
       return saved.id;
