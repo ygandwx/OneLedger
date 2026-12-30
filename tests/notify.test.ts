@@ -1,5 +1,6 @@
 import { after, before, beforeEach, test } from "node:test"
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -46,7 +47,7 @@ beforeEach(async () => {
 })
 after(async () => { globalThis.fetch = realFetch; await db.$disconnect(); rmSync(dir, { recursive: true, force: true }) })
 
-const names = (chat = "Jean") => () => Response.json({ ok: true, result: calls.at(-1)?.url.endsWith("getMe") ? { first_name: "提醒", username: "demo_bot" } : { id: 42, type: "private", first_name: chat } })
+const names = (chat = "小明") => () => Response.json({ ok: true, result: calls.at(-1)?.url.endsWith("getMe") ? { first_name: "提醒", username: "demo_bot" } : { id: 42, type: "private", first_name: chat } })
 const other = "987654321:" + "B".repeat(35)
 
 test("没有绑定机器人时使用 .env；绑定后以页面为准", async () => {
@@ -65,7 +66,7 @@ test("没有绑定机器人时使用 .env；绑定后以页面为准", async () 
 test("多个机器人只由默认的发送；删除默认后由最早绑定的接替；同一会话重新绑定只更新令牌", async () => {
   reply = names()
   const first = (await bots.addBot(token, "42")).bot, second = (await bots.addBot(other, "42")).bot, third = (await bots.addBot(token, "-100")).bot
-  assert.deepEqual([first.name, first.username, first.chat], ["提醒", "demo_bot", "Jean（私聊）"])
+  assert.deepEqual([first.name, first.username, first.chat], ["提醒", "demo_bot", "小明（私聊）"])
   assert.equal((await bots.readTelegram()).defaultId, first.id)
   await bots.setDefaultBot(second.id)
   calls = []
@@ -104,10 +105,10 @@ test("升级时已配置的机器人转入列表并设为默认，发送状态�
   const sql = readFileSync(join(__dirname, "../prisma/migrations/20261226050000_telegram_bots/migration.sql"), "utf8").split(/;\s*\n/).filter(part => /^\s*(INSERT|UPDATE)/.test(part))
   assert.equal(sql.length, 2)
   const at = new Date("2026-12-26T03:32:00Z")
-  await db.notifyChannel.create({ data: { id: "Telegram", enabled: true, secret: token, lastSentAt: at, config: JSON.stringify({ chatId: "42", bot: { name: "提醒", username: "demo_bot" }, chat: "Jean（私聊）" }) } })
+  await db.notifyChannel.create({ data: { id: "Telegram", enabled: true, secret: token, lastSentAt: at, config: JSON.stringify({ chatId: "42", bot: { name: "提醒", username: "demo_bot" }, chat: "小明（私聊）" }) } })
   for (const part of sql) await db.$executeRawUnsafe(part)
   const { bots: [bot], defaultId, enabled } = await bots.readTelegram()
-  assert.deepEqual([bot.secret, bot.chatId, bot.name, bot.username, bot.chat, bot.lastSentAt, enabled], [token, "42", "提醒", "demo_bot", "Jean（私聊）", at, true])
+  assert.deepEqual([bot.secret, bot.chatId, bot.name, bot.username, bot.chat, bot.lastSentAt, enabled], [token, "42", "提醒", "demo_bot", "小明（私聊）", at, true])
   assert.equal(defaultId, bot.id)
   assert.equal((await db.notifyChannel.findUniqueOrThrow({ where: { id: "Telegram" } })).secret, "")
   reply = names(); await bots.addBot(other, "7")
@@ -148,8 +149,8 @@ test("Telegram 报错说明原因，且不泄露令牌；可查找会话", async
     reply = () => Response.json({ ok: false }, { status })
     await assert.rejects(send.sendTelegram(token, "1", "x"), (e: Error) => message.test(e.message) && !e.message.includes(token))
   }
-  reply = () => Response.json({ ok: true, result: [{ update_id: 1, message: { chat: { id: 7, first_name: "Jean" } } }, { update_id: 2, my_chat_member: { chat: { id: -100, title: "财务群" } } }, { update_id: 3, message: { chat: { id: 7, first_name: "Jean" } } }] })
-  assert.deepEqual(await send.recentChats(token), [{ id: "7", name: "Jean" }, { id: "-100", name: "财务群" }])
+  reply = () => Response.json({ ok: true, result: [{ update_id: 1, message: { chat: { id: 7, first_name: "小明" } } }, { update_id: 2, my_chat_member: { chat: { id: -100, title: "财务群" } } }, { update_id: 3, message: { chat: { id: 7, first_name: "小明" } } }] })
+  assert.deepEqual(await send.recentChats(token), [{ id: "7", name: "小明" }, { id: "-100", name: "财务群" }])
 })
 
 test("不加密或证书无效的邮件服务器收不到密码", async () => {
@@ -292,4 +293,76 @@ test("还没连上 Telegram 就失败时马上重试；可能已送达的不重�
   await assert.rejects(send.sendTelegram(token, "1", "x"), /没有发出/); assert.equal(calls.length, 3)
   calls = []; reply = () => fail({ code: "ECONNRESET", syscall: "read" })
   await assert.rejects(send.sendTelegram(token, "1", "x"), /无法确认/); assert.equal(calls.length, 1)
+})
+
+test("无法确认是否送达的消息不自动重发，由用户标为已收到或重发", async () => {
+  const { notifyTick, settleUnsure } = await import("../lib/reminders"), zone = process.env.TZ; process.env.TZ = "Asia/Shanghai"
+  try {
+    const at = (time: string) => new Date(`2026-12-22T${time}:00+08:00`), rows = () => db.notification.findMany({ where: { channel: "Telegram" }, orderBy: { itemId: "asc" } })
+    const silent = () => { throw Object.assign(new Error("timeout"), { name: "TimeoutError" }) }
+    reply = names(); await bots.addBot(token, "42"); calls = []
+    reply = silent
+    await assert.rejects(notifyTick(at("09:00")), /无法确认.*不会自动重发/)
+    for (const time of ["09:31", "10:02", "11:00", "23:00"]) await notifyTick(at(time))
+    assert.equal(calls.length, 1)
+    const [row] = await rows(); assert.ok(row.unsureAt && !row.sentAt)
+    // Neither turning the channel off nor on again loses or sends it.
+    await bots.enableTelegram(false); await assert.rejects(settleUnsure(row.id, false), /还没有启用/); await bots.enableTelegram(true)
+    await notifyTick(at("23:31")); assert.equal(calls.length, 1)
+    await assert.rejects(settleUnsure(row.id, false), /无法确认/); assert.equal(calls.length, 2)
+    reply = names(); await settleUnsure(row.id, false); assert.equal(calls.length, 3)
+    assert.ok((await rows())[0].sentAt && !(await rows())[0].unsureAt)
+    await assert.rejects(settleUnsure(row.id, true), /已经处理/)
+    // A gateway's page or an answer cut short does not tell either, while Telegram's own refusal does.
+    const { sendTelegram, Unconfirmed } = send, kind = async () => sendTelegram(token, "1", "x").then(() => "", e => e instanceof Unconfirmed)
+    reply = () => new Response("<html>", { status: 502 }); assert.equal(await kind(), true)
+    reply = () => new Response("{", { status: 200 }); assert.equal(await kind(), true)
+    reply = () => Response.json({ ok: false }, { status: 429 }); assert.equal(await kind(), false)
+    // What waits behind it is still sent, once.
+    await db.notification.createMany({ data: ["a", "b"].map(itemId => ({ itemType: "周报", itemId, dueDate: "2026-12-21", daysBefore: 0, channel: "Telegram", message: itemId })) })
+    calls = []; reply = () => calls.length === 1 ? silent() : names()()
+    const { deliverBatches } = await import("../lib/reminders")
+    await assert.rejects(deliverBatches(), /无法确认/); await deliverBatches(); await deliverBatches()
+    assert.deepEqual(texts(), ["a", "b"])
+    const unsure = (await rows()).find(n => n.unsureAt)!; assert.equal(unsure.message, "a")
+    await settleUnsure(unsure.id, true); await deliverBatches(); assert.equal(calls.length, 2)
+  } finally { process.env.TZ = zone; if (zone === undefined) delete process.env.TZ }
+})
+
+test("邮件交出内容后没有回应时无法确认；交出之前断开或被拒绝时没有发出", async () => {
+  const tls = await import("node:tls"), before = tls.getCACertificates("default"), keyFile = join(dir, "key.pem"), certFile = join(dir, "cert.pem")
+  execFileSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "2", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost", "-keyout", keyFile, "-out", certFile], { stdio: "ignore" })
+  const key = readFileSync(keyFile, "utf8"), cert = readFileSync(certFile, "utf8")
+  tls.setDefaultCACertificates([...before, cert])
+  try {
+    for (const [stage, unsure] of [["rcpt", false], ["refuse", false], ["drop", true]] as const) {
+      let received = ""
+      const server = new SMTPServer({ key, cert, authOptional: true, onAuth: (_a, _s, done) => done(null, { user: "u" }),
+        onRcptTo(_a, _s, done) { if (stage === "rcpt") cut(); else done() },
+        onData(stream, _s, done) { stream.on("data", c => received += c); stream.on("end", () => stage === "drop" ? cut() : done(Object.assign(Error("no"), { responseCode: 554 }))) } })
+      const sockets = new Set<import("node:net").Socket>(), cut = () => sockets.forEach(s => s.destroy())
+      server.server.on("connection", s => sockets.add(s)); server.on("error", () => {})
+      await new Promise<void>(ready => server.listen(0, "localhost", ready))
+      const { port } = server.server.address() as AddressInfo
+      const error = await send.sendMail("code", { host: "localhost", port, security: "starttls", username: "u", from: "a@example.com", to: ["b@example.com"] }, "s", "hello").then(() => null, e => e as Error)
+      cut(); await new Promise<void>(done => server.close(done))
+      assert.equal(error instanceof send.Unconfirmed, unsure, `${stage}: ${error?.message}`); assert.ok(error)
+      assert.equal(received.includes("hello"), stage !== "rcpt", `${stage}: ${error.message}`)
+    }
+  } finally { tls.setDefaultCACertificates(before) }
+})
+
+test("一种方式失败后的半小时内，另一种照常按时发送定期报告", async () => {
+  const { notifyTick } = await import("../lib/reminders"), { saveReports, REPORT_KINDS } = await settings(), zone = process.env.TZ; process.env.TZ = "Asia/Shanghai"
+  try {
+    const at = (time: string) => new Date(`2027-03-01T${time}:00+08:00`)
+    reply = names(); await bots.addBot(token, "42"); calls = []
+    await channels.saveMail({ enabled: true, secret: "x", config: { host: "127.0.0.1", port: 1, security: "ssl", username: "u", from: "a@example.com", to: ["b@example.com"] } })
+    await saveReports(form({ ...Object.fromEntries(REPORT_KINDS.map(k => ["time:" + k, "09:10"])), "day:周报": "1", "day:月报": "1", "day:季报": "1", "day:年报": "1", "on:日报": "on", "telegram:日报": "on", "mail:日报": "on", "parts:日报": "待核对" }), new Date("2027-02-28T12:00:00+08:00"))
+    await assert.rejects(notifyTick(at("09:00")), /^Error: 邮件：/); assert.equal(calls.length, 1)
+    await notifyTick(at("09:10")); assert.equal(calls.length, 2); assert.match(texts()[1], /^OneLedger 日报/)
+    const left = () => db.notification.count({ where: { channel: "邮件", sentAt: null, unsureAt: null } })
+    assert.equal(await left(), 2, "邮件的两条都留着")
+    await assert.rejects(notifyTick(at("09:30")), /邮件/); await notifyTick(at("09:31")); assert.equal(calls.length, 2); assert.equal(await left(), 2)
+  } finally { process.env.TZ = zone; if (zone === undefined) delete process.env.TZ }
 })

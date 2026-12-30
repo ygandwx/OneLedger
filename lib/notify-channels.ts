@@ -3,6 +3,8 @@ import { db } from "@/lib/db"
 import { sendMail, type MailConfig } from "@/lib/notify-send"
 import { readTelegram, sendByBot, type Bot } from "@/lib/telegram-bots"
 
+/** Still to be sent. What may have arrived already is not among it. */
+export const WAITING = { sentAt: null, unsureAt: null }
 type Details = { id: "Telegram"; bot: Bot } | { id: "邮件"; config: MailConfig; secret: string }
 export type MailChannel = { enabled: boolean; secret: string; config: Partial<MailConfig>; lastSentAt: Date | null; lastError: string; lastErrorAt: Date | null }
 
@@ -48,16 +50,16 @@ export async function saveMail(data: Pick<MailChannel, "enabled" | "secret" | "c
   const row = { enabled: data.enabled, secret: data.secret, config: JSON.stringify(data.config), lastError: "", lastErrorAt: null }
   await db.$transaction(async tx => {
     await tx.notifyChannel.upsert({ where: { id: "邮件" }, create: { id: "邮件", ...row }, update: row })
-    if (!data.enabled) await tx.notification.deleteMany({ where: { channel: "邮件", sentAt: null } })
+    if (!data.enabled) await tx.notification.deleteMany({ where: { channel: "邮件", ...WAITING } })
   })
 }
 
 /** Sends a mail and records how it went. */
 export async function deliverMail({ secret, config }: Pick<MailChannel, "secret" | "config">, subject: string, text: string) {
-  let problem = ""
-  try { await sendMail(secret, config as MailConfig, subject, text) } catch (error) { problem = error instanceof Error ? error.message : "发送失败" }
+  let problem = "", failure: unknown
+  try { await sendMail(secret, config as MailConfig, subject, text) } catch (error) { failure = error; problem = error instanceof Error ? error.message : "发送失败" }
   await db.notifyChannel.updateMany({ where: { id: "邮件" }, data: problem ? { lastError: problem, lastErrorAt: new Date() } : { lastSentAt: new Date(), lastError: "", lastErrorAt: null } })
-  if (problem) throw Error(problem)
+  if (problem) throw failure
 }
 
 export function deliver(channel: Details, subject: string, text: string) {

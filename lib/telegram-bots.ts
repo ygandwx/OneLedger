@@ -64,7 +64,7 @@ export async function removeBot(id: string) {
     const before = await readTelegram(tx)
     await tx.telegramBot.deleteMany({ where: { id } })
     const next = before.bots.find(bot => bot.id !== id)
-    if (!next) await tx.notification.deleteMany({ where: { channel: "Telegram", sentAt: null } })
+    if (!next) await tx.notification.deleteMany({ where: { channel: "Telegram", sentAt: null, unsureAt: null } })
     if (before.defaultId === id) await choose(tx, next?.id ?? "")
   })
 }
@@ -73,14 +73,14 @@ export async function enableTelegram(enabled: boolean) {
   await db.$transaction(async tx => {
     const { defaultId } = await readTelegram(tx)
     await choose(tx, defaultId, enabled)
-    if (!enabled) await tx.notification.deleteMany({ where: { channel: "Telegram", sentAt: null } })
+    if (!enabled) await tx.notification.deleteMany({ where: { channel: "Telegram", sentAt: null, unsureAt: null } })
   })
 }
 
 /** Sends a text and records how it went. */
 export async function sendByBot(bot: Bot, text: string) {
-  let problem = ""
-  try { await sendTelegram(bot.secret, bot.chatId, text) } catch (error) { problem = error instanceof Error ? error.message : "发送失败" }
+  let problem = "", failure: unknown
+  try { await sendTelegram(bot.secret, bot.chatId, text) } catch (error) { failure = error; problem = error instanceof Error ? error.message : "发送失败" }
   await db.telegramBot.updateMany({ where: { id: bot.id }, data: problem ? { lastError: problem, lastErrorAt: new Date() } : { lastSentAt: new Date(), lastError: "", lastErrorAt: null } })
-  if (problem) throw Error(problem)
+  if (problem) throw failure
 }

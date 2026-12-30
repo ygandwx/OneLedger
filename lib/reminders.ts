@@ -8,7 +8,8 @@ import { todayLocal } from "@/lib/calendar"
 import { siteProblem, WHMCS_NOTICE } from "@/lib/whmcs"
 import { OFFSITE_NOTICE, offsiteProblem } from "@/lib/offsite"
 import { convertMinor } from "@/lib/money"
-import { activeChannels, deliver } from "@/lib/notify-channels"
+import { activeChannels, deliver, WAITING } from "@/lib/notify-channels"
+import { Unconfirmed } from "@/lib/notify-send"
 import { defaultTemplate, renderItem, renderSummary } from "@/lib/notify-template"
 import { readTemplate } from "@/lib/notify-template-store"
 import { clockAt, goesOut, latestPeriod, readCheck, readReports, readRules, topicOf } from "@/lib/notify-settings"
@@ -47,26 +48,50 @@ async function saveReminders(tx: Prisma.TransactionClient, today: string, events
   await Promise.all(notices)
 }
 
-/** One channel failing does not hold up the other. What was not sent is tried again on the next run. */
-async function sendWaiting() {
+/** One channel failing does not hold up the other. What was not sent is tried again on the next run; what may have arrived is left to the user. */
+async function sendWaiting(now: Date, held: boolean) {
   const problems: string[] = []
   for (const channel of await activeChannels()) {
-    const batches = await db.notification.findMany({ where: { channel: channel.id, sentAt: null }, orderBy: [{ dueDate: "asc" }, { itemId: "asc" }] })
+    if (held && now.getTime() < (retry.get(channel.id) ?? 0)) continue
+    const batches = await db.notification.findMany({ where: { channel: channel.id, ...WAITING }, orderBy: [{ dueDate: "asc" }, { itemId: "asc" }] })
     try {
       for (const batch of batches) {
-        await deliver(channel, batch.subject || `OneLedger 提醒 · ${batch.dueDate}`, batch.message)
-        await db.notification.update({ where: { id: batch.id }, data: { sentAt: new Date() } })
+        // Noted beforehand, so that a restart in the middle does not send it again either.
+        await db.notification.update({ where: { id: batch.id }, data: { unsureAt: new Date() } })
+        try { await deliver(channel, batch.subject || `OneLedger 提醒 · ${batch.dueDate}`, batch.message) } catch (error) {
+          if (!(error instanceof Unconfirmed)) {
+            await db.notification.update({ where: { id: batch.id }, data: { unsureAt: null } })
+            throw error
+          }
+          throw Error(error.message + "。这条不会自动重发，如果没有收到，请在「通知设置」的发送记录里重发")
+        }
+        await db.notification.update({ where: { id: batch.id }, data: { sentAt: new Date(), unsureAt: null } })
       }
-    } catch (error) { problems.push(channel.id + "：" + (error instanceof Error ? error.message : "发送失败")) }
+      retry.delete(channel.id)
+    } catch (error) {
+      retry.set(channel.id, now.getTime() + PAUSE)
+      problems.push(channel.id + "：" + (error instanceof Error ? error.message : "发送失败"))
+    }
   }
   if (problems.length) throw Error(problems.join("；"))
 }
 
 // The pages and the timer are bundled apart, so what they share is kept globally. The supported deployment has a single app process.
-const shared = globalThis as typeof globalThis & { ledgerDaily?: Promise<void>; ledgerSending?: Promise<void>; ledgerRetryAt?: number }
-/** One at a time, so that nothing is sent twice. */
-export function deliverBatches() {
-  const run = (shared.ledgerSending ?? Promise.resolve()).then(sendWaiting)
+const shared = globalThis as typeof globalThis & { ledgerDaily?: Promise<void>; ledgerSending?: Promise<void>; ledgerRetry?: Map<string, number> }
+/** When each channel, and each step of the timer, is tried again after a failure. */
+const retry = shared.ledgerRetry ??= new Map<string, number>(), PAUSE = 30 * 60000
+/** What the user found out about a message that may not have arrived: it did, or it is to be sent again. */
+export async function settleUnsure(id: string, arrived: boolean) {
+  const row = await db.notification.findUnique({ where: { id } })
+  if (!row?.unsureAt) throw Error("这条消息已经处理过了，请刷新页面")
+  if (!arrived && !(await activeChannels()).some(c => c.id === row.channel)) throw Error(`${row.channel}还没有启用，请先完成设置再重发`)
+  await db.notification.updateMany({ where: { id, unsureAt: row.unsureAt }, data: arrived ? { sentAt: row.unsureAt, unsureAt: null } : { unsureAt: null } })
+  if (!arrived) await deliverBatches()
+}
+
+/** One at a time, so that nothing is sent twice. `held` leaves out the channels that failed within the last half an hour. */
+export function deliverBatches(now = new Date(), held = false) {
+  const run = (shared.ledgerSending ?? Promise.resolve()).then(() => sendWaiting(now, held))
   shared.ledgerSending = run.catch(() => {})
   return run
 }
@@ -124,12 +149,13 @@ async function processDaily(today: string) {
     await tx.preference.upsert({ where: { id: 1 }, create: { id: 1, notifyCheckedOn: today }, update: { notifyCheckedOn: today } })
   }, { timeout: 30000 })
   await generateDue(today)
-  await deliverBatches()
 }
 
 /** Concurrent calls share a run. */
-export function runDaily(today = todayLocal()) {
-  return shared.ledgerDaily ??= processDaily(today).finally(() => { shared.ledgerDaily = undefined })
+const prepareDaily = (today: string) => shared.ledgerDaily ??= processDaily(today).finally(() => { shared.ledgerDaily = undefined })
+export async function runDaily(today = todayLocal()) {
+  await prepareDaily(today)
+  await deliverBatches()
 }
 
 /** Queues the reports whose time has come. One missed while the server was off is made up for, the latest only. */
@@ -141,16 +167,18 @@ async function queueReports(now: Date) {
   }
 }
 
-/** Runs every minute. After a failure it waits half an hour. */
+/** Runs every minute. What fails waits half an hour, without holding up the rest. */
 export async function notifyTick(now = new Date()) {
-  if (now.getTime() < (shared.ledgerRetryAt ?? 0)) return
-  try {
-    const { today, time } = clockAt(now), check = await readCheck()
-    if (check.checkedOn < today && time >= check.time) await runDaily(today)
-    await queueReports(now)
-    if (await db.notification.count({ where: { channel: { not: "站内" }, sentAt: null } })) await deliverBatches()
-  } catch (error) {
-    shared.ledgerRetryAt = now.getTime() + 30 * 60000
-    throw error
+  const problems: string[] = [], failed = (error: unknown) => problems.push(error instanceof Error ? error.message : "未知错误")
+  const step = async (name: string, work: () => Promise<unknown>) => {
+    if (now.getTime() < (retry.get(name) ?? 0)) return
+    try { await work(); retry.delete(name) } catch (error) { retry.set(name, now.getTime() + PAUSE); failed(error) }
   }
+  await step("每天的检查", async () => {
+    const { today, time } = clockAt(now), check = await readCheck()
+    if (check.checkedOn < today && time >= check.time) await prepareDaily(today)
+  })
+  await step("定期报告", () => queueReports(now))
+  if (await db.notification.count({ where: { channel: { not: "站内" }, ...WAITING } })) await deliverBatches(now, true).catch(failed)
+  if (problems.length) throw Error(problems.join("；"))
 }

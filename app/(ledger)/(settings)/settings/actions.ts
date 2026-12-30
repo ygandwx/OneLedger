@@ -3,13 +3,13 @@ import { refresh, revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 import { requireUser } from "@/lib/auth"
 import { db } from "@/lib/db"
-import { activeChannels, deliver, deliverMail, readMail, readMailForm, saveMail } from "@/lib/notify-channels"
+import { activeChannels, deliver, deliverMail, readMail, readMailForm, saveMail, WAITING } from "@/lib/notify-channels"
 import { saveRateSettings } from "@/lib/rate-schedule"
 import { recentChats } from "@/lib/notify-send"
 import { defaultTemplate, renderSummary, sampleDay, sampleEvents, templateProblem, type Template } from "@/lib/notify-template"
 import { reportPlan, queueReport } from "@/lib/notify-reports"
 import { clockAt, isReport, latestPeriod, saveReports, saveRules } from "@/lib/notify-settings"
-import { deliverBatches, runDaily } from "@/lib/reminders"
+import { deliverBatches, runDaily, settleUnsure } from "@/lib/reminders"
 import { readTemplate, saveTemplate } from "@/lib/notify-template-store"
 import { addBot, enableTelegram, readTelegram, removeBot, sendByBot, setDefaultBot } from "@/lib/telegram-bots"
 
@@ -50,7 +50,7 @@ export async function clearMailSettings(): Promise<ChannelResult> {
   try {
     await db.$transaction([
       db.notifyChannel.deleteMany({ where: { id: "邮件" } }),
-      db.notification.deleteMany({ where: { channel: "邮件", sentAt: null } }),
+      db.notification.deleteMany({ where: { channel: "邮件", ...WAITING } }),
     ])
     refresh()
     return { ok: true, message: "已清除" }
@@ -119,14 +119,20 @@ async function backToNotify(work: () => Promise<string>, at = "") {
   revalidatePath("/settings", "layout")
   redirect(`/settings/notify?notice=${encodeURIComponent(notice)}${failed}${at}`)
 }
-export const saveNotifyRules = async (form: FormData) => backToNotify(async () => { await saveRules(form); return "每天的提醒已保存" })
-export const saveNotifyReports = async (form: FormData) => backToNotify(async () => { await saveReports(form); return "定期报告已保存" }, "#reports")
+/** Answers in place, so that nothing typed on the page is lost. */
+async function onNotify(work: () => Promise<string>): Promise<ChannelResult> {
+  await requireUser()
+  try { return { ok: true, message: await work() } } catch (error) { return { ok: false, message: reason(error) } }
+  finally { refresh() }
+}
+export const saveNotifyRules = async (form: FormData) => onNotify(async () => { await saveRules(form); return "每天的提醒已保存" })
+export const saveNotifyReports = async (form: FormData) => onNotify(async () => { await saveReports(form); return "定期报告已保存" })
 /** The daily check ahead of time or again, which sends only what has not been told today. */
-export const checkNow = async () => backToNotify(async () => {
+export const checkNow = async () => onNotify(async () => {
   const sent = () => db.notification.count({ where: { channel: { not: "站内" }, sentAt: { not: null } } }), before = await sent()
   await runDaily()
   const count = await sent() - before
-  return count ? `已检查，发出 ${count} 条消息` : "已检查，没有需要发送的新提醒"
+  return count ? `已按保存的设置检查，发出 ${count} 条消息` : "已按保存的设置检查，没有需要发送的新提醒"
 })
 /** The sample message, worded as the reminders are, through one channel. */
 export const sendTest = async (form: FormData) => backToNotify(async () => {
@@ -144,6 +150,12 @@ export const sendReport = async (form: FormData) => backToNotify(async () => {
   await deliverBatches()
   return kind + "已发送，请查收"
 })
+
+export const settleMessage = async (form: FormData) => backToNotify(async () => {
+  const arrived = form.get("arrived") === "1"
+  await settleUnsure(String(form.get("id")), arrived)
+  return arrived ? "已标记为收到" : "已重新发送，请查收"
+}, "#sent")
 
 export async function readNotifications(form: FormData) {
   await requireUser()

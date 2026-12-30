@@ -424,6 +424,7 @@ model ExchangeRate {
   @@index([base, quote, date])
 }
 
+// unsureAt is when a message was handed over without an answer. It is not sent again by itself, and settling it clears the time.
 model Notification {
   id         String    @id @default(cuid())
   itemType   String
@@ -434,6 +435,7 @@ model Notification {
   message    String
   subject    String    @default("")
   sentAt     DateTime?
+  unsureAt   DateTime?
   read       Boolean   @default(false)
 
   @@unique([itemType, itemId, dueDate, daysBefore, channel])
