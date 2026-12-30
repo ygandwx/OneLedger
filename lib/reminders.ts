@@ -1,4 +1,5 @@
 import { coverStart, endedBefore, expectedOf } from "@/lib/terms"
+import { filesToEntry } from "@/lib/term-files"
 import type { Prisma } from "@prisma/client"
 import { db } from "@/lib/db"
 import { accountCurrency } from "@/lib/account-currencies"
@@ -112,12 +113,13 @@ async function generateDue(today: string) {
         const moved = await tx.recurringItem.updateMany({ where: { id: item.id, nextDue: current, autoGenerate: true, status: "有效" },
           data: next ? { nextDue: next } : { status: "已完成" } })
         if (!moved.count) return false
-        await tx.expense.upsert({ where: { recurringId_occurrenceDate: { recurringId: item.id, occurrenceDate: current } },
+        const made = await tx.expense.upsert({ where: { recurringId_occurrenceDate: { recurringId: item.id, occurrenceDate: current } },
           create: { date: current, recurringId: item.id, occurrenceDate: current, ownerId: item.entityId,
             payerId: item.card?.entityId || item.entityId, cardId: item.cardId, websiteId: item.websiteId || item.account?.websiteId,
             accountId: item.accountId, categoryId: item.type === "订阅" ? "cat-software" : "cat-compliance",
             originalAmount: amount, originalCurrency: currency, bookedAmount: rate ? convertMinor(amount, currency, booked, rate) : 0n,
             bookedCurrency: booked, status: "待确认", notes: rate ? item.title : item.title + " · 缺少汇率，请核对实际入账金额" }, update: {} })
+        await filesToEntry(tx, { recurringId: item.id, due: current }, made.id)
         return true
       })
       if (!updated) break

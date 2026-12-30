@@ -6,6 +6,7 @@ import { addDays, dateInMonth, todayLocal, validDate } from "./calendar";
 import { InvalidRecord } from "./invalid-record";
 import { formatMoney, isCurrency, toMinor } from "./money";
 import { daysBetween, followingDue } from "./recurrence-dates";
+import { filesFromEntry, filesToEntry, forgetTerm } from "./term-files";
 import { finishItem, lastFinished, MOVED_PROFILE } from "./recurring-lifecycle";
 
 type Tx = Prisma.TransactionClient;
@@ -179,7 +180,8 @@ export async function linkPayment(tx: Tx, target: Target, expenseId: string, amo
     else if (open.length && sum(open) <= rest) { fees.push(...open); amount = free - sum(open); }
   }
   await tx.termPayment.create({ data: { ...target, expenseId, amount } });
-  for (const fee of fees) await tx.termPayment.create({ data: { feeId: fee.id, expenseId, amount: fee.amount } });
+  await filesToEntry(tx, target, expenseId);
+  for (const fee of fees) { await tx.termPayment.create({ data: { feeId: fee.id, expenseId, amount: fee.amount } }); await filesToEntry(tx, { feeId: fee.id }, expenseId); }
   if ("recurringId" in target && !entry.recurringId) await tx.expense.update({ where: { id: expenseId }, data: { recurringId: target.recurringId } });
   await settleLinked(tx, expenseId, today);
   return { fees: fees.length };
@@ -212,6 +214,7 @@ async function settleBill(tx: Tx, planId: string, due: string, today: string) {
 
 export async function unlinkPayment(tx: Tx, id: string, today = todayLocal()) {
   const term = await tx.termPayment.delete({ where: { id }, include: { expense: true, fee: true } });
+  await filesFromEntry(tx, term.feeId ? { feeId: term.feeId } : term.recurringId ? { recurringId: term.recurringId, due: term.due! } : { planId: term.planId!, due: term.due! }, term.expenseId);
   if (term.recurringId && term.expense.recurringId === term.recurringId && !term.expense.occurrenceDate && !await tx.termPayment.count({ where: { expenseId: term.expenseId, recurringId: term.recurringId } }))
     await tx.expense.update({ where: { id: term.expenseId }, data: { recurringId: null } });
   if (term.planId && term.due) await settleBill(tx, term.planId, term.due, today);
@@ -267,6 +270,7 @@ export async function saveFee(tx: Tx, id: string, form: FormData) {
 }
 export async function deleteFee(tx: Tx, id: string) {
   if (await tx.termPayment.count({ where: { feeId: id } })) throw new InvalidRecord("这项费用已关联收支，请先取消关联");
+  await forgetTerm(tx, "fee." + id);
   return tx.contractFee.delete({ where: { id } });
 }
 

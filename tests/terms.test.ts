@@ -187,3 +187,41 @@ test("合同提前终止后，之后的期次不再提醒，恢复后继续", as
   await db.recurringItem.update({ where: { id: "s" }, data: { autoGenerate: true, cardId: "bank" } }); await runDaily("2026-06-02"); assert.equal(await written(), 0)
   await db.contract.update({ where: { id: "stop" }, data: { status: "有效", endedOn: null } }); assert.deepEqual(await dues(), ["2026-06-01"]); await runDaily("2026-06-02"); assert.equal(await written(), 1)
 })
+
+test("没有收支记录的期次和费用可以先上传附件，关联后跟到那笔收支，取消后退回", async () => {
+  const { storeUpload } = await import("../lib/files"), { deleteFee } = lib
+  await db.contract.create({ data: { id: "wait", title: "wait", entityId: "a", ourName: "甲", otherName: "对方", currency: "USD", startsOn: "2026-01-01", expiresOn: "2026-12-31" } })
+  await db.recurringItem.create({ data: { id: "w", type: "其他", title: "专线", entityId: "a", contractId: "wait", cardId: "bank", amount: 10000n, currency: "USD", frequency: "每月", anchorDay: 1, firstDue: "2026-03-01", nextDue: "2026-03-01", coversFrom: "2026-03-01" } })
+  for (const id of ["wire", "extra"]) await db.contractFee.create({ data: { id, contractId: "wait", direction: "支出", kind: "安装费", title: id, amount: 5000n, currency: "USD", ...(id === "extra" && { dueOn: "2026-06-01" }) } })
+  const upload = async (term: string, name: string) => { const data = form({ term, category: "发票收据", invoiceNumber: name, entityId: "b", expenseId: "nothing" }); data.set("file", new File(["%PDF-1.4 " + name], name + ".pdf")); return (await storeUpload(data)).id }
+  const at = async (id: string) => { const f = await db.storedFile.findUniqueOrThrow({ where: { id } }); return [f.expenseId, f.recurringId, f.contractId] }
+  const view = async () => (await lib.scheduleView(db, "item", "w", TODAY))!
+  const march = await upload("item.w.2026-03-01", "INV-1"), april = await upload("item.w.2026-04-01", "INV-2"), wire = await upload("fee.wire", "INV-3"), extra = await upload("fee.extra", "INV-4")
+  // It belongs to the owner of the item, whatever the form says.
+  assert.equal((await db.storedFile.findUniqueOrThrow({ where: { id: march } })).entityId, "a")
+  assert.deepEqual([await at(march), await at(wire)], [[null, "w", null], [null, null, "wait"]])
+  assert.deepEqual([(await view()).rows.slice(0, 3).map(r => [r.files, r.state]), (await view()).fees.map(f => f.files)], [[[1, "未登记"], [1, "未登记"], [0, "未到期"]], [1, 1]])
+  await assert.rejects(upload("item.gone.2026-03-01", "INV-5"), /找不到/)
+  // The first payment settles the fee too, and takes the files of both. Others stay where they are.
+  const first = await entry("支出", "2026-03-02", 15000n), second = await entry("支出", "2026-03-20", 100n)
+  assert.equal((await link("item.w.2026-03-01", first.id)).fees, 1)
+  assert.deepEqual([await at(march), await at(wire), await at(april), await at(extra)], [[first.id, null, null], [first.id, null, null], [null, "w", null], [null, null, "wait"]])
+  assert.deepEqual([(await view()).rows[0].files, (await view()).rows[0].links[0].entry._count.files], [0, 2])
+  // One that is uploaded late goes straight to the entry.
+  const late = await upload("item.w.2026-03-01", "INV-6"); assert.deepEqual(await at(late), [first.id, null, null])
+  // Files of the entry itself are not the period's.
+  await db.storedFile.create({ data: { id: "own", entityId: "a", category: "其他", title: "own", path: "own", originalName: "own", size: 1, mimeType: "application/pdf", expenseId: first.id } })
+  await link("item.w.2026-03-01", second.id)
+  const unlink = async (expenseId: string) => { const t = await db.termPayment.findFirstOrThrow({ where: { expenseId, recurringId: "w" } }); await db.$transaction(tx => lib.unlinkPayment(tx, t.id, TODAY)) }
+  await unlink(first.id); assert.deepEqual([await at(march), await at("own"), await at(wire)], [[second.id, null, null], [first.id, null, null], [first.id, null, null]])
+  await unlink(second.id); assert.deepEqual(await at(march), [null, "w", null])
+  // An entry taken out of the ledger gives them back as well.
+  await link("item.w.2026-04-01", second.id); assert.deepEqual(await at(april), [second.id, null, null])
+  await db.expense.update({ where: { id: second.id }, data: { deleted: true } }); await db.$transaction(tx => lib.releaseEntries(tx, [second.id], TODAY))
+  assert.deepEqual(await at(april), [null, "w", null])
+  await db.$transaction(tx => deleteFee(tx, "extra")); assert.deepEqual([await at(extra), (await db.storedFile.findUniqueOrThrow({ where: { id: extra } })).term], [[null, null, "wait"], null])
+  // A charge written by the program takes them too.
+  await db.recurringItem.update({ where: { id: "w" }, data: { nextDue: "2026-04-01", autoGenerate: true } })
+  const { runDaily } = await import("../lib/reminders"); await runDaily("2026-04-02")
+  assert.equal((await at(april))[0], (await db.expense.findFirstOrThrow({ where: { recurringId: "w", occurrenceDate: "2026-04-01" } })).id)
+})

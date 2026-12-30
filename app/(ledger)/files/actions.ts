@@ -19,7 +19,9 @@ export async function updateMetadata(form: FormData) {
     if (saved.resourceId && metadata.entityId !== saved.entityId) throw new FileInputError("这份文件属于一项资源，请在资源里更改主体。");
     if (saved.contractId && metadata.entityId !== saved.entityId) throw new FileInputError("这份文件属于一份合同，请在合同里更改主体。");
     await db.$transaction(async tx => {
-      await tx.storedFile.update({where:{id},data:metadata});
+      // One that is moved by hand no longer follows the period it was uploaded for.
+      const moved = metadata.expenseId !== saved.expenseId || metadata.recurringId !== saved.recurringId;
+      await tx.storedFile.update({where:{id},data:{...metadata,...(moved && {term:null})}});
       await tx.storedFile.updateMany({where:{renewalOfId:id},data:{entityId:metadata.entityId}});
       if (saved.expiresOn !== metadata.expiresOn) await settleNotices(tx,"文件到期",id);
     });

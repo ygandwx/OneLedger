@@ -98,7 +98,7 @@ export default async function Expenses({ searchParams }: { searchParams: Promise
       description={[opened.date, opened.website?.name || opened.counterparty || noteTitle(opened.notes), opened.owner.name, `${opened.kind} ${formatMoney(entryNet(opened), opened.bookedCurrency)} ${opened.bookedCurrency}`].filter(Boolean).join(" · ")}>
       {field("fileNotice") && <p className="notice" role="status">{field("fileNotice")}</p>}
       {field("fileError") && <p className="notice" role="alert">{field("fileError")}</p>}
-      <section><EntryFiles expenseId={opened.id} base={filesHref(opened.id)} preview={field("preview")}/></section>
+      <section><EntryFiles of={{ expenseId: opened.id }} base={filesHref(opened.id)} preview={field("preview")}/></section>
       <section><h3>上传发票或附件</h3><EntryUpload key={field("preview")} entry={opened} back={filesHref(opened.id)}/></section>
     </Drawer> : <Drawer title="找不到这笔收支" closeHref={listHref}><p>它可能已被移除，请返回列表核对。</p></Drawer>)}</>;
 }

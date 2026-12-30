@@ -16,8 +16,8 @@ export function LinkedEntries({ links, back }: { links: Linked[]; back: string }
 }
 
 /** Chooses an existing entry for one period or fee. */
-export function LinkForm({ target, title, back, entries, hint }: { target: string; title: string; back: string; entries: Awaited<ReturnType<typeof linkable>>; hint: string }) {
-  return <section id="link"><h3>关联已有收支：{title}</h3>{entries.length ? <BusinessForm kind="term" op="link" submitLabel="关联" cancelHref={back} inline>
+export function LinkForm({ target, title, back, entries, hint, files }: { files: number; target: string; title: string; back: string; entries: Awaited<ReturnType<typeof linkable>>; hint: string }) {
+  return <section id="link"><h3>关联已有收支：{title}</h3>{files > 0 && <p className="muted">已上传的 {files} 份附件会一起带到所选的收支。</p>}{entries.length ? <BusinessForm kind="term" op="link" submitLabel="关联" cancelHref={back} inline>
     <input type="hidden" name="target" value={target}/><input type="hidden" name="back" value={back}/>
     <div className="grid"><label className="wide"><span className="required">收支记录</span><select name="expenseId" required defaultValue="" data-autofocus><option value="" disabled>请选择</option>{entries.map(e => <option key={e.id} value={e.id}>{[e.date, `${e.kind} ${formatMoney(e.free, e.bookedCurrency)} ${e.bookedCurrency}`, e.website?.name || e.counterparty || noteTitle(e.notes), e.free !== e.bookedAmount && `共 ${formatMoney(e.bookedAmount, e.bookedCurrency)}，其余已关联或退款`, e.status === "待确认" && "待确认"].filter(Boolean).join(" · ")}</option>)}</select></label>
       <label>用于本项的金额<input name="amount" inputMode="decimal" placeholder="留空自动分配"/><small>{hint}</small></label></div></BusinessForm>

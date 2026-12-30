@@ -6,6 +6,8 @@ import { isLedgerDate, ledgerToday } from "@/lib/expense-date";
 import { INVOICE_CATEGORY, InvoiceInputError, readInvoice } from "@/lib/invoice";
 import { checkRenewal, startNextPeriod } from "@/lib/file-periods";
 import { InvalidRecord } from "@/lib/invalid-record";
+import { fileOwner, filesToEntry, targetText } from "@/lib/term-files";
+import { inLedger, readTarget, targetFacts } from "@/lib/terms";
 import { withUploadsLock } from "@/lib/uploads-lock";
 
 export const LOA_CATEGORY = "LOA 授权书";
@@ -81,8 +83,24 @@ async function keepOriginal<T>(file: File, record: (stored: StoredOriginal) => P
 export async function storeUpload(form: FormData) {
   const file = uploadedFile(form);
   if (!field(form, "title")) form.set("title", basename(file.name.replaceAll("\\","/")).replace(/(.)\.[^.]*$/, "$1").slice(0, 200));
+  const term = field(form, "term");
+  if (term) return storeAhead(form, file, term);
   const metadata = await fileMetadata(form);
   return keepOriginal(file, stored => db.storedFile.create({data: { ...metadata, ...stored }}));
+}
+/** A bill often comes before the payment, so a period or fee takes files of its own. An entry that already pays it gets them at once. */
+async function storeAhead(form: FormData, file: File, term: string) {
+  const target = readTarget(term), facts = target && await targetFacts(db, target);
+  if (!target || !facts) throw new FileInputError("找不到这一期或这项费用，请刷新核对。");
+  form.set("entityId", facts.entityId);
+  for (const key of ["expenseId", "recurringId", "contractId", "resourceId"]) form.delete(key);
+  const metadata = await fileMetadata(form, facts.entityId);
+  return keepOriginal(file, stored => db.$transaction(async tx => {
+    const saved = await tx.storedFile.create({ data: { ...metadata, ...stored, ...await fileOwner(tx, target), term: targetText(target) } });
+    const paid = await tx.termPayment.findFirst({ where: { ...target, ...inLedger }, orderBy: { createdAt: "asc" } });
+    if (paid) await filesToEntry(tx, target, paid.expenseId);
+    return paid ? { ...saved, expenseId: paid.expenseId } : saved;
+  }));
 }
 /** Starts the next period of a document. A new file is optional, since many contracts renew by themselves. */
 export async function renewFile(id: string, form: FormData) {

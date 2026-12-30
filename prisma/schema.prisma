@@ -21,6 +21,9 @@ model Session {
   userId    Int
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   expiresAt DateTime
+  /// A new authenticator key that has not been confirmed yet.
+  pendingTotp  String?
+  pendingUntil DateTime?
 
   @@index([expiresAt])
 }
@@ -391,10 +394,13 @@ model StoredFile {
   renewals      StoredFile[]   @relation("Renewal")
   currentFileId String?
   periods       FilePeriod[]
+  /// The period or fee it was uploaded for before there was an entry: item.ID.DAY, plan.ID.DAY or fee.ID.
+  term          String?
 
   @@index([renewalOfId])
   @@index([contractId])
   @@index([resourceId])
+  @@index([term])
 }
 
 // The earlier periods of a renewed document. The current one stays on the document itself, so lists and reminders need nothing else.

@@ -16,6 +16,7 @@ import { saveLoan, settleAdvances, sortTransfer } from "@/lib/intercompany";
 import { InvalidRecord } from "@/lib/invalid-record";
 import { checkNetwork, saveAbuse } from "@/lib/network-check";
 import { isBack } from "@/lib/back";
+import { forgetTerm } from "@/lib/term-files";
 import { deleteFee, linkPayment, readTarget, saveFee, undoFinish, unlinkPayment } from "@/lib/terms";
 
 const pages = { customer: "/customers", resource: "/resources", lease: "/leases", contract: "/contracts", domain: "/domains", abuse: "/resources", compliance: "/compliance", bill: "/bills", plan: "/bills", template: "/contracts/templates", loan: "/intercompany", term: "/recurring", fee: "/contracts" } as const;
@@ -46,7 +47,7 @@ export async function submitBusiness(_previous: string, form: FormData): Promise
         if (op === "save") { const { plan, issued } = await savePlan(tx, id, form, today); open = plan.id; notice = "循环账单已保存" + told(issued); }
         else if (op === "stop") { await stopPlan(tx, id); notice = "已停止，不再生成新账单"; }
         else if (op === "resume") notice = "已恢复循环" + told(await resumePlan(tx, id, today));
-        else if (op === "delete") { await tx.billPlan.delete({ where: { id } }); notice = "已删除这份循环账单，已生成的账单保留"; open = ""; }
+        else if (op === "delete") { await forgetTerm(tx, `plan.${id}.`); await tx.billPlan.delete({ where: { id } }); notice = "已删除这份循环账单，已生成的账单保留"; open = ""; }
         else throw new InvalidRecord("无效操作");
       } else if (kind === "term") {
         const target = readTarget(value("target"));

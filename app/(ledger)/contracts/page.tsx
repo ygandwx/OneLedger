@@ -11,14 +11,14 @@ import { contractStatus, CONTRACT_WARN_DAYS } from "@/lib/business-terms";
 import { addDays, todayLocal } from "@/lib/calendar";
 import { db } from "@/lib/db";
 import { formatMoney, fromMinor } from "@/lib/money";
-import { canPreview, FilePreview, fileSize } from "../files/entry-files";
+import { canPreview, FilePreview, fileSize, TermFiles } from "../files/entry-files";
 import { DraftForm } from "./draft-form";
 import { CurrencyOptions } from "@/components/currency-options";
 import { DIRECTIONS, FEE_KINDS } from "@/lib/terms";
 import { feeRows } from "@/lib/term-view";
 import { ContractFields } from "./fields";
 
-type Query = { open?: string; edit?: string; view?: string; preview?: string; customer?: string; q?: string; notice?: string; error?: string; draft?: string; lease?: string; fee?: string };
+type Query = { open?: string; edit?: string; view?: string; preview?: string; customer?: string; q?: string; notice?: string; error?: string; draft?: string; lease?: string; fee?: string; files?: string; fileError?: string };
 const views = { "": "有效", due: "即将到期与已过期", ended: "已终止", archived: "已归档" } as const;
 
 export default async function Contracts({ searchParams }: { searchParams: Promise<Query> }) {
@@ -27,8 +27,8 @@ export default async function Contracts({ searchParams }: { searchParams: Promis
   const customer = typeof query.customer === "string" ? query.customer : "";
   const id = query.edit && query.edit !== "new" ? query.edit : query.open;
   const [found, record, entities, customers, resources, filterable] = await Promise.all([
-    db.contract.findMany({ where: search ? { OR: (["title", "number", "ourName", "otherName"] as const).map(key => ({ [key]: { contains: search } })) } : {}, include: { entity: true, customer: true, resources: true, files: { where: { archived: false } } }, orderBy: [{ expiresOn: { sort: "asc", nulls: "last" } }, { createdAt: "desc" }] }),
-    id ? db.contract.findUnique({ where: { id }, include: { billPlans: { select: { id: true, firstDue: true }, orderBy: { createdAt: "asc" } }, recurringItems: { select: { id: true, title: true, firstDue: true }, orderBy: { title: "asc" } }, entity: true, customer: true, resources: { include: { entity: true } }, files: { where: { archived: false }, orderBy: { uploadedAt: "desc" } } } }) : null,
+    db.contract.findMany({ where: search ? { OR: (["title", "number", "ourName", "otherName"] as const).map(key => ({ [key]: { contains: search } })) } : {}, include: { entity: true, customer: true, resources: true, files: { where: { archived: false, term: null } } }, orderBy: [{ expiresOn: { sort: "asc", nulls: "last" } }, { createdAt: "desc" }] }),
+    id ? db.contract.findUnique({ where: { id }, include: { billPlans: { select: { id: true, firstDue: true }, orderBy: { createdAt: "asc" } }, recurringItems: { select: { id: true, title: true, firstDue: true }, orderBy: { title: "asc" } }, entity: true, customer: true, resources: { include: { entity: true } }, files: { where: { archived: false, term: null }, orderBy: { uploadedAt: "desc" } } } }) : null,
     query.edit ? db.entity.findMany({ include: { profile: true }, orderBy: [{ type: "asc" }, { name: "asc" }] }) : [],
     query.edit ? db.customer.findMany({ orderBy: { name: "asc" } }) : [],
     query.edit ? db.resource.findMany({ include: { entity: true, uses: { where: { releasedOn: null }, select: { id: true } } }, orderBy: [{ type: "asc" }, { name: "asc" }] }) : [],
@@ -42,7 +42,7 @@ export default async function Contracts({ searchParams }: { searchParams: Promis
   const editing = query.edit === "new" || (query.edit && record);
   const party = (c: { name: string; company: string; email: string; phone: string; wechat: string; telegram: string }) => ({ name: c.company || c.name, number: "", address: "", contact: [c.company && c.name, c.email || c.phone || (c.wechat && "微信 " + c.wechat) || c.telegram].filter(Boolean).join("，") });
   const buyer = customers.find(c => c.id === query.customer && !c.archived), none = { name: "", number: "", address: "", contact: "" };
-  const fees = record && query.open ? await feeRows(db, record.id, record.billPlans[0]?.firstDue ?? record.recurringItems[0]?.firstDue ?? null, today) : [], fee = fees.find(f => f.id === query.fee);
+  const fees = record && query.open ? await feeRows(db, record.id, record.billPlans[0]?.firstDue ?? record.recurringItems[0]?.firstDue ?? null, today) : [], fee = fees.find(f => f.id === query.fee), attached = fees.find(f => f.target === query.files);
   const shown = record?.files.find(f => f.id === query.preview) ?? record?.files.find(canPreview);
   return <><PageHead title="合同管理" description="已签订的合同、双方信息、关联资源和合同文件。"><Link className="btn secondary" href="/contracts/templates">合同模板</Link><Link className="btn secondary" href={at({ draft: "1" })} scroll={false}>用模板生成</Link><Link className="btn" href={at({ edit: "new" })} scroll={false}>添加合同</Link></PageHead>
     {query.notice && <p className="notice" role="status">{query.notice}</p>}
@@ -76,7 +76,8 @@ export default async function Contracts({ searchParams }: { searchParams: Promis
         <p className="row-actions"><Link href={at({ edit: record.id })} scroll={false}>编辑合同</Link>{record.billPlans.map((p, i) => <Link key={p.id} href={"/recurring?plan=" + p.id}>每期收款{record.billPlans.length > 1 && ` ${i + 1}`}</Link>)}{record.recurringItems.map(i => <Link key={i.id} href={"/recurring?open=" + i.id}>每期付款{record.recurringItems.length > 1 && `：${i.title}`}</Link>)}{record.status === "有效" && !record.recurringItems.length && <Link href={"/bills?view=plans&plan=new&contract=" + record.id}>按合同新建循环账单</Link>}{record.customer && <Link href={"/customers?open=" + record.customer.id}>用户资料</Link>}</p>
         {record.notes && <Notes>{record.notes}</Notes>}</section>
       <section id="fees"><h3>押金和一次性费用</h3>{fees.length ? <ul className="file-list">{fees.map(f => <li key={f.id}><div><strong>{f.title}</strong><small>{[f.title !== f.kind && f.kind, f.direction, f.withFirst ? "随首期支付" + (f.due ? ` ${f.due}` : "") : f.due, f.notes].filter(Boolean).join(" · ")}</small></div>
-          <span className="row-actions"><strong>{formatMoney(f.amount, f.currency)} {f.currency}</strong><Badge>{f.state}</Badge><Link href={at({ open: record.id, fee: f.id }) + "#fee"}>编辑</Link></span></li>)}</ul> : <p className="muted">合同里有押金、安装费等只付一次的费用时，在这里登记。</p>}
+          <span className="row-actions"><strong>{formatMoney(f.amount, f.currency)} {f.currency}</strong><Badge>{f.state}</Badge>{f.links.length ? <Link href={"/expenses?files=" + f.links[0].entry.id}>{f.links[0].entry._count.files ? `账单 ${f.links[0].entry._count.files} 份` : "上传账单"}</Link> : <Link href={at({ open: record.id, files: f.target }) + "#files"}>{f.files ? `附件 ${f.files} 份` : "上传附件"}</Link>}<Link href={at({ open: record.id, fee: f.id }) + "#fee"}>编辑</Link></span></li>)}</ul> : <p className="muted">合同里有押金、安装费等只付一次的费用时，在这里登记。</p>}
+        {attached && <TermFiles term={attached.target} title={attached.title} currency={attached.currency} back={"/contracts?open=" + record.id} preview={typeof query.preview === "string" ? query.preview : ""} error={typeof query.fileError === "string" ? query.fileError : ""}/>}
         {fee ? <FeeForm key={fee.id}/> : <details key={fees.length} id="fee"><summary>添加费用</summary><FeeForm/></details>}</section>
       {record.body && <section><h3>合同正文</h3>{!record.signedOn && <p className="muted">请核对正文后下载 PDF，双方签字后在这里登记签订日期并上传扫描件。</p>}
         <div className="file-preview"><iframe src={`/api/contracts/${record.id}?preview=1`} title={record.title}/></div>
